@@ -523,6 +523,60 @@ def _parent_texts(run_dir: Path) -> dict[str, str]:
 
 # --- analysis --------------------------------------------------------------------------
 
+PROCEDURE_PAYLOAD_FIELDS = ("preconditions", "test_data", "steps", "postconditions", "cleanup", "notes", "unknowns",
+                            "evidence_refs", "single_step_reason", "execution_variants", "request_contract")
+DEFINING_ACTIONS = {"UPDATE", "CREATE", "CORRECT"}
+UNCHANGED_DEFINITION = {"AFFECTED_NO_CHANGE", "REVIEW_ONLY", "CONFLICT", "SUPERSEDE", "CONSOLIDATE"}
+
+
+def _procedure_payload(result: dict[str, Any]) -> dict[str, Any]:
+    """A validated procedure result back in the submission shape, so a typed patch can be merged
+    over it and the whole procedure validated again by the same gate."""
+    payload = {field: copy.deepcopy(result.get(field)) for field in PROCEDURE_PAYLOAD_FIELDS
+               if result.get(field) not in (None, [], "")}
+    payload["steps"] = [{"action": s.get("action"), "expected_result": s.get("expected_result")}
+                        for s in result.get("steps", [])]
+    payload["unknowns"] = [{k: u[k] for k in ("kind", "detail", "question") if u.get(k)}
+                           for u in result.get("unknowns", []) or []]
+    payload["automation"] = {"suitability": result.get("automation_suitability"),
+                             "layer": result.get("automation_layer"), "tool_hint": result.get("automation_tool_hint")}
+    return payload
+
+
+def previous_definitions(run_dir: Path, base: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The last validated design and procedure of every effective Test Case: from the latest ADR
+    round that defined it, else from the canonical stage results. Read-only; a typed patch is
+    applied over this, never over prose reconstructed from the published case."""
+    run_dir = Path(run_dir)
+    result: dict[str, dict[str, Any]] = {}
+    stages = run_dir / "stages"
+    procedures = read_json(stages / "procedures.result.json").get("procedures", {}) \
+        if (stages / "procedures.result.json").is_file() else {}
+    titles = {c["title"]: c["id"] for c in base["cases"]}
+    for name in ("design.result.json", "expansion.result.json"):
+        if not (stages / name).is_file():
+            continue
+        for test in read_json(stages / name).get("tests", []):
+            cid = test.get("id") or titles.get(test.get("title"))
+            if cid:
+                design = {k: test.get(k) for k in ("title", "objective", "family", "actor", "state", "trigger",
+                                                   "expected", "failure_domain", "priority", "priority_reason",
+                                                   "primary_type", "basis", "dimension")}
+                result[cid] = {"design": design, "procedure": _procedure_payload(procedures[cid])
+                               if cid in procedures else None, "defined_in": "canonical"}
+    for adr_id in base.get("lineage", []):
+        round_dir = _round_dir(run_dir, adr_id)
+        analysis, built = round_dir / "analysis.result.json", round_dir / "procedures.result.json"
+        if not analysis.is_file() or not built.is_file():
+            continue
+        validated = read_json(built).get("procedures", {})
+        for entry in read_json(analysis)["test_cases"]:
+            if entry["action"] in DEFINING_ACTIONS and entry["id"] in validated:
+                result[entry["id"]] = {"design": copy.deepcopy(entry["design"]),
+                                       "procedure": _procedure_payload(validated[entry["id"]]), "defined_in": adr_id}
+    return result
+
+
 def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Validate the model's ADR analysis and allocate every id. A rejection records nothing."""
     from adr_contract import validate_analysis
@@ -533,7 +587,8 @@ def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict
     run_dir = Path(run_dir).resolve()
     digests = {e["path"]: e.get("digest") for e in read_json(round_dir / "inventory.json")["sources"]}
     checked = validate_analysis(payload, {"base": base, "texts": _round_texts(round_dir), "digests": digests,
-                                          "parent_sources": set(_parent_texts(run_dir))})
+                                          "parent_sources": set(_parent_texts(run_dir)),
+                                          "previous": previous_definitions(run_dir, base)})
     errors = checked.pop("errors")
     if errors:
         raise StageError("adr-analysis", errors)
@@ -541,7 +596,7 @@ def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict
     write_json(round_dir / "analysis.payload.json", payload)
     write_json(round_dir / "analysis.result.json", result)
     _set_status(round_dir, lineage, "ANALYZED", analyzed_at=now())
-    writes = [e["id"] for e in result["test_cases"] if e["action"] in {"UPDATE", "CREATE"}]
+    writes = [e["id"] for e in result["test_cases"] if e["action"] in DEFINING_ACTIONS]
     return {"adr_run_id": adr_id, "status": "ANALYZED", "decisions": len(result["decisions"]),
             "affected": len(result["test_cases"]), "procedures_required": writes,
             "allocations": result["allocations"], "next": "procedures"}
@@ -571,13 +626,15 @@ def allocate(base: dict[str, Any], checked: dict[str, Any], adr_id: str) -> dict
                            next_ids("Q-", [q["id"] for q in base["questions"]], len(checked["questions"]))))
     finding_id = dict(zip([f["key"] for f in checked["findings"]],
                           next_ids("FND-", [f["id"] for f in base["findings"]], len(checked["findings"]))))
-    # A decision traces to the requirements it changes or relates to; one that introduces behavior
-    # no requirement covers gets an ADR-derived requirement when a new Test Case, Question or
-    # Finding needs one (the schema traces each of them to a requirement).
-    needed = {d for e in creates for d in e["decisions"]} | \
-        {decision_id[k] for item in [*checked["questions"], *checked["findings"]] for k in item["decisions"]}
+    # A decision traces to the requirements it changes or relates to. Only an APPROVED decision that
+    # changes behavior, cited by a new Test Case without an explicit requirement, may become an
+    # ADR-derived normative requirement: a Question, a Finding, a draft or an unclear decision never
+    # does (it keeps the requirements it names, or none).
+    from adr_contract import BEHAVIOR_CHANGING
+    needed = {d for e in creates if e.get("requirements") is None for d in e["decisions"]}
     existing_adr_req = {r["source_identifier"]: r["id"] for r in base["adr_requirements"]}
     fresh = [d for d in decisions if d["id"] in needed and d["id"] not in existing_adr_req
+             and d["status"] == "APPROVED" and d["relationship"] in BEHAVIOR_CHANGING
              and not (d["previous_authority"]["requirements"] or d["related_requirements"])]
     req_ids = iter(next_ids("REQ-", [r["id"] for r in [*base["requirements"], *base["adr_requirements"]]], len(fresh)))
     requirements_of: dict[str, list[str]] = {}
@@ -594,6 +651,11 @@ def allocate(base: dict[str, Any], checked: dict[str, Any], adr_id: str) -> dict
                 "source_identifier": decision["id"], "source_title": decision["affected_behavior"],
                 "source_statement": decision["excerpt"], "kind": functional_kind(base), "adr_run_id": adr_id})
         requirements_of[decision["id"]] = refs
+    # what each decision changes (direct) versus what it only relates to (contextual association)
+    changes_of = {d["id"]: list(dict.fromkeys(d["previous_authority"]["requirements"] +
+                                              [r["id"] for r in new_requirements if r["source_identifier"] == d["id"]] +
+                                              ([existing_adr_req[d["id"]]] if d["id"] in existing_adr_req else [])))
+                  for d in decisions}
     for question in checked["questions"]:
         question["id"] = question_id[question["key"]]
         question["decisions"] = [decision_id[k] for k in question["decisions"]]
@@ -610,7 +672,11 @@ def allocate(base: dict[str, Any], checked: dict[str, Any], adr_id: str) -> dict
             review["question"] = question_id.get(review["question"], review["question"])
     for item in [*checked["question_dispositions"], *checked["finding_dispositions"]]:
         item["decision"] = decision_id[item["decision"]]
-    return {**checked, "adr_run_id": adr_id, "requirements_of": requirements_of,
+    for entry in checked["test_cases"]:
+        if entry.get("survivor"):
+            entry["survivor"] = case_id.get(entry["survivor"], entry["survivor"])
+        entry["composes"] = [case_id.get(c, c) for c in entry.get("composes", [])]
+    return {**checked, "adr_run_id": adr_id, "requirements_of": requirements_of, "changes_of": changes_of,
             "new_requirements": new_requirements,
             "allocations": {"test_cases": {e["ref"]: e["id"] for e in creates}, "questions": question_id,
                             "findings": finding_id, "decisions": decision_id,
@@ -638,7 +704,8 @@ def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> di
     run_dir = Path(run_dir).resolve()
     analysis = read_json(round_dir / "analysis.result.json")
     texts = {**_ledger_texts(run_dir, base), **_round_texts(round_dir)}
-    result = adr_cases.build_cases(payload, analysis, base, {"adr_texts": texts, "parent_texts": _parent_texts(run_dir)})
+    result = adr_cases.build_cases(payload, analysis, base, {"adr_texts": texts, "parent_texts": _parent_texts(run_dir),
+                                                             "previous": previous_definitions(run_dir, base)})
     errors = result.pop("errors")
     if errors:
         raise StageError("adr-procedures", errors)
@@ -666,8 +733,14 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             document["cases"].append(copy.deepcopy(resulting[cid]))
             document["case_states"][cid] = {"state": "ACTIVE", "origin": "ADR", "export_key": f"adr:{cid}",
                                             "created_by": adr_id, "last_changed_by": adr_id}
-        elif entry["action"] == "UPDATE":
+        elif entry["action"] in {"UPDATE", "CORRECT", "RETRACE"}:
             document["case_states"][cid]["last_changed_by"] = adr_id
+        elif entry["action"] == "CONSOLIDATE":
+            survivor = entry["survivor"]
+            document["case_states"][cid].update(state="CONSOLIDATED", consolidated_into=survivor, consolidated_in=adr_id)
+            document["case_states"][survivor].setdefault("aliases", []).append(
+                {"id": cid, "export_key": document["case_states"][cid]["export_key"], "adr_run_id": adr_id})
+            document["case_states"][survivor]["last_changed_by"] = adr_id
         elif entry["action"] == "SUPERSEDE":
             document["case_states"][cid].update(state="SUPERSEDED", superseded_by=entry["superseded_by"],
                                                 superseded_in=adr_id)
@@ -680,7 +753,36 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "adr_run_id": adr_id, "action": entry["action"], "impact": entry["impact"], "decisions": entry["decisions"],
             "reason": entry["reason"], "previous_definition_digest": case_digest(before) if before else None,
             "effective_definition_digest": case_digest(after), "supersedes": document["case_states"][cid].get("supersedes"),
-            "superseded_by": entry["superseded_by"], "changed_fields": built["changes"].get(cid, {}).get("changed", [])})
+            "superseded_by": entry["superseded_by"], "changed_fields": built["changes"].get(cid, {}).get("changed", []),
+            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence") if entry.get(k)},
+            **({"traceability": built["traceability"][cid]} if built.get("traceability", {}).get(cid) else {})})
+    survivors: dict[str, list[str]] = {}
+    for entry in analysis["test_cases"]:
+        if entry["action"] == "CONSOLIDATE":
+            survivors.setdefault(entry["survivor"], []).append(entry["id"])
+    for survivor, absorbed in sorted(survivors.items()):
+        if any(e["id"] == survivor for e in analysis["test_cases"]):
+            continue
+        before = next(c for c in base["cases"] if c["id"] == survivor)
+        document["case_history"].setdefault(survivor, []).append({
+            "adr_run_id": adr_id, "action": "ABSORB", "impact": "DIRECT", "absorbed": absorbed,
+            "decisions": sorted({d for e in analysis["test_cases"] if e.get("survivor") == survivor for d in e["decisions"]}),
+            "reason": "survivor of an approved consolidation; gains the references of the retired equivalents",
+            "previous_definition_digest": case_digest(before), "effective_definition_digest": case_digest(resulting[survivor]),
+            "changed_fields": built["changes"].get(survivor, {}).get("changed", [])})
+    # a claim whose exercise was found stale or no longer exercised stops crediting that case
+    for cid, notes in (built.get("traceability") or {}).items():
+        previous = next((c for c in base["cases"] if c["id"] == cid), {})
+        for item in notes.get("claim_exercises", []):
+            if item["result"] not in {"STALE_REMOVED", "NO_LONGER_EXERCISED"}:
+                continue
+            point = next((m["coverage_point_id"] for m in previous.get("claim_exercise_map", [])
+                          if m["claim_id"] == item["claim"]), None)
+            for cp in document["coverage_points"]:
+                if cp["id"] == point and cid in cp.get("target_refs", []):
+                    cp["target_refs"] = [t for t in cp["target_refs"] if t != cid]
+                    cp.setdefault("withdrawn_targets", []).append({"test_case": cid, "adr_run_id": adr_id,
+                                                                   "reason": item["result"]})
     for decision in analysis["decisions"]:
         document["decisions"] = [d for d in document["decisions"] if d["id"] != decision["id"]] + [decision]
     document["adr_requirements"] += analysis["new_requirements"]
@@ -748,7 +850,7 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
         affected[entry["id"]] = entry["action"]
         if not entry["decisions"] or not set(entry["decisions"]) <= decisions:
             errors.append(f"{entry['id']} is affected without traceable ADR decision evidence")
-        if entry["action"] in {"UPDATE", "CREATE"}:
+        if entry["action"] in DEFINING_ACTIONS:
             case = built["cases"].get(entry["id"])
             if not case or not case.get("steps") or not all(s.get("action") for s in case["steps"]):
                 errors.append(f"{entry['id']} {entry['action']} has no complete resulting procedure")
@@ -761,13 +863,18 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
         values = [item["id"] for item in document[kind]]
         if len(values) != len(set(values)):
             errors.append(f"{kind} ids collide in the effective suite")
+    for entry in analysis["test_cases"]:
+        if entry["action"] == "CONSOLIDATE":
+            affected.setdefault(entry["survivor"], "ABSORB")
+            if document["case_states"].get(entry["survivor"], {}).get("state") != "ACTIVE":
+                errors.append(f"{entry['id']} is consolidated into {entry['survivor']}, which is not active")
     previous = {c["id"]: case_digest(c) for c in base["cases"]}
     changed = [cid for cid, digest in previous.items()
                if cid not in affected and case_digest(next(c for c in document["cases"] if c["id"] == cid)) != digest]
     if changed:
         errors.append(f"unaffected Test Cases changed: {changed}")
     for cid, action in affected.items():
-        if action in {"AFFECTED_NO_CHANGE", "REVIEW_ONLY", "CONFLICT", "SUPERSEDE"} and \
+        if action in UNCHANGED_DEFINITION and \
                 case_digest(next(c for c in document["cases"] if c["id"] == cid)) != previous.get(cid):
             errors.append(f"{cid} is {action} but its definition changed")
     for kind in ("question", "finding"):
@@ -846,7 +953,7 @@ def _complete_pointer(run_dir: Path, adr_id: str) -> dict[str, Any]:
 def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict[str, Any], built: dict[str, Any],
                   entries: list[dict[str, Any]], lookups: list[dict[str, Any]], delta: dict[str, Any]) -> dict[str, Any]:
     actions = [e["action"] for e in analysis["test_cases"]]
-    affected = {e["id"] for e in analysis["test_cases"]}
+    affected = {e["id"] for e in analysis["test_cases"]} |         {e["survivor"] for e in analysis["test_cases"] if e["action"] == "CONSOLIDATE"}
     statuses = {cid: case["status"] for cid, case in built["cases"].items()}
     previous = {c["id"]: case_digest(c) for c in base["cases"]}
     unaffected = [cid for cid in previous if cid not in affected]
@@ -869,7 +976,13 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "unaffected_cases": len(unaffected),
         "unaffected_cases_changed": sum(case_digest(next(c for c in document["cases"] if c["id"] == cid)) != previous[cid]
                                         for cid in unaffected),
-        "procedures_generated": actions.count("CREATE"), "procedures_updated": actions.count("UPDATE"),
+        "corrected_cases": actions.count("CORRECT"), "retraced_cases": actions.count("RETRACE"),
+        "consolidated_cases": actions.count("CONSOLIDATE"),
+        "stale_claim_exercises_removed": sum(item["result"] in {"STALE_REMOVED", "NO_LONGER_EXERCISED"}
+                                             for notes in (built.get("traceability") or {}).values()
+                                             for item in notes.get("claim_exercises", [])),
+        "procedures_generated": actions.count("CREATE"),
+        "procedures_updated": actions.count("UPDATE") + actions.count("CORRECT"),
         "questions_created": len(analysis["questions"]), "findings_created": len(analysis["findings"]),
         "questions_resolved_by_adr": sum(d["disposition"] == "RESOLVED_BY_ADR" for d in analysis["question_dispositions"]),
         "azure_delta_test_cases": len(delta["test_cases"]), "live_azure_calls": 0,

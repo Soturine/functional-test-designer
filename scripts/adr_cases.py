@@ -24,11 +24,16 @@ import procedures as procedure_stage
 ROUTE = re.compile(r"https?://[^\s\"'<>)]+|(?<![\w/.])/[A-Za-z0-9_\-{}.:]+(?:/[A-Za-z0-9_\-{}.:]*)*")
 SELECTOR = re.compile(r"\b(?:data-testid|data-test|aria-label|testid)\s*=\s*[\"']?[\w\-:. ]+|(?<![\w&])#[A-Za-z][\w\-]*")
 QUOTED = re.compile(r"\"([^\"]{2,})\"|“([^”]{2,})”")
+DEFINES = {"UPDATE", "CREATE", "CORRECT"}
+PATCHABLE = ("preconditions", "test_data", "steps", "postconditions", "cleanup", "notes", "unknowns", "evidence_refs",
+             "single_step_reason", "automation", "execution_variants", "request_contract")
+TRACE_FIELDS = ("requirement_refs", "source_identifiers", "tags", "question_refs", "finding_refs", "source_refs")
 DEFINITION_FIELDS = ("title", "objective", "status", "priority", "type", "requirement_refs", "preconditions",
                      "test_data", "steps", "postconditions", "cleanup", "state_contract", "automation_suitability",
                      "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                      "execution_variants", "request_contract", "question_refs", "finding_refs", "failure_domain",
-                     "test_basis", "primary_type", "tags", "notes")
+                     "test_basis", "primary_type", "tags", "notes", "source_identifiers", "claim_exercise_map",
+                     "composes", "e2e_stage_map")
 
 
 def _squash(text: str) -> str:
@@ -45,15 +50,41 @@ def invented_literals(texts: list[str], corpus: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], context: dict[str, Any],
+                   errors: list[str]) -> dict[str, Any]:
+    """A procedure item may carry `patch` instead of every field: it is merged over the case's last
+    validated procedure, and the complete result goes through the same gate."""
+    previous = context.get("previous") or {}
+    merged = []
+    for item in payload.get("procedures", []) or []:
+        if not isinstance(item, dict) or "patch" not in item:
+            merged.append(item)
+            continue
+        ref = str(item.get("test") or "")
+        entry = next((e for e in writes if ref in {e["id"], e["key"]}), None)
+        prior = (previous.get(entry["id"]) or {}).get("procedure") if entry and entry["test"] else None
+        patch = item.get("patch") if isinstance(item.get("patch"), dict) else None
+        if prior is None or patch is None:
+            errors.append(f"procedure for {ref or '<missing>'} patch needs an existing case with a validated "
+                          "procedure and a `patch` object; give the complete procedure instead")
+            continue
+        unknown = sorted(set(patch) - set(PATCHABLE))
+        if unknown or set(item) - {"test", "patch"}:
+            errors.append(f"procedure for {ref} patch may change only {list(PATCHABLE)} (got {unknown or sorted(set(item) - {'test', 'patch'})})")
+            continue
+        merged.append({**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref})
+    return {**payload, "procedures": merged}
+
+
 def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[str, Any],
                 context: dict[str, Any]) -> dict[str, Any]:
     errors = unknown_keys(payload, {"procedures"}, "ADR procedures")
-    writes = [e for e in analysis["test_cases"] if e["action"] in {"UPDATE", "CREATE"}]
+    writes = [e for e in analysis["test_cases"] if e["action"] in DEFINES]
+    payload = _merge_patches(payload, writes, context, errors)
     by_id = {c["id"]: c for c in base["cases"]}
     locale = base["output_locale"]
     new_questions = analysis["questions"]
-    resolved = {d["question"] for d in analysis["question_dispositions"] if d["disposition"] == "RESOLVED_BY_ADR"} | \
-        {q for q, items in base["question_dispositions"].items() if items[-1]["disposition"] == "RESOLVED_BY_ADR"}
+    resolved = {d["question"] for d in analysis["question_dispositions"] if d["disposition"] == "RESOLVED_BY_ADR"} |         {q for q, items in base["question_dispositions"].items() if items[-1]["disposition"] == "RESOLVED_BY_ADR"}
     question_keys = {q["id"] for q in base["questions"]} | {q["key"] for q in new_questions} | {q["id"] for q in new_questions}
     blocking = {q["id"] for q in base["questions"] if q["blocking"] and q["id"] not in resolved}
     blocking |= {q["key"] for q in new_questions if q["blocking"]} | {q["id"] for q in new_questions if q["blocking"]}
@@ -104,19 +135,115 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
             errors.append(f"{label} states {invented}, which no selected evidence contains; never invent a route, "
                           "selector, URL or message — cite it, or keep the step's intent and declare "
                           "MISSING_EXECUTION_SURFACE / UNKNOWN_SETUP_PATH")
-    cases, changes = {}, {}
+    cases, changes, revalidation = {}, {}, {}
+    if errors:
+        return {"errors": errors, "cases": cases, "changes": changes}
+    for entry in writes:
+        for decl in entry.get("claim_exercises", []):
+            steps = validated[entry["id"]]["steps"]
+            if decl["disposition"] == "STILL_EXERCISED" and not 1 <= decl["step"] <= len(steps):
+                errors.append(f"{entry['id']} claim_exercises {decl['claim']} names step {decl['step']}, which the "
+                              f"resulting procedure ({len(steps)} steps) does not have")
     if errors:
         return {"errors": errors, "cases": cases, "changes": changes}
     allocations = _new_structures(writes, analysis, base)
     for entry in writes:
         procedure = validated[entry["id"]]
-        case = assemble(entry, procedure, by_id.get(entry["id"]), analysis, base, allocations)
+        case, notes = assemble(entry, procedure, by_id.get(entry["id"]), analysis, base, allocations)
         _schema(case, f"resulting {entry['id']}", errors)
         cases[entry["id"]] = case
-        if entry["action"] == "UPDATE":
+        revalidation[entry["id"]] = notes
+        if entry["test"]:
             changes[entry["id"]] = change_record(by_id[entry["id"]], case)
+    for entry in analysis["test_cases"]:
+        if entry["action"] == "RETRACE":
+            case, notes = retrace(by_id[entry["id"]], entry, analysis, base)
+            _schema(case, f"retraced {entry['id']}", errors)
+            cases[entry["id"]], revalidation[entry["id"]] = case, notes
+            changes[entry["id"]] = change_record(by_id[entry["id"]], case)
+    for survivor, retired in _consolidations(analysis).items():
+        before = cases.get(survivor, by_id[survivor])
+        case = absorb(before, [by_id[r] for r in retired])
+        _schema(case, f"consolidation survivor {survivor}", errors)
+        cases[survivor] = case
+        changes[survivor] = change_record(by_id[survivor], case)
+        revalidation.setdefault(survivor, {})["absorbed"] = retired
     return {"errors": errors, "cases": cases, "changes": changes, "procedures": validated,
+            "traceability": revalidation,
             "new_scenarios": allocations["scenarios"], "new_coverage_points": allocations["coverage_points"]}
+
+
+def _consolidations(analysis: dict[str, Any]) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for entry in analysis["test_cases"]:
+        if entry["action"] == "CONSOLIDATE":
+            result.setdefault(entry["survivor"], []).append(entry["id"])
+    return result
+
+
+def _identifier_of(base: dict[str, Any], analysis: dict[str, Any]) -> dict[str, str]:
+    requirements = [*base["requirements"], *base["adr_requirements"], *analysis["new_requirements"]]
+    return {r["id"]: r["source_identifier"] for r in requirements if r.get("source_identifier")}
+
+
+def traceability(previous: dict[str, Any] | None, entry: dict[str, Any], analysis: dict[str, Any],
+                 base: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, Any]]:
+    """Requirement refs, identifiers and tags of a resulting case. Existing granular identifiers and
+    tags are kept; only an explicitly removed requirement takes its own identifier away. A case gets
+    the requirements its decisions *change* (or the ones it names explicitly), never every
+    requirement a decision merely relates to: those are recorded as contextual association."""
+    identifier = _identifier_of(base, analysis)
+    previous = previous or {}
+    removed = [r["requirement"] for r in entry.get("remove_requirements", [])]
+    decisions = entry.get("decisions", [])
+    changes_of = analysis.get("changes_of") or {}
+    if entry.get("requirements") is not None:
+        added = list(entry["requirements"])
+    elif previous:
+        added = [r for d in decisions for r in changes_of.get(d, analysis["requirements_of"].get(d, []))]
+    else:
+        added = [r for d in decisions for r in changes_of.get(d, [])] or \
+            [r for d in decisions for r in analysis["requirements_of"].get(d, [])]
+    refs = list(dict.fromkeys([*[r for r in previous.get("requirement_refs", []) if r not in removed], *added]))
+    related = [r for d in decisions for r in analysis["requirements_of"].get(d, [])]
+    contextual = [r for r in dict.fromkeys(related) if r not in refs and r not in removed]
+    keep = {identifier[r] for r in refs if r in identifier}
+    dropped = {identifier[r] for r in removed if r in identifier} - keep
+    new_ids = [identifier[r] for r in refs if r in identifier]
+    identifiers = list(dict.fromkeys([*[i for i in previous.get("source_identifiers", []) if i not in dropped], *new_ids]))
+    tags = list(dict.fromkeys([*[t for t in previous.get("tags", []) if t not in dropped], *new_ids]))
+    notes = {"requirements_added": [r for r in refs if r not in previous.get("requirement_refs", [])],
+             "requirements_removed": entry.get("remove_requirements", []),
+             "contextual_requirements": contextual,
+             "identifiers_preserved": [i for i in previous.get("source_identifiers", []) if i in identifiers],
+             "identifiers_removed": sorted(dropped)}
+    return {"requirement_refs": refs, "source_identifiers": identifiers, "tags": tags}, notes
+
+
+def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], steps: list[dict[str, Any]]
+                    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Revalidate the previous claim -> step mapping against the resulting procedure. A mapping is
+    kept unchanged only when its observed step still says the same thing; otherwise the model's
+    explicit revalidation decides, and an unrevalidated mapping is dropped, never copied stale."""
+    declared = {d["claim"]: d for d in entry.get("claim_exercises", [])}
+    old_steps = (previous or {}).get("steps", [])
+    kept, record = [], []
+    for item in (previous or {}).get("claim_exercise_map", []) or []:
+        decl = declared.get(item["claim_id"])
+        if decl and decl["disposition"] == "STILL_EXERCISED":
+            kept.append({**copy.deepcopy(item), "step_refs": [decl["step"]]})
+            record.append({"claim": item["claim_id"], "result": "REVALIDATED", "step": decl["step"]})
+        elif decl:
+            record.append({"claim": item["claim_id"], "result": "NO_LONGER_EXERCISED", "reason": decl["reason"]})
+        elif all(isinstance(n, int) and 1 <= n <= min(len(steps), len(old_steps)) and
+                 _squash(steps[n - 1].get("expected_result")) == _squash(old_steps[n - 1].get("expected_result"))
+                 for n in item.get("step_refs", [])):
+            kept.append(copy.deepcopy(item))
+            record.append({"claim": item["claim_id"], "result": "KEPT_ORACLE_UNCHANGED"})
+        else:
+            record.append({"claim": item["claim_id"], "result": "STALE_REMOVED",
+                           "reason": "the observed step changed and the mapping was not revalidated"})
+    return kept, record
 
 
 def _new_structures(writes: list[dict[str, Any]], analysis: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
@@ -148,15 +275,12 @@ def _new_structures(writes: list[dict[str, Any]], analysis: dict[str, Any], base
 
 
 def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[str, Any] | None,
-             analysis: dict[str, Any], base: dict[str, Any], allocations: dict[str, Any]) -> dict[str, Any]:
+             analysis: dict[str, Any], base: dict[str, Any], allocations: dict[str, Any]
+             ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The complete resulting Test Case, in the canonical shape (the same fields build_canonical writes)."""
     design = entry["design"]
     decisions = {d["id"]: d for d in [*base["decisions"], *analysis["decisions"]]}
-    requirements = {r["id"]: r for r in [*base["requirements"], *base["adr_requirements"], *analysis["new_requirements"]]}
-    decision_reqs = [r for d in entry["decisions"] for r in analysis["requirements_of"].get(d, [])]
-    requirement_refs = list(dict.fromkeys([*(previous or {}).get("requirement_refs", []), *decision_reqs]))
-    identifiers = list(dict.fromkeys(requirements[r]["source_identifier"] for r in requirement_refs
-                                     if requirements.get(r, {}).get("source_identifier")))
+    trace, notes = traceability(previous, entry, analysis, base)
     resolved = {d["question"] for d in analysis["question_dispositions"] if d["disposition"] == "RESOLVED_BY_ADR"}
     question_ids = {q["key"]: q["id"] for q in analysis["questions"]}
     questions = [q for q in (previous or {}).get("question_refs", []) if q not in resolved]
@@ -177,31 +301,65 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
     case = {
         "schema_version": "2.2", "id": entry["id"], "title": design["title"], "status": procedure["status"],
         "priority": design["priority"], "type": design["primary_type"], "objective": design["objective"],
-        "requirement_refs": requirement_refs, "scenario_refs": scenario_refs, "coverage_point_refs": point_refs,
+        "requirement_refs": trace["requirement_refs"], "scenario_refs": scenario_refs, "coverage_point_refs": point_refs,
         "source_refs": source_refs, "preconditions": procedure["preconditions"], "test_data": procedure["test_data"],
         "steps": procedure["steps"], "postconditions": procedure["postconditions"], "cleanup": procedure["cleanup"],
-        "state_contract": procedure_stage.state_contract(procedure["cleanup"]), "tags": identifiers,
+        "state_contract": procedure_stage.state_contract(procedure["cleanup"]), "tags": trace["tags"],
         "notes": procedure["notes"] + [f"{u['kind']}: {u['detail']}" for u in procedure["unknowns"]],
         "test_basis": design["basis"], "primary_type": design["primary_type"],
         "secondary_tags": list((previous or {}).get("secondary_tags", [])), "execution_status": procedure["status"],
         "question_refs": sorted(set(questions)), "finding_refs": sorted(set(findings)),
-        "composes": list((previous or {}).get("composes", [])),
+        "composes": list((previous or {}).get("composes", [])) or list(entry.get("composes", [])),
         "automation_candidate": procedure["automation_suitability"] in {"HIGH", "MEDIUM"},
         "automation_layer": procedure["automation_layer"], "automation_tool_hint": procedure["automation_tool_hint"],
         "deterministic": design["basis"] != "EXPLORATORY", "priority_reason": design["priority_reason"],
         "automation_suitability": procedure["automation_suitability"],
         "automation_readiness": procedure["automation_readiness"], "readiness_blockers": procedure["readiness_blockers"],
-        "failure_domain": design["failure_domain"], "source_identifiers": identifiers,
+        "failure_domain": design["failure_domain"], "source_identifiers": trace["source_identifiers"],
     }
-    if previous and previous.get("claim_exercise_map"):
-        case["claim_exercise_map"] = copy.deepcopy(previous["claim_exercise_map"])
+    kept, record = claim_exercises(previous, entry, procedure["steps"])
+    notes["claim_exercises"] = record
+    if kept:
+        case["claim_exercise_map"] = kept
+    exception = (previous or {}).get("atomicity_exception")
+    if exception:
+        still = [c for c in exception.get("claim_ids", []) if any(k["claim_id"] == c for k in kept)]
+        if len(still) > 1:
+            case["atomicity_exception"] = {**copy.deepcopy(exception), "claim_ids": still}
+    for field in ("e2e_stage_map", "expansion_checklist_item"):
+        if (previous or {}).get(field):
+            case[field] = copy.deepcopy(previous[field])
     for field in ("execution_variants", "request_contract"):
         if procedure.get(field):
             case[field] = procedure[field]
     if design.get("dimension"):
         case["expansion_dimension"] = design["dimension"]
+    elif (previous or {}).get("expansion_dimension"):
+        case["expansion_dimension"] = previous["expansion_dimension"]
     if procedure.get("single_step_reason"):
         case["single_step_reason"] = procedure["single_step_reason"]
+    return case, notes
+
+
+def retrace(previous: dict[str, Any], entry: dict[str, Any], analysis: dict[str, Any], base: dict[str, Any]
+            ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A traceability correction: only requirement refs, identifiers and tags change; the procedure,
+    oracle and every other field keep their bytes."""
+    trace, notes = traceability(previous, {**entry, "decisions": []}, analysis, base)
+    return {**copy.deepcopy(previous), **trace}, notes
+
+
+def absorb(survivor: dict[str, Any], retired: list[dict[str, Any]]) -> dict[str, Any]:
+    """The survivor of an approved consolidation keeps its own definition and gains every legitimate
+    reference of the retired equivalents, so no trace, Question or Finding is lost."""
+    case = copy.deepcopy(survivor)
+    for other in retired:
+        for field in TRACE_FIELDS:
+            merged = list(case.get(field, []))
+            for value in other.get(field, []):
+                if value not in merged:
+                    merged.append(value)
+            case[field] = sorted(merged) if field in {"question_refs", "finding_refs"} else merged
     return case
 
 

@@ -34,6 +34,22 @@ SEMANTIC_FIELDS = {"title", "objective", "preconditions", "test_data", "steps", 
                    "requirement_refs", "type", "primary_type", "test_basis", "failure_domain", "request_contract",
                    "execution_variants", "status"}
 REVIEW_UPDATE_SAME = "UPDATE_SAME_TEST_CASE"
+# ADR actions whose resulting definition is published; all but CREATE update the same Work Item.
+PUBLISHED_ACTIONS = ("UPDATE", "CREATE", "CORRECT", "RETRACE")
+
+
+def written_entries(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every case whose definition this round changes, in order: written entries, then each
+    consolidation survivor that is not itself written (it gains the retired cases' references)."""
+    entries = [e for e in analysis["test_cases"] if e["action"] in PUBLISHED_ACTIONS]
+    listed = {e["id"] for e in analysis["test_cases"]}
+    for entry in analysis["test_cases"]:
+        if entry["action"] == "CONSOLIDATE" and entry["survivor"] not in listed:
+            listed.add(entry["survivor"])
+            entries.append({"id": entry["survivor"], "action": "ABSORB", "impact": "DIRECT",
+                            "decisions": [d for e in analysis["test_cases"] if e.get("survivor") == entry["survivor"]
+                                          for d in e["decisions"]]})
+    return entries
 
 
 def effective_canonical(run_dir: Path, document: dict[str, Any]) -> dict[str, Any]:
@@ -63,7 +79,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
                         built: dict[str, Any]) -> dict[str, Any]:
     states = document["case_states"]
     history = document["case_history"]
-    writes = [e for e in analysis["test_cases"] if e["action"] in {"UPDATE", "CREATE"}]
+    writes = written_entries(analysis)
     records = []
     for entry in writes:
         case = built["cases"][entry["id"]]
@@ -76,7 +92,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
             "effective_definition_digest": last["effective_definition_digest"],
             "supersedes": states[entry["id"]].get("supersedes"),
             "changed_fields": last["changed_fields"],
-            "semantic_change": entry["action"] == "UPDATE" and bool(set(last["changed_fields"]) & SEMANTIC_FIELDS),
+            "semantic_change": entry["action"] != "CREATE" and bool(set(last["changed_fields"]) & SEMANTIC_FIELDS),
             "source_refs": [{"source": p["source"], "reference": p["reference"]}
                             for d in analysis["decisions"] if d["id"] in entry["decisions"] for p in d["provenance"]],
         }
@@ -87,6 +103,10 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
     proposals = [{"export_key": states[e["id"]]["export_key"], "local_id": e["id"],
                   "superseded_by": states[e["superseded_by"]]["export_key"], "decision_refs": e["decisions"],
                   "reason": e["reason"]} for e in analysis["test_cases"] if e["action"] == "SUPERSEDE"]
+    consolidations = [{"export_key": states[e["id"]]["export_key"], "local_id": e["id"],
+                       "consolidated_into": states[e["survivor"]]["export_key"], "decision_refs": e["decisions"],
+                       "reason": e["reason"], "remote_action": "NONE_KEEP_HISTORY"}
+                      for e in analysis["test_cases"] if e["action"] == "CONSOLIDATE"]
     active = sum(s["state"] == "ACTIVE" for s in states.values())
     return {
         "schema_version": "adr-1", "kind": "FTD_ADR_AZURE_DELTA",
@@ -94,8 +114,10 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
         "adr": {"adr_run_id": document["adr_run_id"], "effective_digest": document["effective_digest"],
                 "previous_adr_id": document["previous_adr_id"], "lineage": document["lineage"]},
         "test_cases": records, "suites": suites, "supersede_proposals": proposals,
+        "consolidation_proposals": consolidations,
         "diagnostics": {"create": sum(e["action"] == "CREATE" for e in writes),
-                        "update": sum(e["action"] == "UPDATE" for e in writes),
+                        "update": sum(e["action"] != "CREATE" for e in writes),
+                        "consolidation_proposals": len(consolidations),
                         "supersede_proposals": len(proposals), "untouched": active - len(records),
                         "delete_operations": 0, "live_azure_calls": 0},
     }
@@ -103,7 +125,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
 
 def validate_delta(package: dict[str, Any], analysis: dict[str, Any]) -> list[str]:
     """The delta holds exactly the intended definitions: no unaffected case, no duplicate key."""
-    intended = {e["id"] for e in analysis["test_cases"] if e["action"] in {"UPDATE", "CREATE"}}
+    intended = {e["id"] for e in written_entries(analysis)}
     present = [r["local_id"] for r in package["test_cases"]]
     errors = []
     if set(present) != intended or len(present) != len(set(present)):
@@ -264,7 +286,8 @@ def local_preview(package: dict[str, Any]) -> dict[str, Any]:
     """What the delta would ask Azure for — computed locally, without any connection."""
     return {"operation": "LOCAL_ADR_DELTA_ONLY", "adr_run_id": package["adr"]["adr_run_id"],
             "create": [r["export_key"] for r in package["test_cases"] if r["adr"]["action"] == "CREATE"],
-            "update": [r["export_key"] for r in package["test_cases"] if r["adr"]["action"] == "UPDATE"],
+            "update": [r["export_key"] for r in package["test_cases"] if r["adr"]["action"] != "CREATE"],
+            "consolidation_proposals": package.get("consolidation_proposals", []),
             "supersede_proposals": package["supersede_proposals"],
             "semantic_updates": [r["export_key"] for r in package["test_cases"] if r["adr"]["semantic_change"]],
             "untouched": package["diagnostics"]["untouched"], "delete_operations": 0, "live_azure_calls": 0,

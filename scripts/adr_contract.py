@@ -11,6 +11,7 @@ weakens them and never forks the canonical stages.
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -30,6 +31,7 @@ STATEMENT_KINDS = (
     "RISK", "MIGRATION_CONCERN", "IMPLEMENTATION_FACT", "OPERATIONAL_FACT", "INTEGRATION_CHANGE",
     "ACTOR_OR_PERMISSION_CHANGE", "STATE_OR_WORKFLOW_CHANGE", "DATA_CHANGE", "PHYSICAL_OR_DEVICE_CHANGE",
     "NON_FUNCTIONAL_CHANGE", "PROPOSAL", "DRAFT_IDEA", "REJECTED_IDEA", "FUTURE_IDEA", "REFERENCE_INFORMATION",
+    "TEST_MAINTENANCE",
 )
 STATEMENT_STATUSES = ("APPROVED", "DRAFT", "PROPOSED", "REJECTED", "FUTURE", "OBSERVED", "UNCERTAIN", "REFERENCE")
 STATEMENT_DISPOSITIONS = ("DECISION", "QUESTION", "FINDING", "CONTEXT", "NO_TEST_IMPACT")
@@ -37,13 +39,29 @@ CONFIDENCE = ("HIGH", "MEDIUM", "LOW")
 CLAIM_DISPOSITIONS = ("COVERED_BY_EXISTING", "COVERED_BY_UPDATE", "NEW_TEST", "QUESTION", "NOT_TESTABLE")
 DECISION_STATUSES = ("APPROVED", "DRAFT", "SUPPORTING", "REFERENCE", "SUPERSEDED", "UNKNOWN")
 RELATIONSHIPS = ("CONFIRMS", "CLARIFIES", "ADDS_BEHAVIOR", "CHANGES", "SUPERSEDES", "REMOVES_BEHAVIOR",
-                 "CONFLICTS_WITH", "NO_TEST_IMPACT", "UNCLEAR", "ALREADY_INCORPORATED", "REVOKES_DECISION")
+                 "CONFLICTS_WITH", "NO_TEST_IMPACT", "UNCLEAR", "ALREADY_INCORPORATED", "REVOKES_DECISION",
+                 "MAINTAINS_TEST_SUITE")
 BEHAVIOR_CHANGING = {"ADDS_BEHAVIOR", "CHANGES", "SUPERSEDES", "REMOVES_BEHAVIOR"}
 NEEDS_PREVIOUS = {"CHANGES", "SUPERSEDES", "REMOVES_BEHAVIOR", "CONFLICTS_WITH"}
-ACTIONS = ("AFFECTED_NO_CHANGE", "UPDATE", "CREATE", "SUPERSEDE", "REVIEW_ONLY", "CONFLICT")
+# MAINTAINS_TEST_SUITE: an approved maintenance of the suite itself (a defective Test Case, a wrong
+# trace, a duplicate, a readiness or fixture update). It never changes product behavior and can
+# never back UPDATE / CREATE / SUPERSEDE; only CORRECT / RETRACE / CONSOLIDATE.
+MAINTENANCE = "MAINTAINS_TEST_SUITE"
+ACTIONS = ("AFFECTED_NO_CHANGE", "UPDATE", "CREATE", "SUPERSEDE", "REVIEW_ONLY", "CONFLICT",
+           "CORRECT", "RETRACE", "CONSOLIDATE")
 WRITES_DEFINITION = {"UPDATE", "CREATE"}
+DEFINES = {"UPDATE", "CREATE", "CORRECT"}        # a procedure is (re)validated by the gate
+MAINTENANCE_ACTIONS = {"CORRECT", "RETRACE", "CONSOLIDATE"}
+UNCHANGED_DEFINITION = {"AFFECTED_NO_CHANGE", "REVIEW_ONLY", "CONFLICT", "SUPERSEDE", "CONSOLIDATE"}
+CORRECTION_INTENTS = ("TEST_DEFINITION_CORRECTION", "READINESS_UPDATE", "FIXTURE_OR_ENVIRONMENT_UPDATE",
+                      "IMPLEMENTATION_EVIDENCE")
+DEFECT_KINDS = ("FALSE_PASS_RISK", "REJECTED_BEFORE_TARGET", "WRONG_ACTOR_OR_AUTHORIZATION", "UNREACHABLE_BRANCH",
+                "STALE_STATE", "GENERIC_ERROR_ACCEPTED", "WRONG_OR_UNAPPROVED_ORACLE", "OVERLY_BROAD_ORACLE",
+                "ACTION_ORACLE_MISMATCH", "COMPOUND_STEP", "TRANSIENT_OBSERVATION", "FIXTURE_NOT_WORKFLOW",
+                "INCOMPLETE_E2E", "NOT_CONCURRENT", "MISSING_POSITIVE_CONTROL", "SETUP_OR_CLEANUP", "OTHER")
+CLAIM_EXERCISE = ("STILL_EXERCISED", "NO_LONGER_EXERCISED")
 IMPACTS = ("DIRECT", "INDIRECT")
-BASES = ("ACCEPTANCE", "DERIVED", "CHARACTERIZATION", "EXPLORATORY")
+BASES = ("ACCEPTANCE", "DERIVED", "CHARACTERIZATION", "EXPLORATORY", "E2E")
 DIMENSION_DISPOSITIONS = ("MATERIALIZED", "ALREADY_COVERED", "QUESTION_REQUIRED", "NOT_APPLICABLE")
 QUESTION_DISPOSITIONS = ("RESOLVED_BY_ADR", "PARTIALLY_ANSWERED_BY_ADR", "STILL_OPEN")
 FINDING_DISPOSITIONS = ("RESOLVED_BY_ADR", "STILL_APPLIES", "SUPERSEDED_BY_ADR")
@@ -102,6 +120,8 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
     question_ids = {q["id"] for q in base["questions"]}
     finding_ids = {f["id"] for f in base["findings"]}
     adr_paths = set(base["sources"]) | set(texts)
+    cases_by_id = {c["id"]: c for c in base["cases"]}
+    prior_definitions = context.get("previous") or {}
 
     # 1. every file read in this round is semantically reviewed; its document status is not the
     #    authority of each statement inside it (a file may mix decisions, notes, ideas, questions)
@@ -197,7 +217,7 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             if not _text(item.get(field)):
                 errors.append(f"{label} requires {field}")
         check_locale(f"{label}.statement", item.get("statement"), locale, errors)
-        if relationship in {"NO_TEST_IMPACT", "CONFIRMS", "CLARIFIES", "ALREADY_INCORPORATED"} and \
+        if relationship in {"NO_TEST_IMPACT", "CONFIRMS", "CLARIFIES", "ALREADY_INCORPORATED", MAINTENANCE} and \
                 len(_text(item.get("reason")).split()) < 3:
             errors.append(f"{label} {relationship} requires a reason")
         conflicting = _list(item.get("conflicting_statements"))
@@ -302,27 +322,159 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             if decision_key not in by_key:
                 errors.append(f"{label} cites unknown decision {decision_key}")
         approved = [k for k in cited if by_key.get(k, {}).get("status") == "APPROVED"
-                    and by_key[k]["relationship"] not in {"ALREADY_INCORPORATED", "NO_TEST_IMPACT"}]
+                    and by_key[k]["relationship"] not in {"ALREADY_INCORPORATED", "NO_TEST_IMPACT", MAINTENANCE}]
+        maintenance = [k for k in cited if by_key.get(k, {}).get("status") == "APPROVED"
+                       and by_key[k]["relationship"] == MAINTENANCE]
         if action in WRITES_DEFINITION | {"SUPERSEDE"} and not approved:
             errors.append(f"{label} {action} needs an APPROVED decision that changes behavior; drafts, supporting "
-                          "material and unclear authority become REVIEW_ONLY with a Question")
+                          "material and unclear authority become REVIEW_ONLY with a Question (an approved suite "
+                          "maintenance is CORRECT / RETRACE / CONSOLIDATE, never a behavior change)")
+        if action in MAINTENANCE_ACTIONS and not maintenance:
+            errors.append(f"{label} {action} needs an APPROVED {MAINTENANCE} decision (the approval of this suite "
+                          "maintenance, quoted from its source); an unapproved request stays REVIEW_ONLY")
         reason = _text(item.get("reason"))
         if not reason:
             errors.append(f"{label} requires reason")
         check_locale(f"{label}.reason", reason, locale, errors)
+        previous_case = cases_by_id.get(existing)
+        prior = prior_definitions.get(existing or "", {})
         design = item.get("design") if isinstance(item.get("design"), dict) else None
-        if action in WRITES_DEFINITION:
-            if design is None:
-                errors.append(f"{label} {action} requires the complete resulting design")
+        patch = item.get("design_patch") if isinstance(item.get("design_patch"), dict) else None
+        if design is not None and patch is not None:
+            errors.append(f"{label} gives both design and design_patch; give the complete design or a patch")
+        if patch is not None:
+            if action not in {"UPDATE", "CORRECT"}:
+                errors.append(f"{label} {action} cannot carry a design_patch")
+            elif not prior.get("design"):
+                errors.append(f"{label} design_patch needs the case's last validated design, which is not available; "
+                              "give the complete design")
             else:
-                _validate_design(design, label, locale, errors)
+                extra = sorted(set(patch) - DESIGN_FIELDS)
+                if extra:
+                    errors.append(f"{label} design_patch contains runtime-owned or unknown fields {extra}")
+                design = {**{k: v for k, v in prior["design"].items() if v not in (None, "")}, **patch}
+        if action == "CORRECT" and design is None and prior.get("design"):
+            design = copy.deepcopy(prior["design"])
+        if action in DEFINES:
+            if design is None:
+                errors.append(f"{label} {action} requires the complete resulting design (or a design_patch)")
+            else:
+                # fields a patch leaves untouched already passed their own stage's gates: they are
+                # carried, not re-judged; only what changes is validated again
+                base_design = prior.get("design") if (patch is not None or item.get("design") is None) else None
+                same = {f for f in DESIGN_FIELDS if base_design and _text(design.get(f)) == _text(base_design.get(f))}
+                if not base_design or same != DESIGN_FIELDS:
+                    _validate_design(design, label, locale, errors, unchanged=same)
         elif design is not None:
-            errors.append(f"{label} {action} must not carry a design; only UPDATE / CREATE change a definition")
+            errors.append(f"{label} {action} must not carry a design; only UPDATE / CREATE / CORRECT change a definition")
+        # E2E parity with the canonical stages: an E2E journey keeps its classification and composition
+        previous_basis = (previous_case or {}).get("test_basis")
+        new_basis = _text((design or {}).get("basis")) or "ACCEPTANCE"
+        composes = _list(item.get("composes"))
+        if design is not None and action in {"UPDATE", "CORRECT"} and previous_basis:
+            if (previous_basis == "E2E") != (new_basis == "E2E"):
+                errors.append(f"{label} would change the case's basis from {previous_basis} to {new_basis}; an E2E "
+                              "journey stays E2E (a different kind of case is SUPERSEDE + CREATE)")
+        if action == "CREATE" and new_basis == "E2E" and len(composes) < 2:
+            errors.append(f"{label} an E2E journey composes at least two atomic Test Cases (`composes`)")
+        if composes and not (action == "CREATE" and new_basis == "E2E"):
+            errors.append(f"{label} `composes` is only for a new E2E journey; an existing journey keeps its composition")
+        intent = _text(item.get("intent")) or None
+        defects = _list(item.get("defects"))
+        authority_refs = _list(item.get("authority_refs"))
+        if action == "CORRECT":
+            if intent not in CORRECTION_INTENTS:
+                errors.append(f"{label} CORRECT intent must be one of {CORRECTION_INTENTS}")
+            if intent == "TEST_DEFINITION_CORRECTION" and not defects:
+                errors.append(f"{label} TEST_DEFINITION_CORRECTION names the defect kind(s) it corrects")
+            for kind in defects:
+                if kind not in DEFECT_KINDS:
+                    errors.append(f"{label} defect {kind!r} must be one of {DEFECT_KINDS}")
+            changed = {f for f in ("expected", "actor", "state", "trigger") if prior.get("design") and design
+                       and _text(design.get(f)) != _text(prior["design"].get(f))}
+            if changed and intent != "TEST_DEFINITION_CORRECTION":
+                errors.append(f"{label} {intent} cannot change {sorted(changed)}; that is a TEST_DEFINITION_CORRECTION")
+            if "expected" in changed:
+                own = set((previous_case or {}).get("requirement_refs", []))
+                if not authority_refs or not set(authority_refs) <= own:
+                    errors.append(f"{label} corrects the oracle: authority_refs must name the case's own requirement(s) "
+                                  "whose existing authority defines the corrected expected result — approval to "
+                                  "correct a Test Case is never authority to change product behavior")
+        elif intent or defects or authority_refs:
+            errors.append(f"{label} intent / defects / authority_refs belong to CORRECT only")
+        # explicit, case-level traceability (never every related requirement on every case)
+        explicit = item.get("requirements")
+        requirements = _list(explicit) if explicit is not None else None
+        removals = []
+        for removal in item.get("remove_requirements", []) or []:
+            removal = removal if isinstance(removal, dict) else {"requirement": removal}
+            removals.append({"requirement": _text(removal.get("requirement")), "reason": _text(removal.get("reason"))})
+        for ref_id in requirements or []:
+            if ref_id not in requirement_ids:
+                errors.append(f"{label} requirements names unknown requirement {ref_id}")
+        if requirements is not None and action not in {"UPDATE", "CREATE", "CORRECT", "RETRACE"}:
+            errors.append(f"{label} {action} cannot change requirement traceability")
+        if removals and action not in {"UPDATE", "CORRECT", "RETRACE"}:
+            errors.append(f"{label} {action} cannot remove requirement traceability")
+        for removal in removals:
+            if removal["requirement"] not in (previous_case or {}).get("requirement_refs", []):
+                errors.append(f"{label} removes {removal['requirement']!r}, which the case does not reference")
+            if len(removal["reason"].split()) < 3:
+                errors.append(f"{label} removing {removal['requirement']} requires a reason (why the trace is wrong)")
+            if removal["requirement"] in (requirements or []):
+                errors.append(f"{label} both adds and removes {removal['requirement']}")
+        if action == "RETRACE" and not (requirements or removals):
+            errors.append(f"{label} RETRACE adds (`requirements`) or removes (`remove_requirements`) a trace")
+        if action == "CORRECT" and requirements:
+            errors.append(f"{label} CORRECT keeps the case's requirements; a missing trace is a RETRACE")
+        claim_exercises = []
+        for decl in item.get("claim_exercises", []) or []:
+            decl = decl if isinstance(decl, dict) else {}
+            record = {"claim": _text(decl.get("claim")), "disposition": _text(decl.get("disposition")),
+                      "step": decl.get("step"), "reason": _text(decl.get("reason")) or None}
+            known_claims = {m.get("claim_id") for m in (previous_case or {}).get("claim_exercise_map", []) or []}
+            if action not in {"UPDATE", "CORRECT"}:
+                errors.append(f"{label} {action} cannot revalidate claim exercises")
+            if record["claim"] not in known_claims:
+                errors.append(f"{label} claim_exercises names {record['claim']!r}, which the case does not exercise")
+            if record["disposition"] not in CLAIM_EXERCISE:
+                errors.append(f"{label} claim_exercises {record['claim']} disposition must be one of {CLAIM_EXERCISE}")
+            if record["disposition"] == "STILL_EXERCISED" and not isinstance(record["step"], int):
+                errors.append(f"{label} claim_exercises {record['claim']} STILL_EXERCISED names the step that observes it")
+            if record["disposition"] == "NO_LONGER_EXERCISED" and len((record["reason"] or "").split()) < 3:
+                errors.append(f"{label} claim_exercises {record['claim']} NO_LONGER_EXERCISED requires a reason")
+            claim_exercises.append(record)
+        survivor = _text(item.get("survivor")) or None
+        if action == "CONSOLIDATE":
+            if not survivor or survivor not in active:
+                errors.append(f"{label} CONSOLIDATE names an active `survivor` Test Case")
+            elif survivor == existing:
+                errors.append(f"{label} cannot be consolidated into itself")
+            else:
+                mine, theirs = previous_case or {}, cases_by_id.get(survivor, {})
+                for field in ("test_basis", "primary_type"):
+                    if mine.get(field) != theirs.get(field):
+                        errors.append(f"{label} and {survivor} differ in {field} ({mine.get(field)} vs "
+                                      f"{theirs.get(field)}); only equivalent cases are consolidated")
+            if len(_text(item.get("equivalence")).split()) < 6:
+                errors.append(f"{label} CONSOLIDATE explains in `equivalence` why actor, state, trigger and expected "
+                              "result are the same behavior — similar wording is not equivalence")
+            composers = [c["id"] for c in base["cases"] if c["id"] in active and existing in c.get("composes", [])]
+            if composers:
+                errors.append(f"{label} is composed by the E2E journey(s) {composers}; consolidating it would "
+                              "leave a dangling stage")
+        elif survivor:
+            errors.append(f"{label} `survivor` belongs to CONSOLIDATE only")
         entry = {"ref": ref, "test": existing or None, "key": key or None, "action": action,
                  "impact": _text(item.get("impact")), "decisions": cited, "reason": reason,
-                 "design": _design(design) if design else None,
+                 "design": _design(design) if design is not None and action in DEFINES else None,
+                 "design_patch": sorted(patch) if patch is not None else None,
                  "supersedes": _text(item.get("supersedes")) or None,
-                 "superseded_by": _text(item.get("superseded_by")) or None}
+                 "superseded_by": _text(item.get("superseded_by")) or None,
+                 "requirements": requirements, "remove_requirements": removals,
+                 "claim_exercises": claim_exercises, "composes": composes,
+                 "intent": intent, "defects": defects, "authority_refs": authority_refs,
+                 "survivor": survivor, "equivalence": _text(item.get("equivalence")) or None}
         refs[ref] = entry
         entries.append(entry)
     creates = {e["key"]: e for e in entries if e["action"] == "CREATE"}
@@ -337,6 +489,31 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             if refs.get(entry["supersedes"], {}).get("action") != "SUPERSEDE":
                 errors.append(f"test case {entry['ref']} supersedes {entry['supersedes']}, which needs its own "
                               "SUPERSEDE entry")
+    for entry in entries:
+        for ref in entry["composes"]:
+            if ref not in active and refs.get(ref, {}).get("action") != "CREATE":
+                errors.append(f"test case {entry['ref']} composes {ref!r}, which is neither active nor created here")
+        if entry["action"] == "CONSOLIDATE" and entry["survivor"]:
+            fate = refs.get(entry["survivor"], {}).get("action")
+            if fate in {"CONSOLIDATE", "SUPERSEDE"}:
+                errors.append(f"test case {entry['ref']} is consolidated into {entry['survivor']}, which this round "
+                              f"also retires ({fate}); no chains or cycles")
+    retired = {e["test"] for e in entries if e["action"] in {"SUPERSEDE", "CONSOLIDATE"}}
+    removed_from: dict[str, set[str]] = {}
+    for entry in entries:
+        for removal in entry["remove_requirements"]:
+            removed_from.setdefault(removal["requirement"], set()).add(entry["test"])
+    for requirement, cases_out in sorted(removed_from.items()):
+        still = [c["id"] for c in base["cases"] if c["id"] in active and c["id"] not in retired
+                 and c["id"] not in cases_out and requirement in c.get("requirement_refs", [])]
+        still += [e["ref"] for e in entries if requirement in (e["requirements"] or [])]
+        asked = any(requirement in _list(q.get("requirements")) for q in payload.get("questions", []) or [])
+        removed_rule = any(requirement in by_key[k]["previous_authority"]["requirements"]
+                           and by_key[k]["status"] == "APPROVED" and by_key[k]["relationship"] in
+                           {"REMOVES_BEHAVIOR", "SUPERSEDES"} for e in entries for k in e["decisions"] if k in by_key)
+        if not (still or asked or removed_rule):
+            errors.append(f"removing {requirement} from {sorted(cases_out)} leaves it with no Test Case: cover it "
+                          "elsewhere, raise a Question naming it, or cite the approved decision that removes the rule")
     designs = [e["design"] for e in entries if e["design"]]
     errors.extend(mechanical_templates(designs, ("title", "state", "trigger", "expected"), "ADR test designs"))
 
@@ -503,7 +680,8 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             "question_dispositions": question_dispositions, "finding_dispositions": finding_dispositions}
 
 
-def _validate_design(design: dict[str, Any], label: str, locale: str, errors: list[str]) -> None:
+def _validate_design(design: dict[str, Any], label: str, locale: str, errors: list[str],
+                     unchanged: set[str] | None = None) -> None:
     extra = sorted(set(design) - DESIGN_FIELDS)
     if extra:
         errors.append(f"{label} design contains runtime-owned or unknown fields {extra}")
@@ -512,7 +690,7 @@ def _validate_design(design: dict[str, Any], label: str, locale: str, errors: li
         errors.append(f"{label} design basis must be one of {BASES}")
     if _text(design.get("dimension")) and _text(design.get("dimension")) not in DIMENSIONS:
         errors.append(f"{label} design dimension must be one of the expansion dimensions")
-    expected = _text(design.get("expected"))
+    expected = "" if "expected" in (unchanged or set()) else _text(design.get("expected"))
     if expected and (ABSTRACT_OBSERVATION.search(expected) or semantically_empty(expected, set())):
         errors.append(f"{label} design expected result names nothing observable ({expected!r})")
     if expected and _text(design.get("basis") or "ACCEPTANCE") == "ACCEPTANCE" and compound_signals(expected):
