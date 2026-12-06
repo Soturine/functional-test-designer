@@ -12,15 +12,22 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
+WRAPPERS = sorted((ROOT / ".claude" / "commands").glob("*.md"))
+
+
+def _block(path: Path) -> str:
+    match = re.match(r"---\n(.*?)\n---\n", path.read_text(encoding="utf-8"), re.S)
+    return match.group(1) if match else ""
 
 
 def frontmatter(path: Path) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
-    if not match:
-        return {}
-    return dict(line.split(": ", 1) for line in match.group(1).splitlines() if ": " in line)
+    """Strict YAML, as a host parses it: a value that is not valid YAML (an unquoted `: `) makes
+    the host drop the skill from the model's list silently, so it must fail here."""
+    block = _block(path)
+    return yaml.safe_load(block) if block else {}
 
 
 class SkillDescriptionTests(unittest.TestCase):
@@ -59,6 +66,27 @@ class CommandWrapperTests(unittest.TestCase):
         commands = ROOT / ".claude" / "commands"
         self.assertIn("Never contacts Azure", frontmatter(commands / "ftd-azure.md")["description"])
         self.assertIn("only when the user explicitly asks", frontmatter(commands / "ftd-azure-publish.md")["description"])
+
+
+class FrontmatterParsingTests(unittest.TestCase):
+    """A real fresh-install dogfood (docs/v2.7.0/activation.md) found FTD missing from the model's
+    skill list: the new description held an unquoted `: `, so the host could not parse it. Every
+    frontmatter must be a YAML mapping whose values a naive `key: value` reader gets identically
+    (not every host runs a YAML parser)."""
+
+    def test_every_frontmatter_is_valid_yaml_and_reads_the_same_naively(self) -> None:
+        for path in (ROOT / "SKILL.md", *WRAPPERS):
+            with self.subTest(path.name):
+                block = _block(path)
+                self.assertTrue(block, "missing frontmatter")
+                parsed = yaml.safe_load(block)
+                self.assertIsInstance(parsed, dict)
+                naive = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+                for key, value in parsed.items():
+                    self.assertIsInstance(value, str, key)
+                    self.assertEqual(naive.get(key), value, f"{key} reads differently without a YAML parser")
+                    self.assertNotIn(": ", value, f"{key} holds ': ', which a plain YAML value rejects")
+                    self.assertNotIn(" #", value, f"{key} holds ' #', which YAML reads as a comment")
 
 
 if __name__ == "__main__":
