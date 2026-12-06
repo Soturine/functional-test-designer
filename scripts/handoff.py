@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""FTD -> executor handoff (`ftd-execution-handoff/1`): a local, versioned, read-only package of the
+approved Test Case definitions an executor (such as the Functional Test Executor) needs to run
+them exactly as designed, without rereading the original sources.
+
+It is an addition, not a replacement: Azure publication keeps `FTD_METADATA_V1` unchanged, and no
+executor is required to use FTD or this file. Nothing here contacts any service.
+
+Contract rules (see references/execution-handoff.md):
+- identity is the stable `export_key` plus `definition_digest` (the same digest ADR lineage
+  records), never the title;
+- planning inclusion is not execution eligibility: every case is listed with its status, and
+  `execution.eligibility` says whether it may be executed as a normative check now;
+- an executor never changes an expected result; a discrepancy is reported against the digest;
+- maintenance lineage (corrections, retraces, consolidations, supersessions) and retired aliases
+  travel with the survivor so earlier results stay attributable.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import adr  # noqa: E402
+from common import provenance, read_json, stable_digest, write_json  # noqa: E402
+
+HANDOFF_SCHEMA = "ftd-execution-handoff/1"
+ELIGIBILITY = ("ELIGIBLE", "EXPLORATORY_ONLY", "REVIEW_REQUIRED", "BLOCKED")
+
+
+def eligibility(status: str) -> str:
+    """Execution eligibility from the FTD status. READY never means executed."""
+    if str(status).startswith("BLOCKED"):
+        return "BLOCKED"
+    return {"READY": "ELIGIBLE", "EXPLORATORY": "EXPLORATORY_ONLY"}.get(status, "REVIEW_REQUIRED")
+
+
+def definition_digest(case: dict[str, Any]) -> str:
+    """The digest ADR lineage records as previous/effective_definition_digest."""
+    return adr.case_digest(case)
+
+
+def _oracle_steps(case: dict[str, Any]) -> list[int]:
+    steps = sorted({n for m in case.get("claim_exercise_map", []) or [] for n in m.get("step_refs", [])})
+    return steps or ([len(case.get("steps", []))] if case.get("steps") else [])
+
+
+def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[str, dict[str, Any]],
+                 history: list[dict[str, Any]]) -> dict[str, Any]:
+    refs = list(case.get("question_refs", []))
+    return {
+        "export_key": state["export_key"], "case_id": case["id"], "definition_digest": definition_digest(case),
+        "title": case["title"], "objective": case.get("objective"), "priority": case.get("priority"),
+        "test_basis": case.get("test_basis"), "primary_type": case.get("primary_type"),
+        "status": case["status"],
+        "execution": {"eligibility": eligibility(case["status"]),
+                      "blocking_questions": [q for q in refs if questions.get(q, {}).get("blocking")],
+                      "readiness": case.get("automation_readiness"),
+                      "readiness_blockers": list(case.get("readiness_blockers", [])),
+                      "automation_suitability": case.get("automation_suitability"),
+                      "automation_layer": case.get("automation_layer")},
+        "preconditions": list(case.get("preconditions", [])), "test_data": list(case.get("test_data", [])),
+        "steps": [{"step": n, "action": s.get("action"), "expected_result": s.get("expected_result")}
+                  for n, s in enumerate(case.get("steps", []), 1)],
+        "oracle_steps": _oracle_steps(case),
+        "postconditions": list(case.get("postconditions", [])), "cleanup": list(case.get("cleanup", [])),
+        "state_contract": case.get("state_contract"),
+        "request_contract": case.get("request_contract"),
+        "execution_variants": list(case.get("execution_variants", [])),
+        # configuration applicability is not modelled by FTD yet: an executor must not fan a case
+        # out to configurations FTD never stated
+        "configuration_applicability": None,
+        "questions": [{"id": q, "question": questions[q].get("question"), "blocking": bool(questions[q].get("blocking")),
+                       "impact": questions[q].get("impact")} for q in refs if q in questions],
+        "trace": {"requirement_refs": list(case.get("requirement_refs", [])),
+                  "source_identifiers": list(case.get("source_identifiers", [])),
+                  "source_refs": list(case.get("source_refs", []))},
+        "lineage": {"origin": state.get("origin", "CANONICAL"), "state": state.get("state", "ACTIVE"),
+                    "aliases": list(state.get("aliases", [])),
+                    "superseded_by": state.get("superseded_by"), "consolidated_into": state.get("consolidated_into"),
+                    "maintenance": [{k: h.get(k) for k in ("adr_run_id", "action", "intent", "previous_definition_digest",
+                                                           "effective_definition_digest")} for h in history]},
+    }
+
+
+def build_handoff(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
+    """The handoff of a validated run: the canonical suite, or the effective suite of a finalized
+    ADR round. Retired cases are listed (never executed) so their history stays attributable."""
+    run_dir = Path(run_dir).resolve()
+    if adr_id:
+        document = adr.load_effective(run_dir, adr_id)
+    else:
+        document = adr.canonical_effective(run_dir)
+    questions = {q["id"]: q for q in document["questions"]}
+    cases = [handoff_case(c, document["case_states"][c["id"]], questions, document["case_history"].get(c["id"], []))
+             for c in document["cases"]]
+    for item in cases:
+        if item["lineage"]["state"] != "ACTIVE":
+            item["execution"]["eligibility"] = "BLOCKED"
+            item["execution"]["retired"] = True
+    package = {
+        "schema": HANDOFF_SCHEMA, "producer": provenance(),
+        "source": {"run_id": run_dir.name, "canonical_digest": document["parent"]["canonical_digest"],
+                   "adr_run_id": document.get("adr_run_id"), "effective_digest": document["effective_digest"]},
+        "output_locale": document.get("output_locale"),
+        "rules": ["identity is export_key + definition_digest, never the title",
+                  "planning inclusion is not execution eligibility; READY never means executed",
+                  "an executor never changes an expected result; report a discrepancy instead",
+                  "a BLOCKED or retired case is not executed as a normative check",
+                  "configuration_applicability null means FTD stated none; do not fan out"],
+        "test_cases": cases,
+    }
+    package["package_digest"] = stable_digest({k: v for k, v in package.items() if k != "producer"})
+    return package
+
+
+def write_handoff(run_dir: Path, adr_id: str | None = None) -> Path:
+    package = build_handoff(run_dir, adr_id)
+    run = read_json(Path(run_dir) / "run.json")
+    folder = Path(run["artifact_root"]) / "output" / "handoff"
+    path = folder / (f"ftd-execution-handoff-{adr_id}.json" if adr_id else "ftd-execution-handoff.json")
+    write_json(path, package)
+    return path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Write the local FTD execution handoff (never contacts any service)")
+    parser.add_argument("--run", required=True)
+    parser.add_argument("--adr", help="a finalized ADR round of the run; default: the canonical suite")
+    args = parser.parse_args(argv)
+    try:
+        path = write_handoff(Path(args.run), args.adr)
+    except (adr.AdrError, ValueError, OSError) as exc:
+        print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))
+        return 1
+    print(json.dumps({"handoff": str(path), "live_calls": 0}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

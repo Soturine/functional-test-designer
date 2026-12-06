@@ -26,7 +26,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import StageError, file_digest, normalize_identifier, now, read_json, write_json
+from common import text, StageError, file_digest, normalize_identifier, now, read_json, write_json
 from design import check_locale, unknown_keys
 from procedures import (
     ABSTRACT_ACTION, ABSTRACT_OBSERVATION, ACTION_ECHO, ALTERNATIVE_OUTCOMES, AUTH_ONLY, ENVIRONMENT_CONTROL,
@@ -62,8 +62,7 @@ PAYLOAD_KEYS = {"cases", "seed_dispositions"}
 BULLET = re.compile(r"^\s*[-*]\s+(.*\S)\s*$")
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
+_text = text  # one shared helper (common.text)
 
 
 def _safe_id(value: str, label: str) -> str:

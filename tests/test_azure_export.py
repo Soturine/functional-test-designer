@@ -477,3 +477,38 @@ class LocalConversionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuestionDetailTests(unittest.TestCase):
+    """FTD-I06: Question bodies travel to Azure only when asked; the default stays byte-identical."""
+
+    def test_question_text_is_opt_in_and_leaves_the_default_unchanged(self) -> None:
+        from integrations.azure_devops import map_test_case, work_item_fields
+        for pack in ("saas-accounts", "api-refunds", "erp-sales-orders", "iot-line-monitoring"):
+            run = PackRun(pack)
+            run.finalize()
+            default = az.build_export_package(run.run_dir)
+            if any(r.get("question_refs") for r in default["test_cases"]):
+                break
+            run.close()
+        else:
+            self.skipTest("no synthetic pack has a case linked to a Question")
+        try:
+            questions = {q["id"]: q for q in az.pipeline.read_canonical(run.run_dir / "canonical-suite.json")["questions"]["questions"]}
+            record = next(r for r in default["test_cases"] if r.get("question_refs"))
+            self.assertNotIn("question_details", record)
+            plain = work_item_fields(map_test_case({**record, "id": record["export_key"]}), record["export_key"])
+            self.assertNotIn("Open questions", plain["System.Description"])
+            detailed = az.attach_question_details(az.build_export_package(run.run_dir), list(questions.values()))
+            again = next(r for r in detailed["test_cases"] if r["export_key"] == record["export_key"])
+            ref = record["question_refs"][0]
+            self.assertEqual(questions[ref]["question"], again["question_details"][0]["question"])
+            fields = work_item_fields(map_test_case({**again, "id": again["export_key"]}), again["export_key"])
+            self.assertIn("Open questions", fields["System.Description"])
+            self.assertIn(ref, fields["System.Description"])
+            self.assertEqual(plain["System.Tags"], fields["System.Tags"])
+            converted = az.convert_run(run.run_dir, question_details=True)
+            package = json.loads(Path(converted["package"]).read_text(encoding="utf-8"))
+            self.assertTrue(package["options"]["question_details"])
+        finally:
+            run.close()

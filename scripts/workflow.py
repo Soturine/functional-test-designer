@@ -323,7 +323,7 @@ def dispatch(intent: str, **request: Any) -> Any:
         _run_dir(request), chaos_ids=request.get("chaos_ids"), output=request.get("output", "json"),
         requirement_mapping=request.get("requirement_mapping"),
         target={key: request.get(key) for key in ("project", "plan", "suite")},
-        manual_import=request.get("manual_import"),
+        manual_import=request.get("manual_import"), question_details=bool(request.get("question_details")),
     )
 
 
@@ -398,13 +398,6 @@ def record_answer(
 
 def should_stop(answer: str) -> bool:
     return answer.strip().casefold() in STOP_WORDS
-
-
-def persist_clarifications(run_dir: Path, answers: list[dict[str, Any]]) -> Path:
-    path = run_dir / "clarifications.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"answers": answers}, indent=2) + "\n", encoding="utf-8")
-    return path
 
 
 def privacy_safe_metrics(answers: list[dict[str, Any]]) -> dict[str, int]:

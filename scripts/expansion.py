@@ -13,7 +13,7 @@ import json
 import re
 from typing import Any
 
-from common import StageError, jaccard, negated, normalize, normalize_identifier, similarity
+from common import text, StageError, jaccard, negated, normalize, normalize_identifier, similarity
 from design import (
     check_locale, mechanical_templates, traceability, unknown_keys, validate_questions_and_findings,
     validate_test_intent,
@@ -83,8 +83,7 @@ GUIDANCE_DISPOSITIONS = {"MATERIALIZED", "ALREADY_COVERED", "USED_FOR_ORDERING",
                          "NOT_APPLICABLE_WITH_REASON"}
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
+_text = text  # one shared helper (common.text)
 
 
 def intent_alignment(intent: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:

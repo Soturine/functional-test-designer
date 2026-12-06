@@ -972,7 +972,7 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "superseded_cases": actions.count("SUPERSEDE"), "review_only_cases": actions.count("REVIEW_ONLY"),
         "conflict_cases": actions.count("CONFLICT"), "affected_no_change_cases": actions.count("AFFECTED_NO_CHANGE"),
         "review_cases": sum(s == "NEEDS_REVIEW" for s in statuses.values()),
-        "blocked_cases": sum(s.startswith("BLOCKED") for s in statuses.values()),
+        "blocked_cases": sum(str(s).startswith("BLOCKED") for s in statuses.values()),
         "unaffected_cases": len(unaffected),
         "unaffected_cases_changed": sum(case_digest(next(c for c in document["cases"] if c["id"] == cid)) != previous[cid]
                                         for cid in unaffected),

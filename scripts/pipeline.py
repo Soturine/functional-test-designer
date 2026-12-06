@@ -36,6 +36,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common import (  # noqa: E402
+    provenance as runtime_provenance,
     GENERATOR, StageError, content_tokens, file_digest, normalize_identifier, now, read_json, stable_digest,
     write_json,
 )
@@ -345,7 +346,7 @@ def start_run(
     )
     reading_states = reading_stage.summary(reading_plan)
     run = {
-        "run_id": run_id, "generator": GENERATOR, "workspace": str(workspace),
+        "run_id": run_id, "generator": GENERATOR, "provenance": runtime_provenance(), "workspace": str(workspace),
         "artifact_root": str(root), "created_at": began, "request_text": request_text,
         "id_pattern": id_pattern, "formats": requested,
         "source_order": [list(map(str, group)) for group in source_order or []],

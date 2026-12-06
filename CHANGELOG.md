@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (v2.7.0 candidate)
+
+Maintenance integrity, activation and execution handoff. The eight gates, the 17 expansion dimensions, every command, `FTD_METADATA_V1` and the frozen v2.4.2 regression baseline are unchanged.
+
+- **ADR traceability fixes (A–G):** granular identifiers and tags survive an update; a related requirement is context, not coverage; an unclear question is never minted as a requirement; an E2E journey keeps its classification; a changed oracle withdraws stale claim exercises; wrong traces can be removed; duplicates can be consolidated.
+- **Typed maintenance intents in `/ftd-adr`:** `CORRECT` (fix a test definition without a behavior change, with intent, defect kinds and the case's own authority), `RETRACE` (add or remove requirement traces with reasons; a removal may not leave a requirement uncovered) and `CONSOLIDATE` (retire a duplicate into a survivor, keeping aliases and history; no remote delete). Each needs an approved `MAINTAINS_TEST_SUITE` decision.
+- **Version stamping (FTD-I01):** the generator follows `VERSION`; `run.json` records release, schema versions and skill commit; legacy `2.3.0`-stamped runs still verify.
+- **Azure (FTD-I07, FTD-I06):** one status policy for every `BLOCKED*` status across preview, import, prepare and apply, with a reason on every skip; optional `--question-details` exports question bodies.
+- **Execution handoff (FTD-I09):** optional local `ftd-execution-handoff/1` package (`scripts/handoff.py`) with identity, definition digest, eligibility, blockers and lineage for an executor. See [references/execution-handoff.md](references/execution-handoff.md).
+- **Activation:** the skill description and every `/ftd-*` command now say when to use them in users' words; `SKILL.md` is about 17% shorter, with detail kept in the entrypoints.
+- **Cleanup:** duplicate helpers merged, dead functions removed; one false rejection of an unchanged oracle fixed.
+
+Candidate records: [docs/v2.7.0/](docs/v2.7.0/README.md).
+
 ## 2.6.0 - 2026-11-27
 
 Native-first reading made enforceable, plus fixes found by a real dogfood and by targeted fault injection. The eight gates, the 17 expansion dimensions, every command and the frozen v2.4.2 regression baseline over the synthetic packs are unchanged.

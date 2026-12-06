@@ -46,6 +46,7 @@ def _canonical_digest(run_dir: Path) -> str | None:
 
 
 def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs_review: bool = True,
+            include_blocked: bool = True,
             adr: str | None = None, review: dict[str, str] | None = None) -> dict[str, Any]:
     """Read-only: resolve the explicit target and write the local publication plan. With `adr`,
     the plan covers only that finalized ADR round's delta (FTD ADR protections included)."""
@@ -63,7 +64,8 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
     source = {"run_id": run_id, "run_dir": str(run_dir), "package_path": str(package_path),
               "package_digest": file_digest(package_path), "canonical_digest": package["source_run"].get("canonical_digest")}
-    plan = build_publication_plan(package, mapping, remote, target, source, include_needs_review=include_needs_review)
+    plan = build_publication_plan(package, mapping, remote, target, source, include_needs_review=include_needs_review,
+                                  include_blocked=include_blocked)
     destination = package_path.parent / "publication-plan.json"
     write_json(destination, plan)
     return {"plan": str(destination), "summary": plan["summary"], "preview": publication_preview(plan),

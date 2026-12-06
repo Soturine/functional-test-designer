@@ -116,6 +116,21 @@ class ExecutionMetadataTests(unittest.TestCase):
         excluded = build_preview(cases, {}, project="P", plan="Plan", suite="Suite", include_needs_review=False)
         self.assertEqual(["NEEDS_REVIEW"], [s["status"] for s in excluded["skipped"]])
 
+    def test_one_blocked_policy_covers_the_legacy_and_every_detailed_status(self) -> None:
+        # FTD-I07: v2.6.0 silently skipped only the exact legacy "BLOCKED" while publishing BLOCKED_*.
+        statuses = ("BLOCKED", "BLOCKED_TEST_DATA", "BLOCKED_ENVIRONMENT", "READY")
+        cases = [case(f"TC-{n:03d}", status) for n, status in enumerate(statuses, 1)]
+        planned = build_preview(cases, {}, project="P", plan="Plan", suite="Suite", include_needs_review=True)
+        self.assertEqual([], planned["skipped"])
+        title = work_item_fields(planned["create"][0]["payload"], "canonical:TC-001")["System.Title"]
+        self.assertTrue(title.startswith("[BLOCKED]"))
+        excluded = build_preview(cases, {}, project="P", plan="Plan", suite="Suite", include_needs_review=True,
+                                 include_blocked=False)
+        self.assertEqual([("BLOCKED", "EXCLUDED_BLOCKED:BLOCKED"), ("BLOCKED_TEST_DATA", "EXCLUDED_BLOCKED:BLOCKED_TEST_DATA"),
+                          ("BLOCKED_ENVIRONMENT", "EXCLUDED_BLOCKED:BLOCKED_ENVIRONMENT")],
+                         [(s["status"], s["reason"]) for s in excluded["skipped"]])
+        self.assertEqual(["TC-004"], [c["local_id"] for c in excluded["create"]])
+
 
 CONTRACT = {
     "method": "POST", "endpoint": "/reservations/{id}/confirm",

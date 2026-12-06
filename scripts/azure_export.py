@@ -28,6 +28,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common import normalize_identifier, read_json, write_json
+from procedures import state_contract
 import pipeline
 from integrations import azure_manual_import as manual
 from integrations.azure_devops import (
@@ -57,12 +58,6 @@ def migrate_integration_state(state: dict[str, Any]) -> dict[str, Any]:
     """Integration state keyed by legacy export keys, re-keyed without losing external ids."""
     entries = state.get("test_cases", {})
     return {**state, "test_cases": {migrate_export_key(key): value for key, value in entries.items()}}
-
-
-def state_contract(cleanup: list[str]) -> str:
-    """How an executor restores state after the case: the case's own cleanup steps, or a
-    harness that resets the fixtures it declares in test_data before the next case."""
-    return "SELF_CLEANING" if cleanup else "REQUIRES_FIXTURE_RESET"
 
 
 def _export_canonical_case(case: dict[str, Any]) -> dict[str, Any]:
@@ -112,6 +107,20 @@ def _export_chaos_case(chaos_run_id: str, case: dict[str, Any]) -> dict[str, Any
         "environment_requirements": case.get("environment_requirements", []),
         "required_resources": case.get("required_resources", []), "chaos_run_id": chaos_run_id,
     }
+
+
+def attach_question_details(package: dict[str, Any], questions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Opt-in (FTD-I06): each record carries the full text of the Questions it references, so a
+    tester in Azure sees what is open and whether it blocks. Off by default, so published content
+    hashes do not change for users who did not ask for it; FTD_METADATA_V1 is unchanged."""
+    by_id = {q["id"]: q for q in questions}
+    for record in package["test_cases"]:
+        details = [{"id": ref, "question": by_id[ref].get("question"), "blocking": bool(by_id[ref].get("blocking")),
+                    "impact": by_id[ref].get("impact")} for ref in record.get("question_refs", []) if ref in by_id]
+        if details:
+            record["question_details"] = details
+    package.setdefault("options", {})["question_details"] = True
+    return package
 
 
 def build_export_package(
@@ -277,7 +286,7 @@ def preview_export(
                "state_contract", "requirement_refs", "related_test_cases", "question_refs", "source_kind", "automation_suitability",
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
-               "request_contract")
+               "request_contract", "question_details")
     azure_cases = [{"id": case["export_key"], "tags": case["execution_tags"], "coverage_point_refs": [],
                     **{field: case.get(field) for field in carried}} for case in package["test_cases"]]
     return build_preview(
@@ -290,7 +299,7 @@ def preview_export(
 def convert_run(
     run_dir: Path, *, chaos_ids: list[str] | None = None, output: Any = "json",
     requirement_mapping: dict[str, Any] | None = None, target: dict[str, str | None] | None = None,
-    manual_import: dict[str, Any] | None = None,
+    manual_import: dict[str, Any] | None = None, question_details: bool = False,
 ) -> dict[str, Any]:
     """/ftd-azure: validated FTD state -> local Azure DevOps input JSON. Writes
     `<artifact_root>/output/azure/azure-export-package.json` (requirement-grouped input) and
@@ -304,6 +313,8 @@ def convert_run(
     run_dir = Path(run_dir).resolve()
     run = read_json(run_dir / "run.json")
     package = build_export_package(run_dir, chaos_ids=chaos_ids, requirement_mapping=requirement_mapping)
+    if question_details:
+        attach_question_details(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["questions"]["questions"])
     import_plan = None
     if manual_import is not None:  # decided before anything is written
         options = manual.import_options(**{k: manual_import.get(k) for k in ("area_path", "assigned_to", "state")})
@@ -373,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project")
     parser.add_argument("--plan")
     parser.add_argument("--suite")
+    parser.add_argument("--question-details", action="store_true",
+                        help="carry the full text of each case's Questions into the Azure description")
     add_manual_import_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -380,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             args.run, chaos_ids=[] if args.canonical_only else args.chaos_id, output=args.output,
             requirement_mapping=read_json(args.requirement_mapping) if args.requirement_mapping else None,
             target={"project": args.project, "plan": args.plan, "suite": args.suite},
-            manual_import=manual_import_request(args),
+            manual_import=manual_import_request(args), question_details=args.question_details,
         )
     except (ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))

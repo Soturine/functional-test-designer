@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from common import (
+    text,
     detect_language, locale_language, normalize, normalize_identifier, stable_digest,
 )
 from sources import identifier_mentioned, titles_match
@@ -102,8 +103,7 @@ def check_locale(label: str, text: Any, locale: str, errors: list[str]) -> None:
         errors.append(f"{label} is written in '{detected}' but the run locale is {locale}")
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
+_text = text  # one shared helper (common.text)
 
 
 def _refs(value: Any) -> list[dict[str, Any]]:

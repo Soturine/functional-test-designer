@@ -23,14 +23,14 @@ one roadmap commit). PR target: `develop`. No merge, tag or release without sepa
 |---|---|---|
 | 1 | Reconcile repo, PRs, branches, gap lists | DONE |
 | 2 | Freeze baseline: full suite on Windows + pypdf | DONE — 648 passed, 274 subtests, 360 s |
-| 3 | Reproduce ADR defects A–G on fictional fixtures (tests fail first) | see below |
-| 4 | Fix ADR traceability defects | |
-| 5 | Typed maintenance intents (correction, retrace, consolidation) | |
-| 6 | FTD-I01 version stamping | |
-| 7 | FTD-I07 shared status policy | |
-| 8 | FTD-I06 question/finding bodies in Azure | |
-| 9 | FTE execution handoff contract + fixtures | |
-| 10 | External research | |
+| 3 | Reproduce ADR defects A–G on fictional fixtures (tests fail first) | DONE — 16/18 fail on v2.6.0 |
+| 4 | Fix ADR traceability defects | DONE (09c667c) |
+| 5 | Typed maintenance intents (correction, retrace, consolidation) | DONE (09c667c) |
+| 6 | FTD-I01 version stamping | DONE |
+| 7 | FTD-I07 shared status policy | DONE |
+| 8 | FTD-I06 question/finding bodies in Azure | PARTIAL — question bodies; links and plan deferred |
+| 9 | FTE execution handoff contract + fixtures | DONE (producer side) |
+| 10 | External research | DONE — [research.md](research.md), [activation.md](activation.md) |
 | 11 | Full regression (pypdf present/absent), firewall, Assertiva | |
 | 12 | Dogfood | |
 | 13 | Docs, changelog, PR | |

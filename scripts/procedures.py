@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from common import StageError, normalize, similarity
+from common import text, StageError, normalize, similarity
 from design import check_locale, unknown_keys
 
 
@@ -119,7 +119,7 @@ NAMED_REQUEST = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\b|(?<![\w/])/[A-Za-
 def state_contract(cleanup: list[str]) -> str:
     """Who restores state after the case: its own cleanup steps, or a harness that resets
     the fixtures its test_data declares before the next case."""
-    return "SELF_CLEANING" if cleanup else "REQUIRES_FIXTURE_RESET"
+    return STATE_CONTRACTS[0] if cleanup else STATE_CONTRACTS[1]
 
 
 # Unknowns that honestly explain why a procedure cannot cite its execution path yet.
@@ -266,8 +266,7 @@ INDEPENDENT_VARIANTS = re.compile(
 )
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
+_text = text  # one shared helper (common.text)
 
 
 # Literal technical content in a step (paths, query strings, inline JSON, code identifiers

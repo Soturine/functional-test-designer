@@ -17,6 +17,7 @@ from typing import Any
 
 from design import (FINDING_TYPES, PRIORITIES, QUESTION_IMPACTS, check_locale, compound_signals,
                     mechanical_templates, unknown_keys, validate_test_intent)
+from common import text
 from expansion import DIMENSIONS
 from procedures import ABSTRACT_OBSERVATION, semantically_empty
 
@@ -72,8 +73,7 @@ DESIGN_FIELDS = {"title", "objective", "family", "actor", "state", "trigger", "e
 MINTED_DECISION = "ADR-DEC-"
 
 
-def _text(value: Any) -> str:
-    return str(value or "").strip()
+_text = text  # one shared helper (common.text)
 
 
 def _list(value: Any) -> list[str]:

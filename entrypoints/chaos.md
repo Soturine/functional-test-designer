@@ -11,7 +11,9 @@ Intent: the post-suite real-world, adverse, field, physical and absurd-scenario 
 - **Command:** `scripts/workflow.py chaos --run <run> [--input-file ...] [--output ...]`.
   - With `--input-file` it is two-phase, like `/ftd-gen`: normalize the file semantically, then rerun with `--normalized <file>`.
   - Without it, the parent run's saved `normalized-request.json` seeds are reused.
-- **Seeds:** each seed becomes an item anchored as `instructions.md#seed-NNN` (the file's own name). Seeds are inspiration, not authority. Disposition every item honestly, then go beyond the seeds.
+- **Seeds:** each seed becomes an item anchored as `instructions.md#seed-NNN` (the file's own name), from the instructions file, the parent's saved `normalized-request.json` or Markdown seed files. Seeds are inspiration, not authority. Disposition every item honestly — `MATERIALIZED`, `ALREADY_COVERED` with a real `covered_by`, `MERGED`, `QUESTIONED` or `NOT_APPLICABLE` — then go beyond the seeds.
+- **Context:** reuse the parent run's persisted context (domain model, canonical cases, Findings, Questions, authority excerpts, evidence index). For more evidence run a real bounded `lookup --source <path> --query "..."` (or `--lines A-B`); only an actual lookup counts toward `runtime_targeted_lookups`.
+- **Immutability:** a normative-looking discovery becomes an advisory `canonical_gap_candidate`, never a patch to the suite. A physical, manual or non-automatable case stays in the plan.
 - **Internals:** kept from the former Challenge implementation.
   - `scripts/challenge.py` state under `<run>/challenges/<id>/`: `lookup` for bounded evidence reads, then `submit` and `finalize`.
   - The parent canonical digest is re-checked on every command.

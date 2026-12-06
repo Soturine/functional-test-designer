@@ -59,6 +59,7 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         "status": case["status"],
         "source_kind": case.get("source_kind", "CANONICAL"),
         "question_refs": list(case.get("question_refs") or []),
+        **({"question_details": [dict(q) for q in case["question_details"]]} if case.get("question_details") else {}),
         "automation": {
             "suitability": case.get("automation_suitability"),
             "readiness": case.get("automation_readiness"),
@@ -157,9 +158,25 @@ def build_suite_mapping(
     }
 
 
+def is_blocked(status: Any) -> bool:
+    """One rule for every surface: the legacy `BLOCKED` and every detailed `BLOCKED_*` status."""
+    return str(status or "").startswith("BLOCKED")
+
+
+def excluded_by_policy(status: Any, *, include_needs_review: bool, include_blocked: bool = True) -> str | None:
+    """Planning inclusion is not execution eligibility: every status is published with its status
+    visible unless the user deliberately excludes a whole class. A deliberate exclusion is always
+    recorded with its reason, never a silent skip, and applies to every BLOCKED_* alike."""
+    if is_blocked(status) and not include_blocked:
+        return f"EXCLUDED_BLOCKED:{status}"
+    if status == "NEEDS_REVIEW" and not include_needs_review:
+        return "EXCLUDED_NEEDS_REVIEW"
+    return None
+
+
 def build_preview(
     cases: list[dict[str, Any]], mapping: dict[str, Any], *,
-    project: str, plan: str, suite: str, include_needs_review: bool = False,
+    project: str, plan: str, suite: str, include_needs_review: bool = False, include_blocked: bool = True,
     external_versions: dict[str, str] | None = None,
     suite_mapping: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -174,8 +191,10 @@ def build_preview(
     for case in cases:
         payload = map_test_case(case)
         content_hash = publication_hash(payload, case["id"])
-        if case["status"] == "BLOCKED" or (case["status"] == "NEEDS_REVIEW" and not include_needs_review):
-            result["skipped"].append({"local_id": case["id"], "status": case["status"]})
+        reason = excluded_by_policy(case["status"], include_needs_review=include_needs_review,
+                                    include_blocked=include_blocked)
+        if reason:
+            result["skipped"].append({"local_id": case["id"], "status": case["status"], "reason": reason})
             continue
         prior = entries.get(case["id"])
         candidate = {"local_id": case["id"], "content_hash": content_hash, "payload": payload}
@@ -357,7 +376,7 @@ def azure_title(payload: dict[str, Any]) -> str:
     status = str(payload.get("status") or "")
     if status in ("", "READY"):
         prefix = ""
-    elif status.startswith("BLOCKED"):
+    elif is_blocked(status):
         prefix = "[BLOCKED]"
     else:
         prefix = TITLE_PREFIXES.get(status, f"[{status}]")
@@ -425,6 +444,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
     contract = execution.get("request_contract") or {}
     description = "".join([
         section("FTD execution status", execution_status_lines(payload)),
+        section("Open questions", [f"{q.get('id')}{' (blocking)' if q.get('blocking') else ''}: {q.get('question')}"
+                                   for q in payload.get("question_details") or []]),
         section("Preconditions", payload.get("preconditions", [])), section("Test data", data),
         section("Postconditions", payload.get("postconditions", [])), section("Cleanup", payload.get("cleanup", [])),
         section("State contract", [execution.get("state_contract")] if execution.get("state_contract") else []),
@@ -450,7 +471,7 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
 
 def build_publication_plan(
     package: dict[str, Any], mapping: dict[str, Any], remote: Any, target: dict[str, Any], source: dict[str, Any],
-    *, include_needs_review: bool = True, emit: Any = None,
+    *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
@@ -482,8 +503,10 @@ def build_publication_plan(
             content_hash = _hash({"contract_version": AZURE_WORK_ITEM_CONTRACT_VERSION, "fields": fields})
             entry = {"export_key": key, "content_hash": content_hash, "payload": payload, "fields": fields}
         prior = entries.get(key)
-        if case["status"] == "BLOCKED" or (case["status"] == "NEEDS_REVIEW" and not include_needs_review):
-            operations.append({**entry, "action": "SKIPPED", "reason": case["status"]})
+        reason = excluded_by_policy(case["status"], include_needs_review=include_needs_review,
+                                    include_blocked=include_blocked)
+        if reason:
+            operations.append({**entry, "action": "SKIPPED", "reason": reason, "status": case["status"]})
         elif prior and prior.get("adr_run_id") and emit is None:
             operations.append({**entry, "action": "CONFLICT", "reason": "MANAGED_BY_ADR_LINEAGE",
                                "work_item_id": prior.get("external_id"), "adr_run_id": prior["adr_run_id"]})

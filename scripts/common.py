@@ -12,12 +12,46 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "2.3.0"
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+# The release comes from the single VERSION file. v2.3.0–v2.6.0 runtimes stamped a hard-coded
+# "2.3.0"; those manifests stay verifiable because the stamp is provenance, never part of a digest.
+VERSION = (SKILL_ROOT / "VERSION").read_text(encoding="utf-8").strip() if (SKILL_ROOT / "VERSION").is_file() else "unknown"
 GENERATOR = f"functional-test-designer/{VERSION}"
+PUBLIC_SCHEMA_VERSION = "2.2"      # public Test Case schema (schemas/test-case.schema.json)
+INTERNAL_SCHEMA_VERSION = "2"      # canonical-suite.json internal layout
+LEGACY_GENERATORS = ("functional-test-designer/2.3.0",)
+
+
+def skill_commit() -> str | None:
+    """The exact commit of the running skill when it runs from a git checkout; None for an
+    installed copy without git metadata. Read-only, no network, never fails the run."""
+    import subprocess
+    try:
+        result = subprocess.run(["git", "-C", str(SKILL_ROOT), "rev-parse", "HEAD"], capture_output=True,
+                                text=True, timeout=5, check=False)
+        dirty = subprocess.run(["git", "-C", str(SKILL_ROOT), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = result.stdout.strip()
+    if result.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return None
+    return commit + ("+dirty" if dirty.returncode == 0 and dirty.stdout.strip() else "")
+
+
+def provenance() -> dict[str, Any]:
+    """Release, schema versions and exact skill commit, reported separately."""
+    return {"release": VERSION, "generator": GENERATOR, "public_schema_version": PUBLIC_SCHEMA_VERSION,
+            "internal_schema_version": INTERNAL_SCHEMA_VERSION, "skill_commit": skill_commit()}
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def text(value: Any) -> str:
+    """A field value as stripped text; None and empty become ''."""
+    return str(value or "").strip()
 
 
 def read_json(path: Path) -> Any:
@@ -182,11 +216,6 @@ class StageError(ValueError):
         preview = "\n- ".join(self.errors[:60])
         more = f"\n- ... {len(self.errors) - 60} more" if len(self.errors) > 60 else ""
         super().__init__(f"{stage} rejected ({len(self.errors)} problem(s)):\n- {preview}{more}")
-
-
-def raise_if(stage: str, errors: list[str]) -> None:
-    if errors:
-        raise StageError(stage, errors)
 
 
 # Optional follow-up actions after a canonical run, in execution order. Publication to a remote

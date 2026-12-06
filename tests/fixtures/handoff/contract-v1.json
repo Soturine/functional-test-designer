@@ -1,0 +1,18 @@
+{
+  "schema": "ftd-execution-handoff/1",
+  "note": "Synthetic consumer-side contract of ftd-execution-handoff/1. A field listed here may be added to in a later version but never removed, renamed or given another meaning without a new schema version.",
+  "package_fields": ["schema", "producer", "source", "output_locale", "rules", "test_cases", "package_digest"],
+  "producer_fields": ["release", "generator", "public_schema_version", "internal_schema_version", "skill_commit"],
+  "source_fields": ["run_id", "canonical_digest", "adr_run_id", "effective_digest"],
+  "case_fields": ["export_key", "case_id", "definition_digest", "title", "objective", "priority", "test_basis",
+                  "primary_type", "status", "execution", "preconditions", "test_data", "steps", "oracle_steps",
+                  "postconditions", "cleanup", "state_contract", "request_contract", "execution_variants",
+                  "configuration_applicability", "questions", "trace", "lineage"],
+  "execution_fields": ["eligibility", "blocking_questions", "readiness", "readiness_blockers",
+                       "automation_suitability", "automation_layer"],
+  "eligibility": ["ELIGIBLE", "EXPLORATORY_ONLY", "REVIEW_REQUIRED", "BLOCKED"],
+  "step_fields": ["step", "action", "expected_result"],
+  "trace_fields": ["requirement_refs", "source_identifiers", "source_refs"],
+  "lineage_fields": ["origin", "state", "aliases", "superseded_by", "consolidated_into", "maintenance"],
+  "maintenance_fields": ["adr_run_id", "action", "intent", "previous_definition_digest", "effective_definition_digest"]
+}
