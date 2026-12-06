@@ -1,0 +1,1130 @@
+{
+ "adr": {
+  "adr-001": {
+   "cases": {
+    "TC-001": "b0ad781b76c733ec",
+    "TC-002": "2c33fa1b95444ab9",
+    "TC-003": "66c1697bc84d671c",
+    "TC-004": "66ba63da2603294a",
+    "TC-005": "1314322f0d9d7cd1",
+    "TC-006": "7df33f83a1a7ccf3",
+    "TC-007": "c51d8f2133fa9078",
+    "TC-008": "bcb5ef8ef36fff46",
+    "TC-009": "5823f23b644b5e3a",
+    "TC-010": "220d4b0839bc3b40",
+    "TC-011": "8ef41f9dc57ea6d6",
+    "TC-012": "54249b827c43509e",
+    "TC-013": "af6d40e0a01ebba7"
+   },
+   "coverage_points": "f824d04d67230eb4",
+   "delta": {
+    "diagnostics": {
+     "create": 1,
+     "delete_operations": 0,
+     "live_azure_calls": 0,
+     "supersede_proposals": 0,
+     "untouched": 11,
+     "update": 1
+    },
+    "emitted": {
+     "adr:TC-013": {
+      "adr": {
+       "action": "CREATE",
+       "adr_run_id": "adr-001",
+       "decision_refs": [
+        "ADR-007"
+       ],
+       "export_key": "adr:TC-013",
+       "schema": "FTD_ADR_METADATA_V1",
+       "source_refs": [
+        {
+         "reference": "Decision paragraph",
+         "source": "adr-007-invitation-window.md"
+        },
+        {
+         "reference": "Last paragraph",
+         "source": "adr-007-invitation-window.md"
+        }
+       ],
+       "supersedes": null
+      },
+      "tags": "ftd-managed; ftd-key:adr:TC-013; FTD_STATUS:READY; FTD_READINESS:NEEDS_FIXTURE; FTD_SUITABILITY:MEDIUM; FTD_LAYER:UI; FTD_TOOL:NONE; FR-01; FR-02",
+      "title": "TC-013 — Earlier invitation keeps the seven-day window",
+      "v1": {
+       "automation": {
+        "layer": "UI",
+        "readiness": "NEEDS_FIXTURE",
+        "readiness_blockers": [
+         "MISSING_FIXTURE"
+        ],
+        "suitability": "MEDIUM",
+        "tool_hint": "NONE"
+       },
+       "export_key": "adr:TC-013",
+       "question_refs": [],
+       "related_test_cases": [],
+       "request_contract": null,
+       "requirement_refs": [
+        "FR-01",
+        "FR-02"
+       ],
+       "schema": "FTD_METADATA_V1",
+       "source_kind": "CANONICAL",
+       "status": "READY"
+      }
+     },
+     "canonical:TC-002": {
+      "adr": {
+       "action": "UPDATE",
+       "adr_run_id": "adr-001",
+       "decision_refs": [
+        "ADR-007"
+       ],
+       "export_key": "canonical:TC-002",
+       "schema": "FTD_ADR_METADATA_V1",
+       "source_refs": [
+        {
+         "reference": "Decision paragraph",
+         "source": "adr-007-invitation-window.md"
+        },
+        {
+         "reference": "Last paragraph",
+         "source": "adr-007-invitation-window.md"
+        }
+       ],
+       "supersedes": null
+      },
+      "tags": "ftd-managed; ftd-key:canonical:TC-002; FTD_STATUS:READY; FTD_READINESS:NEEDS_FIXTURE; FTD_SUITABILITY:MEDIUM; FTD_LAYER:UI; FTD_TOOL:NONE; FR-01; FR-02",
+      "title": "TC-002 — Invitation expires after three days",
+      "v1": {
+       "automation": {
+        "layer": "UI",
+        "readiness": "NEEDS_FIXTURE",
+        "readiness_blockers": [
+         "MISSING_FIXTURE"
+        ],
+        "suitability": "MEDIUM",
+        "tool_hint": "NONE"
+       },
+       "export_key": "canonical:TC-002",
+       "question_refs": [],
+       "related_test_cases": [],
+       "request_contract": null,
+       "requirement_refs": [
+        "FR-01",
+        "FR-02"
+       ],
+       "schema": "FTD_METADATA_V1",
+       "source_kind": "CANONICAL",
+       "status": "READY"
+      }
+     }
+    },
+    "keys": {
+     "adr:TC-013": "CREATE",
+     "canonical:TC-002": "UPDATE"
+    },
+    "supersede_proposals": []
+   },
+   "history": {
+    "TC-002": [
+     "UPDATE"
+    ],
+    "TC-004": [
+     "AFFECTED_NO_CHANGE"
+    ],
+    "TC-012": [
+     "REVIEW_ONLY"
+    ],
+    "TC-013": [
+     "CREATE"
+    ]
+   },
+   "metrics": {
+    "adr_decisions": 2,
+    "adr_files_changed": 0,
+    "adr_files_failed": 0,
+    "adr_files_new": 2,
+    "adr_files_read": 2,
+    "adr_files_removed_from_selection": 0,
+    "adr_files_reused": 0,
+    "adr_files_total": 3,
+    "adr_files_unsupported": 1,
+    "affected_no_change_cases": 1,
+    "azure_delta_test_cases": 2,
+    "blocked_cases": 0,
+    "conflict_cases": 0,
+    "created_cases": 1,
+    "directly_affected_cases": 2,
+    "findings_created": 1,
+    "indirectly_affected_cases": 2,
+    "live_azure_calls": 0,
+    "procedures_generated": 1,
+    "procedures_updated": 1,
+    "questions_created": 1,
+    "questions_resolved_by_adr": 0,
+    "review_cases": 0,
+    "review_only_cases": 1,
+    "runtime_full_parent_source_rereads": 0,
+    "superseded_cases": 0,
+    "targeted_parent_lookups": 0,
+    "unaffected_cases": 9,
+    "unaffected_cases_changed": 0,
+    "updated_cases": 1
+   },
+   "questions": "31b58026f06245e6",
+   "requirement_refs": {
+    "TC-001": [
+     "REQ-001"
+    ],
+    "TC-002": [
+     "REQ-001",
+     "REQ-002"
+    ],
+    "TC-003": [
+     "REQ-002"
+    ],
+    "TC-004": [
+     "REQ-002"
+    ],
+    "TC-005": [
+     "REQ-003"
+    ],
+    "TC-006": [
+     "REQ-004"
+    ],
+    "TC-007": [
+     "REQ-004"
+    ],
+    "TC-008": [
+     "REQ-005"
+    ],
+    "TC-009": [
+     "REQ-003"
+    ],
+    "TC-010": [
+     "REQ-003"
+    ],
+    "TC-011": [
+     "REQ-001"
+    ],
+    "TC-012": [
+     "REQ-001",
+     "REQ-002",
+     "REQ-005"
+    ],
+    "TC-013": [
+     "REQ-001",
+     "REQ-002"
+    ]
+   },
+   "requirements": "91320389a110e9af",
+   "source_identifiers": {
+    "TC-001": [
+     "FR-01"
+    ],
+    "TC-002": [
+     "FR-01",
+     "FR-02"
+    ],
+    "TC-003": [
+     "FR-02"
+    ],
+    "TC-004": [
+     "FR-02"
+    ],
+    "TC-005": [
+     "BR-01"
+    ],
+    "TC-006": [
+     "BR-02"
+    ],
+    "TC-007": [
+     "BR-02"
+    ],
+    "TC-008": [
+     "UC-01"
+    ],
+    "TC-009": [
+     "BR-01"
+    ],
+    "TC-010": [
+     "BR-01"
+    ],
+    "TC-011": [
+     "FR-01"
+    ],
+    "TC-012": [
+     "FR-01",
+     "FR-02",
+     "UC-01"
+    ],
+    "TC-013": [
+     "FR-01",
+     "FR-02"
+    ]
+   },
+   "states": {
+    "TC-001": {
+     "created_by": null,
+     "export_key": "canonical:TC-001",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-002": {
+     "created_by": null,
+     "export_key": "canonical:TC-002",
+     "last_changed_by": "adr-001",
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-003": {
+     "created_by": null,
+     "export_key": "canonical:TC-003",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-004": {
+     "created_by": null,
+     "export_key": "canonical:TC-004",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-005": {
+     "created_by": null,
+     "export_key": "canonical:TC-005",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-006": {
+     "created_by": null,
+     "export_key": "canonical:TC-006",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-007": {
+     "created_by": null,
+     "export_key": "canonical:TC-007",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-008": {
+     "created_by": null,
+     "export_key": "canonical:TC-008",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-009": {
+     "created_by": null,
+     "export_key": "canonical:TC-009",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-010": {
+     "created_by": null,
+     "export_key": "canonical:TC-010",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-011": {
+     "created_by": null,
+     "export_key": "canonical:TC-011",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-012": {
+     "created_by": null,
+     "export_key": "canonical:TC-012",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-013": {
+     "created_by": "adr-001",
+     "export_key": "adr:TC-013",
+     "last_changed_by": "adr-001",
+     "origin": "ADR",
+     "state": "ACTIVE"
+    }
+   }
+  },
+  "adr-002": {
+   "cases": {
+    "TC-001": "b0ad781b76c733ec",
+    "TC-002": "2c33fa1b95444ab9",
+    "TC-003": "66c1697bc84d671c",
+    "TC-004": "66ba63da2603294a",
+    "TC-005": "1314322f0d9d7cd1",
+    "TC-006": "7df33f83a1a7ccf3",
+    "TC-007": "c51d8f2133fa9078",
+    "TC-008": "bcb5ef8ef36fff46",
+    "TC-009": "5823f23b644b5e3a",
+    "TC-010": "220d4b0839bc3b40",
+    "TC-011": "8ef41f9dc57ea6d6",
+    "TC-012": "54249b827c43509e",
+    "TC-013": "91ded71a1625ebe8",
+    "TC-014": "16d3309bf56b9969"
+   },
+   "coverage_points": "8cfc6a7a3baa3db6",
+   "delta": {
+    "diagnostics": {
+     "create": 1,
+     "delete_operations": 0,
+     "live_azure_calls": 0,
+     "supersede_proposals": 0,
+     "untouched": 12,
+     "update": 1
+    },
+    "emitted": {
+     "adr:TC-013": {
+      "adr": {
+       "action": "UPDATE",
+       "adr_run_id": "adr-002",
+       "decision_refs": [
+        "ADR-008"
+       ],
+       "export_key": "adr:TC-013",
+       "schema": "FTD_ADR_METADATA_V1",
+       "source_refs": [
+        {
+         "reference": "second paragraph",
+         "source": "adr-008-legacy-cutoff.md"
+        }
+       ],
+       "supersedes": null
+      },
+      "tags": "ftd-managed; ftd-key:adr:TC-013; FTD_STATUS:READY; FTD_READINESS:NEEDS_FIXTURE; FTD_SUITABILITY:MEDIUM; FTD_LAYER:UI; FTD_TOOL:NONE; FR-01; FR-02",
+      "title": "TC-013 — Earlier invitation stays valid before the cutoff",
+      "v1": {
+       "automation": {
+        "layer": "UI",
+        "readiness": "NEEDS_FIXTURE",
+        "readiness_blockers": [
+         "MISSING_FIXTURE"
+        ],
+        "suitability": "MEDIUM",
+        "tool_hint": "NONE"
+       },
+       "export_key": "adr:TC-013",
+       "question_refs": [],
+       "related_test_cases": [],
+       "request_contract": null,
+       "requirement_refs": [
+        "FR-01",
+        "FR-02"
+       ],
+       "schema": "FTD_METADATA_V1",
+       "source_kind": "CANONICAL",
+       "status": "READY"
+      }
+     },
+     "adr:TC-014": {
+      "adr": {
+       "action": "CREATE",
+       "adr_run_id": "adr-002",
+       "decision_refs": [
+        "ADR-DEC-002"
+       ],
+       "export_key": "adr:TC-014",
+       "schema": "FTD_ADR_METADATA_V1",
+       "source_refs": [
+        {
+         "reference": "third paragraph",
+         "source": "adr-008-legacy-cutoff.md"
+        }
+       ],
+       "supersedes": null
+      },
+      "tags": "ftd-managed; ftd-key:adr:TC-014; FTD_STATUS:READY; FTD_READINESS:NEEDS_FIXTURE; FTD_SUITABILITY:MEDIUM; FTD_LAYER:UI; FTD_TOOL:NONE; FR-01",
+      "title": "TC-014 — Resent invitation gets a new window",
+      "v1": {
+       "automation": {
+        "layer": "UI",
+        "readiness": "NEEDS_FIXTURE",
+        "readiness_blockers": [
+         "MISSING_FIXTURE"
+        ],
+        "suitability": "MEDIUM",
+        "tool_hint": "NONE"
+       },
+       "export_key": "adr:TC-014",
+       "question_refs": [],
+       "related_test_cases": [],
+       "request_contract": null,
+       "requirement_refs": [
+        "FR-01"
+       ],
+       "schema": "FTD_METADATA_V1",
+       "source_kind": "CANONICAL",
+       "status": "READY"
+      }
+     }
+    },
+    "keys": {
+     "adr:TC-013": "UPDATE",
+     "adr:TC-014": "CREATE"
+    },
+    "supersede_proposals": []
+   },
+   "history": {
+    "TC-002": [
+     "UPDATE"
+    ],
+    "TC-004": [
+     "AFFECTED_NO_CHANGE"
+    ],
+    "TC-012": [
+     "REVIEW_ONLY"
+    ],
+    "TC-013": [
+     "CREATE",
+     "UPDATE"
+    ],
+    "TC-014": [
+     "CREATE"
+    ]
+   },
+   "metrics": {
+    "adr_decisions": 2,
+    "adr_files_changed": 0,
+    "adr_files_failed": 0,
+    "adr_files_new": 1,
+    "adr_files_read": 1,
+    "adr_files_removed_from_selection": 0,
+    "adr_files_reused": 2,
+    "adr_files_total": 4,
+    "adr_files_unsupported": 1,
+    "affected_no_change_cases": 0,
+    "azure_delta_test_cases": 2,
+    "blocked_cases": 0,
+    "conflict_cases": 0,
+    "created_cases": 1,
+    "directly_affected_cases": 2,
+    "findings_created": 0,
+    "indirectly_affected_cases": 0,
+    "live_azure_calls": 0,
+    "procedures_generated": 1,
+    "procedures_updated": 1,
+    "questions_created": 0,
+    "questions_resolved_by_adr": 1,
+    "review_cases": 0,
+    "review_only_cases": 0,
+    "runtime_full_parent_source_rereads": 0,
+    "superseded_cases": 0,
+    "targeted_parent_lookups": 0,
+    "unaffected_cases": 12,
+    "unaffected_cases_changed": 0,
+    "updated_cases": 1
+   },
+   "questions": "31b58026f06245e6",
+   "requirement_refs": {
+    "TC-001": [
+     "REQ-001"
+    ],
+    "TC-002": [
+     "REQ-001",
+     "REQ-002"
+    ],
+    "TC-003": [
+     "REQ-002"
+    ],
+    "TC-004": [
+     "REQ-002"
+    ],
+    "TC-005": [
+     "REQ-003"
+    ],
+    "TC-006": [
+     "REQ-004"
+    ],
+    "TC-007": [
+     "REQ-004"
+    ],
+    "TC-008": [
+     "REQ-005"
+    ],
+    "TC-009": [
+     "REQ-003"
+    ],
+    "TC-010": [
+     "REQ-003"
+    ],
+    "TC-011": [
+     "REQ-001"
+    ],
+    "TC-012": [
+     "REQ-001",
+     "REQ-002",
+     "REQ-005"
+    ],
+    "TC-013": [
+     "REQ-001",
+     "REQ-002"
+    ],
+    "TC-014": [
+     "REQ-001"
+    ]
+   },
+   "requirements": "91320389a110e9af",
+   "source_identifiers": {
+    "TC-001": [
+     "FR-01"
+    ],
+    "TC-002": [
+     "FR-01",
+     "FR-02"
+    ],
+    "TC-003": [
+     "FR-02"
+    ],
+    "TC-004": [
+     "FR-02"
+    ],
+    "TC-005": [
+     "BR-01"
+    ],
+    "TC-006": [
+     "BR-02"
+    ],
+    "TC-007": [
+     "BR-02"
+    ],
+    "TC-008": [
+     "UC-01"
+    ],
+    "TC-009": [
+     "BR-01"
+    ],
+    "TC-010": [
+     "BR-01"
+    ],
+    "TC-011": [
+     "FR-01"
+    ],
+    "TC-012": [
+     "FR-01",
+     "FR-02",
+     "UC-01"
+    ],
+    "TC-013": [
+     "FR-01",
+     "FR-02"
+    ],
+    "TC-014": [
+     "FR-01"
+    ]
+   },
+   "states": {
+    "TC-001": {
+     "created_by": null,
+     "export_key": "canonical:TC-001",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-002": {
+     "created_by": null,
+     "export_key": "canonical:TC-002",
+     "last_changed_by": "adr-001",
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-003": {
+     "created_by": null,
+     "export_key": "canonical:TC-003",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-004": {
+     "created_by": null,
+     "export_key": "canonical:TC-004",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-005": {
+     "created_by": null,
+     "export_key": "canonical:TC-005",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-006": {
+     "created_by": null,
+     "export_key": "canonical:TC-006",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-007": {
+     "created_by": null,
+     "export_key": "canonical:TC-007",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-008": {
+     "created_by": null,
+     "export_key": "canonical:TC-008",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-009": {
+     "created_by": null,
+     "export_key": "canonical:TC-009",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-010": {
+     "created_by": null,
+     "export_key": "canonical:TC-010",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-011": {
+     "created_by": null,
+     "export_key": "canonical:TC-011",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-012": {
+     "created_by": null,
+     "export_key": "canonical:TC-012",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-013": {
+     "created_by": "adr-001",
+     "export_key": "adr:TC-013",
+     "last_changed_by": "adr-002",
+     "origin": "ADR",
+     "state": "ACTIVE"
+    },
+    "TC-014": {
+     "created_by": "adr-002",
+     "export_key": "adr:TC-014",
+     "last_changed_by": "adr-002",
+     "origin": "ADR",
+     "state": "ACTIVE"
+    }
+   }
+  },
+  "adr-003": {
+   "cases": {
+    "TC-001": "b0ad781b76c733ec",
+    "TC-002": "2c33fa1b95444ab9",
+    "TC-003": "66c1697bc84d671c",
+    "TC-004": "66ba63da2603294a",
+    "TC-005": "1314322f0d9d7cd1",
+    "TC-006": "7df33f83a1a7ccf3",
+    "TC-007": "c51d8f2133fa9078",
+    "TC-008": "bcb5ef8ef36fff46",
+    "TC-009": "5823f23b644b5e3a",
+    "TC-010": "220d4b0839bc3b40",
+    "TC-011": "8ef41f9dc57ea6d6",
+    "TC-012": "54249b827c43509e",
+    "TC-013": "91ded71a1625ebe8",
+    "TC-014": "16d3309bf56b9969",
+    "TC-015": "0d1ba558d370dd1e"
+   },
+   "coverage_points": "5c510513372b0584",
+   "delta": {
+    "diagnostics": {
+     "create": 1,
+     "delete_operations": 0,
+     "live_azure_calls": 0,
+     "supersede_proposals": 1,
+     "untouched": 13,
+     "update": 0
+    },
+    "emitted": {
+     "adr:TC-015": {
+      "adr": {
+       "action": "CREATE",
+       "adr_run_id": "adr-003",
+       "decision_refs": [
+        "ADR-009"
+       ],
+       "export_key": "adr:TC-015",
+       "schema": "FTD_ADR_METADATA_V1",
+       "source_refs": [
+        {
+         "reference": "second paragraph",
+         "source": "adr-009-seat-check.md"
+        }
+       ],
+       "supersedes": "TC-005"
+      },
+      "tags": "ftd-managed; ftd-key:adr:TC-015; FTD_STATUS:READY; FTD_READINESS:READY; FTD_SUITABILITY:HIGH; FTD_LAYER:UI; FTD_TOOL:PLAYWRIGHT; BR-01",
+      "title": "TC-015 — Acceptance beyond the seat limit is rejected",
+      "v1": {
+       "automation": {
+        "layer": "UI",
+        "readiness": "READY",
+        "readiness_blockers": [],
+        "suitability": "HIGH",
+        "tool_hint": "PLAYWRIGHT"
+       },
+       "export_key": "adr:TC-015",
+       "question_refs": [],
+       "related_test_cases": [],
+       "request_contract": null,
+       "requirement_refs": [
+        "BR-01"
+       ],
+       "schema": "FTD_METADATA_V1",
+       "source_kind": "CANONICAL",
+       "status": "READY"
+      }
+     }
+    },
+    "keys": {
+     "adr:TC-015": "CREATE"
+    },
+    "supersede_proposals": [
+     {
+      "decision_refs": [
+       "ADR-009"
+      ],
+      "export_key": "canonical:TC-005",
+      "local_id": "TC-005",
+      "reason": "Rejecting the invitation itself is no longer the expected behavior.",
+      "superseded_by": "adr:TC-015"
+     }
+    ]
+   },
+   "history": {
+    "TC-002": [
+     "UPDATE"
+    ],
+    "TC-004": [
+     "AFFECTED_NO_CHANGE"
+    ],
+    "TC-005": [
+     "SUPERSEDE"
+    ],
+    "TC-010": [
+     "AFFECTED_NO_CHANGE"
+    ],
+    "TC-012": [
+     "REVIEW_ONLY"
+    ],
+    "TC-013": [
+     "CREATE",
+     "UPDATE"
+    ],
+    "TC-014": [
+     "CREATE"
+    ],
+    "TC-015": [
+     "CREATE"
+    ]
+   },
+   "metrics": {
+    "adr_decisions": 1,
+    "adr_files_changed": 0,
+    "adr_files_failed": 0,
+    "adr_files_new": 1,
+    "adr_files_read": 1,
+    "adr_files_removed_from_selection": 0,
+    "adr_files_reused": 3,
+    "adr_files_total": 5,
+    "adr_files_unsupported": 1,
+    "affected_no_change_cases": 1,
+    "azure_delta_test_cases": 1,
+    "blocked_cases": 0,
+    "conflict_cases": 0,
+    "created_cases": 1,
+    "directly_affected_cases": 2,
+    "findings_created": 0,
+    "indirectly_affected_cases": 1,
+    "live_azure_calls": 0,
+    "procedures_generated": 1,
+    "procedures_updated": 0,
+    "questions_created": 0,
+    "questions_resolved_by_adr": 0,
+    "review_cases": 0,
+    "review_only_cases": 0,
+    "runtime_full_parent_source_rereads": 0,
+    "superseded_cases": 1,
+    "targeted_parent_lookups": 0,
+    "unaffected_cases": 12,
+    "unaffected_cases_changed": 0,
+    "updated_cases": 0
+   },
+   "questions": "31b58026f06245e6",
+   "requirement_refs": {
+    "TC-001": [
+     "REQ-001"
+    ],
+    "TC-002": [
+     "REQ-001",
+     "REQ-002"
+    ],
+    "TC-003": [
+     "REQ-002"
+    ],
+    "TC-004": [
+     "REQ-002"
+    ],
+    "TC-005": [
+     "REQ-003"
+    ],
+    "TC-006": [
+     "REQ-004"
+    ],
+    "TC-007": [
+     "REQ-004"
+    ],
+    "TC-008": [
+     "REQ-005"
+    ],
+    "TC-009": [
+     "REQ-003"
+    ],
+    "TC-010": [
+     "REQ-003"
+    ],
+    "TC-011": [
+     "REQ-001"
+    ],
+    "TC-012": [
+     "REQ-001",
+     "REQ-002",
+     "REQ-005"
+    ],
+    "TC-013": [
+     "REQ-001",
+     "REQ-002"
+    ],
+    "TC-014": [
+     "REQ-001"
+    ],
+    "TC-015": [
+     "REQ-003"
+    ]
+   },
+   "requirements": "91320389a110e9af",
+   "source_identifiers": {
+    "TC-001": [
+     "FR-01"
+    ],
+    "TC-002": [
+     "FR-01",
+     "FR-02"
+    ],
+    "TC-003": [
+     "FR-02"
+    ],
+    "TC-004": [
+     "FR-02"
+    ],
+    "TC-005": [
+     "BR-01"
+    ],
+    "TC-006": [
+     "BR-02"
+    ],
+    "TC-007": [
+     "BR-02"
+    ],
+    "TC-008": [
+     "UC-01"
+    ],
+    "TC-009": [
+     "BR-01"
+    ],
+    "TC-010": [
+     "BR-01"
+    ],
+    "TC-011": [
+     "FR-01"
+    ],
+    "TC-012": [
+     "FR-01",
+     "FR-02",
+     "UC-01"
+    ],
+    "TC-013": [
+     "FR-01",
+     "FR-02"
+    ],
+    "TC-014": [
+     "FR-01"
+    ],
+    "TC-015": [
+     "BR-01"
+    ]
+   },
+   "states": {
+    "TC-001": {
+     "created_by": null,
+     "export_key": "canonical:TC-001",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-002": {
+     "created_by": null,
+     "export_key": "canonical:TC-002",
+     "last_changed_by": "adr-001",
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-003": {
+     "created_by": null,
+     "export_key": "canonical:TC-003",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-004": {
+     "created_by": null,
+     "export_key": "canonical:TC-004",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-005": {
+     "created_by": null,
+     "export_key": "canonical:TC-005",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "SUPERSEDED",
+     "superseded_by": "TC-015",
+     "superseded_in": "adr-003"
+    },
+    "TC-006": {
+     "created_by": null,
+     "export_key": "canonical:TC-006",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-007": {
+     "created_by": null,
+     "export_key": "canonical:TC-007",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-008": {
+     "created_by": null,
+     "export_key": "canonical:TC-008",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-009": {
+     "created_by": null,
+     "export_key": "canonical:TC-009",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-010": {
+     "created_by": null,
+     "export_key": "canonical:TC-010",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-011": {
+     "created_by": null,
+     "export_key": "canonical:TC-011",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-012": {
+     "created_by": null,
+     "export_key": "canonical:TC-012",
+     "last_changed_by": null,
+     "origin": "CANONICAL",
+     "state": "ACTIVE"
+    },
+    "TC-013": {
+     "created_by": "adr-001",
+     "export_key": "adr:TC-013",
+     "last_changed_by": "adr-002",
+     "origin": "ADR",
+     "state": "ACTIVE"
+    },
+    "TC-014": {
+     "created_by": "adr-002",
+     "export_key": "adr:TC-014",
+     "last_changed_by": "adr-002",
+     "origin": "ADR",
+     "state": "ACTIVE"
+    },
+    "TC-015": {
+     "created_by": "adr-003",
+     "export_key": "adr:TC-015",
+     "last_changed_by": "adr-003",
+     "origin": "ADR",
+     "state": "ACTIVE",
+     "supersedes": "TC-005"
+    }
+   }
+  }
+ },
+ "reading": {
+  "aerospace-inspection": {
+   "authority_index": "ad55c09828566b56",
+   "records": {
+    "normas/inspecao-componentes.md": "d67a96ed28a38f1b"
+   }
+  },
+  "api-refunds": {
+   "authority_index": "875ea020328ff181",
+   "records": {
+    "api/payments-api.md": "e4d8a4f560e62ed7",
+    "service/refunds.py": "4e7036db9faff904",
+    "service/tests/test_refunds.py": "d0f8238b0ce79484"
+   }
+  },
+  "erp-sales-orders": {
+   "authority_index": "3ba5b423c648b38e",
+   "records": {
+    "docs/pedidos.md": "5809bf2ce9d0aaf0"
+   }
+  },
+  "iot-line-monitoring": {
+   "authority_index": "4f53cda18c2baa0c",
+   "records": {
+    "gateway/ingest.py": "d93f66e92f69e10f",
+    "spec/line-monitoring.md": "13dec5ae0947a80e"
+   }
+  },
+  "logistics-storage": {
+   "authority_index": "e195d683a8ade967",
+   "records": {
+    "docs/requisitos.md": "db6bbb8237f91fa8"
+   }
+  },
+  "saas-accounts": {
+   "authority_index": "5bdfa58d686892b4",
+   "records": {
+    "docs/requirements.md": "393b4206354b3ea1",
+    "src/invitations.py": "d6f8281b8713cabb",
+    "tests/test_invitations.py": "d312563933440730"
+   }
+  }
+ }
+}
