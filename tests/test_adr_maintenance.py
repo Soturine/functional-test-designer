@@ -16,9 +16,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import adr  # noqa: E402
+import adr_azure  # noqa: E402
 import adr_cases  # noqa: E402
 from adr_support import ADR_FILE, AdrRun, analysis, procedures, reviews, write_corpus  # noqa: E402
 from common import StageError  # noqa: E402
+from integrations import azure_devops as ado  # noqa: E402
 
 QA_FILE = "qa-review-tc-004.md"
 QA_TEXT = """# QA review of TC-004
@@ -435,6 +437,14 @@ class ConsolidationTests(MaintenanceCase):
         self.assertEqual(["canonical:TC-004"], [r["export_key"] for r in package["test_cases"]])
         self.assertEqual("NONE_KEEP_HISTORY", package["consolidation_proposals"][0]["remote_action"])
         self.assertEqual(0, package["diagnostics"]["delete_operations"])
+        # the survivor declares the retired key in FTD_METADATA_V1, as FTE's re-execution planner reads it
+        survivor_record = package["test_cases"][0]
+        self.assertEqual({"change_kind": "ABSORB", "retired_aliases": ["adr:TC-013"]}, survivor_record["adr"]["maintenance"])
+        payload = ado.map_test_case({**survivor_record, "id": survivor_record["export_key"],
+                                     "tags": survivor_record["execution_tags"]})
+        metadata = ado.read_ftd_metadata(adr_azure.adr_fields(survivor_record, payload)["System.Description"])
+        self.assertEqual("FTD_METADATA_V1", metadata["schema"])
+        self.assertEqual(["adr:TC-013"], metadata["maintenance"]["retired_aliases"])
         self.assertEqual(0, result["metrics"]["unaffected_cases_changed"])
         # a retired case can no longer be acted on
         self.corpus({DUP_FILE: DUP_TEXT, MERGE_FILE: MERGE_TEXT, QA_FILE: QA_TEXT})

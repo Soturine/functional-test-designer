@@ -60,6 +60,8 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         "source_kind": case.get("source_kind", "CANONICAL"),
         "question_refs": list(case.get("question_refs") or []),
         **({"question_details": [dict(q) for q in case["question_details"]]} if case.get("question_details") else {}),
+        **({"blocking_question_refs": list(case["blocking_question_refs"])} if case.get("blocking_question_refs") else {}),
+        **({"maintenance": dict(case["maintenance"])} if case.get("maintenance") else {}),
         "automation": {
             "suitability": case.get("automation_suitability"),
             "readiness": case.get("automation_readiness"),
@@ -404,10 +406,18 @@ METADATA_BLOCK = re.compile(re.escape(FTD_METADATA_VERSION) + r"(.*?)</pre>", re
 
 
 def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
-    """Values the payload has, as they are: an absent value stays null or empty, never invented."""
+    """Values the payload has, as they are: an absent value stays null or empty, never invented.
+
+    Two optional keys are additive within V1 and appear only when the payload has them, so every
+    block written before them stays byte-identical (no content-hash change, nothing republished):
+    `blocking_question_refs` (with `--question-details`) makes a blocking Question machine-visible
+    to an executor, and `maintenance` (ADR rounds finalized by v2.7.0+) declares lineage —
+    `change_kind`, `supersedes`, `retired_aliases` (export keys) — as FTE's re-execution planner
+    reads it. A V1 reader that ignores unknown keys is unaffected."""
     automation = payload.get("automation") or {}
     trace = payload.get("trace_refs") or {}
-    return {
+    optional = {key: payload[key] for key in ("blocking_question_refs", "maintenance") if payload.get(key)}
+    return {**optional,
         "schema": FTD_METADATA_VERSION, "export_key": export_key, "source_kind": payload.get("source_kind"),
         "status": payload.get("status"),
         "automation": {"suitability": automation.get("suitability"), "readiness": automation.get("readiness"),

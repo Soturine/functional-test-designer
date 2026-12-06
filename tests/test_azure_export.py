@@ -512,3 +512,24 @@ class QuestionDetailTests(unittest.TestCase):
             self.assertTrue(package["options"]["question_details"])
         finally:
             run.close()
+
+    def test_blocking_questions_become_machine_visible_only_with_details(self) -> None:
+        """FTE observed a READY case whose blocking Question existed only in prose. With
+        --question-details the blocking ids travel in FTD_METADATA_V1; without it nothing changes."""
+        from integrations.azure_devops import map_test_case, read_ftd_metadata, work_item_fields
+        record = {"export_key": "canonical:TC-001", "local_id": "TC-001", "title": "Lend a copy", "priority": "HIGH",
+                  "status": "READY", "steps": [{"action": "Lend.", "expected_result": "Lent."}],
+                  "question_refs": ["Q-001", "Q-002"], "execution_tags": []}
+        questions = [{"id": "Q-001", "question": "How long is a hold?", "blocking": True, "impact": "hold expiry"},
+                     {"id": "Q-002", "question": "Exact message?", "blocking": False, "impact": "wording"}]
+        plain = read_ftd_metadata(work_item_fields(map_test_case({**record, "id": record["export_key"]}),
+                                                   record["export_key"])["System.Description"])
+        self.assertNotIn("blocking_question_refs", plain)
+        detailed = az.attach_question_details({"test_cases": [dict(record)]}, questions)["test_cases"][0]
+        self.assertEqual(["Q-001"], detailed["blocking_question_refs"])
+        metadata = read_ftd_metadata(work_item_fields(map_test_case({**detailed, "id": detailed["export_key"]}),
+                                                      detailed["export_key"])["System.Description"])
+        self.assertEqual(["Q-001"], metadata.pop("blocking_question_refs"))
+        self.assertEqual(plain, metadata)  # every other V1 key unchanged
+        none_blocking = az.attach_question_details({"test_cases": [dict(record)]}, [{**questions[1]}])["test_cases"][0]
+        self.assertNotIn("blocking_question_refs", none_blocking)

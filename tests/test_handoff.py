@@ -121,6 +121,9 @@ class MaintainedHandoffTests(maintenance.MaintenanceCase):
         self.assertEqual(["adr:TC-013"], [a["export_key"] for a in survivor["lineage"]["aliases"]])
         self.assertEqual("ABSORB", survivor["lineage"]["maintenance"][-1]["action"])
         self.assertEqual(survivor["definition_digest"], survivor["lineage"]["maintenance"][-1]["effective_definition_digest"])
+        # the same lineage the Azure FTD_METADATA_V1 `maintenance` block declares, in FTE's vocabulary
+        self.assertEqual({"change_kind": "ABSORB", "retired_aliases": ["adr:TC-013"]}, survivor["lineage"]["declared"])
+        self.assertEqual({"change_kind": "CONSOLIDATE", "consolidated_into": "canonical:TC-004"}, retired["lineage"]["declared"])
 
 
 if __name__ == "__main__":

@@ -38,12 +38,31 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
 | `schema` | `ftd-execution-handoff/1` |
 | `producer` | `release`, `generator`, `public_schema_version`, `internal_schema_version`, `skill_commit` |
 | `source` | `run_id`, `canonical_digest`, `adr_run_id`, `effective_digest` |
-| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants`, `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, maintenance[]}` |
+| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants`, `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, declared{…}, maintenance[]}` |
 | `package_digest` | stable digest of the package without `producer` |
 
 Compatibility: fields may be added within `/1`; none is removed, renamed or given another meaning
 without a new schema version. `tests/fixtures/handoff/contract-v1.json` pins the consumer view and
 `tests/test_handoff.py` checks it.
+
+## Lineage and blocking Questions in Azure (`FTD_METADATA_V1`, additive)
+
+The Azure wire format stays `FTD_METADATA_V1`. Two optional keys are added within V1 and appear only
+when they have a value, so every block written before them stays byte-identical (no content-hash change,
+nothing republished). A V1 reader that ignores unknown keys is unaffected.
+
+| Key | When | Content |
+|---|---|---|
+| `blocking_question_refs` | `/ftd-azure --question-details` and the case has a blocking Question | ids of the blocking Questions; their text is in the "Open questions" section |
+| `maintenance` | ADR rounds finalized by v2.7.0+ | `change_kind` (`UPDATE`, `CREATE`, `CORRECT`, `RETRACE`, `ABSORB`), `supersedes` and `retired_aliases` (export keys) |
+
+The handoff carries the same lineage as `lineage.declared` (`change_kind`, `supersedes`,
+`retired_aliases`, `consolidated_into`, `superseded_by`, all export keys). A consolidated case is not
+republished; its survivor's `retired_aliases` tells an executor not to run it again, and results stay
+bound to the revision they executed.
+
+Executors must accept every FTD export-key form: `canonical:TC-NNN`, `chaos:<run>:CH-NNN` and
+`adr:TC-NNN` (cases created by ADR rounds since v2.5.0).
 
 ## Relation to Azure
 

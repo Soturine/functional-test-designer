@@ -119,6 +119,9 @@ def attach_question_details(package: dict[str, Any], questions: list[dict[str, A
                     "impact": by_id[ref].get("impact")} for ref in record.get("question_refs", []) if ref in by_id]
         if details:
             record["question_details"] = details
+            blocking = [q["id"] for q in details if q["blocking"]]
+            if blocking:
+                record["blocking_question_refs"] = blocking
     package.setdefault("options", {})["question_details"] = True
     return package
 
@@ -283,7 +286,7 @@ def preview_export(
     """Local and read-only: no remote call happens here. All Azure-specific mapping,
     diffing and Suite placement is delegated to integrations/azure_devops.py."""
     carried = ("local_id", "title", "priority", "status", "preconditions", "test_data", "steps", "postconditions", "cleanup",
-               "state_contract", "requirement_refs", "related_test_cases", "question_refs", "source_kind", "automation_suitability",
+               "state_contract", "requirement_refs", "related_test_cases", "question_refs", "blocking_question_refs", "maintenance", "source_kind", "automation_suitability",
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
                "request_contract", "question_details")

@@ -52,8 +52,21 @@ def _oracle_steps(case: dict[str, Any]) -> list[int]:
     return steps or ([len(case.get("steps", []))] if case.get("steps") else [])
 
 
+def declared_lineage(state: dict[str, Any], states: dict[str, dict[str, Any]],
+                     history: list[dict[str, Any]]) -> dict[str, Any]:
+    """The lineage in the vocabulary FTE's re-execution planner reads from FTD_METADATA_V1
+    `maintenance` (export keys, never local ids or titles). Empty values are omitted."""
+    key = lambda cid: states[cid]["export_key"] if cid in states else None  # noqa: E731
+    record = {"change_kind": history[-1].get("action") if history else None,
+              "supersedes": [key(state["supersedes"])] if state.get("supersedes") else [],
+              "retired_aliases": [alias["export_key"] for alias in state.get("aliases", [])],
+              "consolidated_into": key(state["consolidated_into"]) if state.get("consolidated_into") else None,
+              "superseded_by": key(state["superseded_by"]) if state.get("superseded_by") else None}
+    return {name: value for name, value in record.items() if value}
+
+
 def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[str, dict[str, Any]],
-                 history: list[dict[str, Any]]) -> dict[str, Any]:
+                 history: list[dict[str, Any]], states: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     refs = list(case.get("question_refs", []))
     return {
         "export_key": state["export_key"], "case_id": case["id"], "definition_digest": definition_digest(case),
@@ -85,6 +98,7 @@ def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[st
         "lineage": {"origin": state.get("origin", "CANONICAL"), "state": state.get("state", "ACTIVE"),
                     "aliases": list(state.get("aliases", [])),
                     "superseded_by": state.get("superseded_by"), "consolidated_into": state.get("consolidated_into"),
+                    "declared": declared_lineage(state, states or {}, history),
                     "maintenance": [{k: h.get(k) for k in ("adr_run_id", "action", "intent", "previous_definition_digest",
                                                            "effective_definition_digest")} for h in history]},
     }
@@ -99,7 +113,8 @@ def build_handoff(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
     else:
         document = adr.canonical_effective(run_dir)
     questions = {q["id"]: q for q in document["questions"]}
-    cases = [handoff_case(c, document["case_states"][c["id"]], questions, document["case_history"].get(c["id"], []))
+    states = document["case_states"]
+    cases = [handoff_case(c, states[c["id"]], questions, document["case_history"].get(c["id"], []), states)
              for c in document["cases"]]
     for item in cases:
         if item["lineage"]["state"] != "ACTIVE":

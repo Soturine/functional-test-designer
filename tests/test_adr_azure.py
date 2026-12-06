@@ -96,9 +96,17 @@ class DeltaPackageTests(AdrAzureTestCase):
         payload = ado.map_test_case({**record, "id": record["export_key"], "tags": record["execution_tags"]})
         plain = ado.work_item_fields(payload, record["export_key"])
         with_adr = adr_azure.adr_fields(record, payload)
+        # v2.7.0: a round finalized now declares its lineage inside V1 (`maintenance`, for FTE); every
+        # other V1 key is unchanged.
+        v1 = ado.read_ftd_metadata(with_adr["System.Description"])
+        self.assertEqual({"change_kind": "UPDATE"}, v1.pop("maintenance"))
+        self.assertEqual(ado.read_ftd_metadata(plain["System.Description"]), v1)
+        # a package finalized before v2.7.0 has no lineage: its fields stay byte-identical
+        legacy = {**record, "adr": {k: v for k, v in record["adr"].items() if k != "maintenance"}}
+        legacy_fields = adr_azure.adr_fields(legacy, payload)
         self.assertEqual(ado.read_ftd_metadata(plain["System.Description"]),
-                         ado.read_ftd_metadata(with_adr["System.Description"]))
-        self.assertTrue(with_adr["System.Description"].startswith(plain["System.Description"]))
+                         ado.read_ftd_metadata(legacy_fields["System.Description"]))
+        self.assertTrue(legacy_fields["System.Description"].startswith(plain["System.Description"]))
         self.assertEqual({k: v for k, v in plain.items() if k != "System.Description"},
                          {k: v for k, v in with_adr.items() if k != "System.Description"})
         metadata = adr_azure.read_adr_metadata(with_adr["System.Description"])

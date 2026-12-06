@@ -92,6 +92,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
             "effective_definition_digest": last["effective_definition_digest"],
             "supersedes": states[entry["id"]].get("supersedes"),
             "changed_fields": last["changed_fields"],
+            "maintenance": lineage(entry, states),
             "semantic_change": entry["action"] != "CREATE" and bool(set(last["changed_fields"]) & SEMANTIC_FIELDS),
             "source_refs": [{"source": p["source"], "reference": p["reference"]}
                             for d in analysis["decisions"] if d["id"] in entry["decisions"] for p in d["provenance"]],
@@ -121,6 +122,17 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
                         "supersede_proposals": len(proposals), "untouched": active - len(records),
                         "delete_operations": 0, "live_azure_calls": 0},
     }
+
+
+def lineage(entry: dict[str, Any], states: dict[str, Any]) -> dict[str, Any]:
+    """The lineage an executor needs to keep results attributable (FTE `plan-reexecution`):
+    what kind of change this is, which export keys it supersedes or absorbed. Empty lists are
+    omitted, so a plain UPDATE declares only its kind."""
+    state = states[entry["id"]]
+    record = {"change_kind": entry["action"],
+              "supersedes": [states[state["supersedes"]]["export_key"]] if state.get("supersedes") else [],
+              "retired_aliases": [alias["export_key"] for alias in state.get("aliases", [])]}
+    return {key: value for key, value in record.items() if value}
 
 
 def validate_delta(package: dict[str, Any], analysis: dict[str, Any]) -> list[str]:
@@ -156,7 +168,11 @@ def adr_metadata(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def adr_fields(record: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
-    """The v2.4 Work Item fields, unchanged, plus one additive ADR block at the end of the description."""
+    """The v2.4 Work Item fields plus one additive ADR block at the end of the description. A package
+    finalized by v2.7.0+ also declares lineage inside FTD_METADATA_V1 (`maintenance`); a package
+    finalized earlier has none, so its fields stay byte-identical."""
+    if record["adr"].get("maintenance"):
+        payload = {**payload, "maintenance": record["adr"]["maintenance"]}
     fields = ado.work_item_fields(payload, record["export_key"])
     block = json.dumps(adr_metadata(record), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     fields["System.Description"] += f"<h3>FTD ADR metadata</h3><pre>{ADR_METADATA_VERSION} {html.escape(block)}</pre>"
