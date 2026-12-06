@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 
@@ -314,6 +315,12 @@ class ExecutableProcedureTests(unittest.TestCase):
         run = PackRun("api-refunds")
         self.addCleanup(run.close)
         run.finalize(("JSON",))
+        cases = json.loads((run.run_dir / "canonical-suite.json").read_text(encoding="utf-8"))["cases"]
+        steps = " ".join(f"{s['action']} {s['expected_result']}" for case in cases for s in case["steps"])
+        fixtures = {d["name"] for case in cases for d in case.get("test_data", [])}
+        for code in ("AMOUNT_EXCEEDS_CAPTURE", "TOO_MANY_REFUNDS"):
+            self.assertIn(code, steps)  # quoted by a step...
+            self.assertNotIn(code, fixtures)  # ...and accepted without a fixture row
 
     def test_a_fixture_named_in_the_sources_still_needs_a_description(self) -> None:
         from procedures import source_vocabulary

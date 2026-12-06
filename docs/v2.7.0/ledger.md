@@ -31,6 +31,6 @@ one roadmap commit). PR target: `develop`. No merge, tag or release without sepa
 | 8 | FTD-I06 question/finding bodies in Azure | PARTIAL — question bodies; links and plan deferred |
 | 9 | FTE execution handoff contract + fixtures | DONE (producer side) |
 | 10 | External research | DONE — [research.md](research.md), [activation.md](activation.md) |
-| 11 | Full regression (pypdf present/absent), firewall, Assertiva | |
-| 12 | Dogfood | |
-| 13 | Docs, changelog, PR | |
+| 11 | Full regression (pypdf present/absent), firewall, Assertiva | DONE on Windows — see [qualification.md](qualification.md); Linux NOT_RUN |
+| 12 | Dogfood | NOT_RUN — agent-led synthetic dogfood (bare agent vs v2.6.0 vs candidate) not yet executed |
+| 13 | Docs, changelog, PR | DONE — draft PR to `develop` |

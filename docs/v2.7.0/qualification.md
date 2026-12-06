@@ -29,14 +29,28 @@ Each new behavior test was written first and run against a v2.6.0 worktree:
 
 | Run | Result |
 |---|---|
-| Full suite, Windows, pypdf present | see [ledger.md](ledger.md) step 11 (filled when the run completes) |
-| Full suite, Windows, pypdf absent | see ledger step 11 |
-| Regression firewall (6 domains, frozen v2.4.2 fixture) | part of the full suite |
+| Full suite, Windows, pypdf present (commit 1a52aca) | **683 passed**, 327 subtests, 479 s |
+| Full suite, Windows, pypdf absent (`sys.modules["pypdf"] = None` via `sitecustomize`) | **679 passed, 4 skipped** (the four text-layer tests that need pypdf), 327 subtests, 430 s |
+| Regression firewall (6 domains, frozen v2.4.2 fixture) | PASS in both runs (`tests/test_regression_firewall.py`) |
 | Linux | NOT_RUN |
 
 No frozen fixture or expected snapshot was edited. No gate was relaxed; one false rejection
 (unchanged oracle re-judged by the ADR compound check) was fixed by carrying untouched fields,
 while a changed oracle is still checked in full.
+
+## Assertiva (optional meta-check)
+
+Assertiva 0.10.1 (local source checkout, not required by FTD), static `audit` of the committed
+candidate exported to a scratch copy, so no report was written into the repository:
+
+| Finding | Disposition |
+|---|---|
+| `WEAK_ORACLE_SIGNAL`: `test_codes_from_the_selected_sources_are_vocabulary_not_fixtures` asserted nothing | Pre-existing. Fixed: asserts the codes are quoted by steps and are not fixture rows |
+| `BROAD_ERROR_EXPECTATION_SIGNAL`: `test_reconciled_catalog_is_bound_into_the_design_record` accepted any `Exception` | Pre-existing. Fixed: expects `IntegrityError` naming the tampered file |
+| same signal: `test_source_order_and_prior_clarifications_reach_the_model` | Kept: `assertRaisesRegex` already pins the message |
+| `TEST_CLASS_COLLECTION_UNKNOWN`: `HistoryAzure`, `MaintainedHandoffTests` (bases imported) | `MaintainedHandoffTests` is collected by pytest; `HistoryAzure` is a fake Azure client, not a test class, and is correctly not collected |
+
+Execution and mutation modes: NOT_RUN (mutation needs a mutation tool installed in the project).
 
 ## Compatibility
 

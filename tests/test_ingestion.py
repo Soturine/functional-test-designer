@@ -244,7 +244,7 @@ class ReaderContractTests(unittest.TestCase):
         design = next(e for e in manifest["stages"] if e["stage"] == "TEST_DESIGN")
         self.assertIn("reading.reconciliation.json", json.dumps(design))
         (self.run.run_dir / "stages" / "reading.reconciliation.json").write_text("{}", encoding="utf-8")
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(pipeline.IntegrityError, r"reading\.reconciliation\.json"):
             pipeline.verify_manifest(self.run.run_dir / "run-manifest.json", require_publication=False)
 
 
