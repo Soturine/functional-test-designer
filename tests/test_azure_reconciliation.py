@@ -1,0 +1,292 @@
+"""FTD-I08 / I06 / I05: protected reconciliation of /ftd-azure-publish against a REST double.
+
+Defaults keep the v2.6.0 decisions (frozen by the regression firewall); every new remote effect is
+opt-in and approval-gated. No live Azure organization is contacted."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import azure_export as az  # noqa: E402
+import azure_publish as pub  # noqa: E402
+from integrations import azure_devops as ado  # noqa: E402
+from support import PackRun  # noqa: E402
+from test_azure_publish import TARGET, FakeAzure  # noqa: E402
+
+
+class LostResponse(Exception):
+    pass
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self.run = PackRun("saas-accounts")
+        self.addCleanup(self.run.close)
+        self.run.finalize(("JSON",))
+        az.convert_run(self.run.run_dir)
+        self.azure = FakeAzure()
+
+    @property
+    def plan_path(self) -> Path:
+        return self.run.artifacts / "output" / "azure" / "publication-plan.json"
+
+    def prepare(self, remote=None, target=None, **options) -> dict:
+        pub.prepare(self.run.run_dir, target or TARGET, remote or self.azure, **options)
+        return json.loads(self.plan_path.read_text(encoding="utf-8"))
+
+    def publish(self, remote=None, **options) -> dict:
+        self.prepare(remote, **options)
+        return pub.apply(self.plan_path, remote or self.azure, approved=True)
+
+    def ops(self, plan: dict) -> dict:
+        return {op["export_key"]: op for op in plan["operations"]["test_cases"]}
+
+    def mapping(self) -> dict:
+        return json.loads((self.run.run_dir / "integration-state" / "azure-devops.json").read_text(encoding="utf-8"))
+
+
+class LostCreateTests(Base):
+    def test_a_create_whose_response_was_lost_is_adopted_not_duplicated(self) -> None:
+        original, calls = self.azure.create_test_case, {"n": 0}
+
+        def flaky(project_id, fields):
+            calls["n"] += 1
+            created = original(project_id, fields)
+            if calls["n"] == 3:
+                raise LostResponse("connection reset after the server created the Test Case")
+            return created
+        self.azure.create_test_case = flaky
+        self.prepare()
+        with self.assertRaises(LostResponse):
+            pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertEqual(3, len(self.azure.items))
+        self.assertEqual(2, len(self.mapping()["test_cases"]))  # saved after each confirmed write
+        lost = pub.uncertain_creates(self.run.run_dir)
+        self.assertEqual(1, len(lost))
+        self.azure.create_test_case = original
+        plan = self.prepare()
+        operation = self.ops(plan)[lost[0]]
+        self.assertEqual(("UPDATE", "ADOPTED_BY_FTD_KEY"), (operation["action"], operation["reason"]))
+        self.assertEqual(lost, plan["reconciliation"]["adopted"])
+        result = pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertEqual("APPLIED", result["status"])
+        cases = len(json.loads((self.run.artifacts / "output" / "azure" / "azure-export-package.json")
+                               .read_text(encoding="utf-8"))["test_cases"])
+        self.assertEqual(cases, len(self.azure.items))  # nothing created twice
+        self.assertEqual([], pub.uncertain_creates(self.run.run_dir))
+        again = self.prepare()["summary"]
+        self.assertEqual((0, 0, 0), (again["create_test_cases"], again["update_test_cases"], again["conflicts"]))
+
+    def test_an_uncertain_create_is_never_repeated_blindly(self) -> None:
+        class NoSearch(FakeAzure):
+            find_test_cases_by_key = None
+        azure = NoSearch()
+        original, calls = azure.create_test_case, {"n": 0}
+
+        def flaky(project_id, fields):
+            calls["n"] += 1
+            created = original(project_id, fields)
+            if calls["n"] == 1:
+                raise LostResponse("timeout")
+            return created
+        azure.create_test_case = flaky
+        self.prepare(azure)
+        with self.assertRaises(LostResponse):
+            pub.apply(self.plan_path, azure, approved=True)
+        plan = self.prepare(azure)
+        lost = pub.uncertain_creates(self.run.run_dir)[0]
+        self.assertEqual(("CONFLICT", "UNCERTAIN_CREATE"), (self.ops(plan)[lost]["action"], self.ops(plan)[lost]["reason"]))
+        self.assertEqual("UNSUPPORTED", plan["reconciliation"]["key_lookup"])
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path, azure, approved=True)["status"])
+
+    def test_two_work_items_with_one_ftd_key_are_a_conflict(self) -> None:
+        self.publish()
+        first_key, first = next(iter(self.mapping()["test_cases"].items()))
+        (self.run.run_dir / "integration-state" / "azure-devops.json").unlink()  # mapping lost
+        copy = self.azure.items[int(first["external_id"])]
+        self.azure.items[9001] = {**copy, "id": 9001, "fields": dict(copy["fields"])}
+        plan = self.prepare()
+        self.assertEqual("DUPLICATE_FTD_KEY", self.ops(plan)[first_key]["reason"])
+        self.assertEqual([int(first["external_id"]), 9001], self.ops(plan)[first_key]["candidates"])
+
+    def test_the_receipt_journal_is_hash_chained(self) -> None:
+        self.publish()
+        events = pub.read_receipts(self.run.run_dir)
+        self.assertTrue(events)
+        self.assertEqual({"INTENT", "DONE"}, {e["event"] for e in events})
+        path = pub.receipts_path(self.run.run_dir)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        tampered = json.loads(lines[0])
+        tampered["export_key"] = "canonical:TC-999"
+        path.write_text("\n".join([json.dumps(tampered, sort_keys=True), *lines[1:]]) + "\n", encoding="utf-8")
+        with self.assertRaises(ado.PublicationError) as raised:
+            pub.read_receipts(self.run.run_dir)
+        self.assertEqual("RECEIPTS_CORRUPT", raised.exception.code)
+
+
+class ThreeWayTests(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.publish()
+        self.key, entry = next(iter(self.mapping()["test_cases"].items()))
+        self.work_item = int(entry["external_id"])
+
+    def test_an_unmanaged_remote_edit_stays_a_conflict_by_default_with_a_diagnosis(self) -> None:
+        self.azure.edit(self.work_item, **{"System.State": "Closed", "System.AssignedTo": "tester"})
+        operation = self.ops(self.prepare())[self.key]
+        self.assertEqual(("CONFLICT", "REMOTE_CHANGED_SINCE_LAST_SYNC"), (operation["action"], operation["reason"]))
+        self.assertEqual(("KNOWN", []), (operation["diagnosis"]["base"], operation["diagnosis"]["remote_changed_managed"]))
+
+    def test_rebase_accepts_an_unmanaged_edit_without_writing(self) -> None:
+        self.azure.edit(self.work_item, **{"System.State": "Closed"})
+        plan = self.prepare(rebase_unmanaged=True)
+        self.assertEqual("UNCHANGED", self.ops(plan)[self.key]["action"])
+        self.assertEqual([self.key], plan["reconciliation"]["rebased"])
+        before = len(self.azure.writes())
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual([], [w for w in self.azure.writes()[before:] if w in {"create_test_case", "update_test_case"}])
+        self.assertEqual("Closed", self.azure.items[self.work_item]["fields"]["System.State"])
+        summary = self.prepare()["summary"]
+        self.assertEqual((0, 0), (summary["conflicts"], summary["update_test_cases"]))
+
+    def test_a_managed_field_edited_remotely_is_never_overwritten(self) -> None:
+        self.azure.edit(self.work_item, **{"System.Description": "<p>edited by a tester</p>"})
+        operation = self.ops(self.prepare(rebase_unmanaged=True))[self.key]
+        self.assertEqual("CONFLICT", operation["action"])
+        self.assertEqual(["System.Description"], operation["diagnosis"]["remote_changed_managed"])
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual("<p>edited by a tester</p>", self.azure.items[self.work_item]["fields"]["System.Description"])
+
+    def test_a_manual_tag_survives_an_update(self) -> None:
+        tags = self.azure.items[self.work_item]["fields"]["System.Tags"]
+        self.azure.edit(self.work_item, **{"System.Tags": tags + "; regression-q4"})
+        self.assertEqual("UNCHANGED", self.ops(self.prepare(rebase_unmanaged=True))[self.key]["action"])
+        pub.apply(self.plan_path, self.azure, approved=True)
+        state_path = self.run.run_dir / "integration-state" / "azure-devops.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["test_cases"][self.key]["content_hash"] = "changed-locally"  # FTD has a new definition
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual("UPDATE", self.ops(self.prepare())[self.key]["action"])
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertIn("regression-q4", self.azure.items[self.work_item]["fields"]["System.Tags"])
+        self.assertIn(f"ftd-key:{self.key}", self.azure.items[self.work_item]["fields"]["System.Tags"])
+
+
+class OptInTests(Base):
+    def test_tests_links_are_added_once_to_mapped_requirements(self) -> None:
+        package = json.loads((self.run.artifacts / "output" / "azure" / "azure-export-package.json").read_text(encoding="utf-8"))
+        identifier = next(r["identifier"] for r in package["requirements"] if r["identifier"])
+        az.convert_run(self.run.run_dir, requirement_mapping={identifier: {"external_id": "777"}})
+        self.assertEqual([], self.prepare()["operations"]["links"])  # off by default
+        plan = self.prepare(link_requirements=True)
+        self.assertTrue(plan["operations"]["links"])
+        self.assertEqual({777}, {link["requirement_id"] for link in plan["operations"]["links"]})
+        self.assertIn("ADD Tests links", pub.prepare(self.run.run_dir, TARGET, self.azure, link_requirements=True)["preview"])
+        pub.apply(self.plan_path, self.azure, approved=True)
+        linked = [i for i, rels in self.azure.relations.items() if any(r["target_id"] == 777 for r in rels)]
+        self.assertEqual(len(plan["operations"]["links"]), len(linked))
+        again = self.prepare(link_requirements=True)
+        self.assertEqual(([], 0, 0), (again["operations"]["links"], again["summary"]["conflicts"],
+                                      again["summary"]["create_test_cases"]))
+
+    def test_a_test_plan_is_created_only_when_asked(self) -> None:
+        with self.assertRaises(ado.PublicationError):
+            self.prepare(target={**TARGET, "plan": "Release 2"})
+        plan = self.prepare(target={**TARGET, "plan": "Release 2", "create_plan": True})
+        self.assertTrue(plan["target"]["plan"]["create"])
+        self.assertEqual([], self.azure.writes())
+        result = pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertEqual("APPLIED", result["status"])
+        self.assertEqual(1, self.azure.writes().count("create_test_plan"))
+        again = self.prepare(target={**TARGET, "plan": "Release 2", "create_plan": True})
+        self.assertFalse(again["target"]["plan"].get("create"))
+        self.assertEqual((0, 0), (again["summary"]["create_test_cases"], again["summary"]["create_suites"]))
+
+    def test_a_renamed_group_keeps_its_suite(self) -> None:
+        self.publish()
+        package_path = self.run.artifacts / "output" / "azure" / "azure-export-package.json"
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+        suite = next(s for s in package["suites"] if s.get("group"))
+        old_name, suite["suite_name"] = suite["suite_name"], suite["suite_name"] + " (renamed)"
+        package_path.write_text(json.dumps(package), encoding="utf-8")
+        plan = self.prepare()
+        entry = next(s for s in plan["operations"]["suites"] if s["identity"] == ado.suite_identity(suite))
+        self.assertEqual(("REUSE", old_name), (entry["action"], entry["remote_name"]))
+        self.assertEqual(0, plan["summary"]["create_suites"])
+        renamed = next(s for s in self.prepare(rename_suites=True)["operations"]["suites"]
+                       if s["identity"] == ado.suite_identity(suite))
+        self.assertEqual("RENAME", renamed["action"])
+        pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertIn(suite["suite_name"], [s["name"] for s in self.azure.suites[10]])
+        self.assertNotIn(old_name, [s["name"] for s in self.azure.suites[10]])
+
+
+class RestWireTests(unittest.TestCase):
+    """The new REST calls, as sent on the wire (scripted opener; no network)."""
+
+    def remote(self, responses):
+        sent = []
+
+        class Response:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self.body).encode()
+
+        class Token:
+            def authorization_header(self):
+                return "Bearer test"
+
+        def opener(request):
+            sent.append((request.get_method(), request.full_url, json.loads(request.data) if request.data else None))
+            return Response(responses.pop(0))
+        return ado.RestAzureRemote("https://dev.azure.example/org", Token(), opener=opener), sent
+
+    def test_key_lookup_is_a_wiql_read(self) -> None:
+        remote, sent = self.remote([{"workItems": [{"id": 5}]},
+                                    {"value": [{"id": 5, "rev": 3, "fields": {"System.Title": "t",
+                                                                              "System.Tags": "ftd-managed; ftd-key:canonical:TC-001"}}]}])
+        self.assertEqual({"canonical:TC-001": [{"id": 5, "rev": 3}]}, remote.find_test_cases_by_key("p", ["canonical:TC-001"]))
+        method, url, body = sent[0]
+        self.assertEqual("POST", method)
+        self.assertIn("/p/_apis/wit/wiql?api-version=7.1", url)
+        self.assertIn("[System.Tags] CONTAINS 'ftd-managed'", body["query"])
+
+    def test_tests_link_plan_and_rename_requests(self) -> None:
+        remote, sent = self.remote([{"id": 5, "rev": 4}, {"id": 30, "rootSuite": {"id": 31}}, None])
+        self.assertEqual({"id": 5, "rev": 4}, remote.add_requirement_link("p", 5, 777))
+        self.assertEqual({"id": 30, "root_suite_id": 31}, remote.create_test_plan("p", "Release 2"))
+        remote.rename_suite("p", 30, 32, "Invitations")
+        (m1, u1, b1), (m2, u2, b2), (m3, u3, b3) = sent
+        self.assertEqual(("PATCH", "add", "/relations/-", "Microsoft.VSTS.Common.TestedBy-Reverse"),
+                         (m1, b1[0]["op"], b1[0]["path"], b1[0]["value"]["rel"]))
+        self.assertTrue(b1[0]["value"]["url"].endswith("/_apis/wit/workItems/777"))
+        self.assertEqual(("POST", {"name": "Release 2"}), (m2, b2))
+        self.assertIn("/_apis/testplan/plans", u2)
+        self.assertEqual(("PATCH", {"name": "Invitations"}), (m3, b3))
+        self.assertIn("/Plans/30/suites/32", u3)
+
+    def test_detail_reads_relations_and_fields(self) -> None:
+        remote, _ = self.remote([{"id": 5, "rev": 2, "fields": {"System.State": "Design"},
+                                  "relations": [{"rel": ado.TESTS_LINK, "url": "https://x/_apis/wit/workItems/777"}]}])
+        detail = remote.get_work_item_detail("p", 5)
+        self.assertEqual([{"rel": ado.TESTS_LINK, "target_id": 777}], detail["relations"])
+        self.assertEqual("Design", detail["fields"]["System.State"])
+
+
+if __name__ == "__main__":
+    unittest.main()

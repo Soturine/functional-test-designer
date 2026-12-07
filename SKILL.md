@@ -134,7 +134,7 @@ Run it only after the canonical suite is finalized. It is the real-world, advers
 
 ## /ftd-azure-publish — guarded remote publication (explicit only)
 
-The only command that can write to Azure DevOps. Run it only when the user explicitly asks to publish — never because of `/ftd-azure`, vague "convert/generate/prepare Azure" wording or available credentials. `--prepare` is read-only against an exactly named organization, project and Test Plan; show the preview (counts, suites, placements, `DELETE operations 0`); `--apply` writes only after the user types `PUBLISH <project> / <plan>` (or passes `--approved` non-interactively). No deletes, no plan creation, no overwrite of unmanaged or remotely changed Test Cases; credentials are runtime-only. Read [entrypoints/azure-publish.md](entrypoints/azure-publish.md) before running it.
+The only command that can write to Azure DevOps. Run it only when the user explicitly asks to publish — never because of `/ftd-azure`, vague "convert/generate/prepare Azure" wording or available credentials. `--prepare` is read-only against an exactly named organization, project and Test Plan; show the preview (counts, suites, placements, `DELETE operations 0`); `--apply` writes only after the user types `PUBLISH <project> / <plan>` (or passes `--approved` non-interactively). No deletes, no overwrite of unmanaged or remotely changed Test Cases; a new Test Plan, Tests/Tested By links and suite renames only with their explicit flags; credentials are runtime-only. Read [entrypoints/azure-publish.md](entrypoints/azure-publish.md) before running it.
 
 ## /ftd --adr — incremental suite maintenance (`ftd-adr`)
 

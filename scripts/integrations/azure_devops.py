@@ -266,8 +266,14 @@ def load_integration_state(run_dir: Path) -> dict[str, Any]:
 PRIORITY_NUMBER = {"CRITICAL": 1, "HIGH": 2, "MEDIUM": 3, "LOW": 4}
 MANAGED_TAG = "ftd-managed"
 READ_METHODS = ("organization", "list_projects", "list_test_plans", "list_suites", "list_suite_test_cases",
-                "get_work_items", "list_plan_test_cases", "test_case_history")
-WRITE_METHODS = ("create_test_case", "update_test_case", "create_suite", "add_test_cases_to_suite")
+                "get_work_items", "list_plan_test_cases", "test_case_history",
+                # v2.7.0 reconciliation reads (optional: a remote without them keeps the v2.6.0 behavior)
+                "find_test_cases_by_key", "get_work_item_detail")
+WRITE_METHODS = ("create_test_case", "update_test_case", "create_suite", "add_test_cases_to_suite",
+                 # v2.7.0, each only on explicit opt-in and approval: Tests/Tested By link, new Test Plan,
+                 # renamed suite label. Still no delete and no membership removal of any kind.
+                 "add_requirement_link", "create_test_plan", "rename_suite")
+TESTS_LINK = "Microsoft.VSTS.Common.TestedBy-Reverse"  # Test Case -> requirement ("Tests")
 
 
 class AzureRemote(Protocol):
@@ -289,6 +295,10 @@ class AzureRemoteWriter(AzureRemote, Protocol):
     def update_test_case(self, project_id: str, work_item_id: int, fields: dict[str, Any], expected_rev: int) -> dict[str, Any]: ...
     def create_suite(self, project_id: str, plan_id: int, parent_suite_id: int, name: str) -> dict[str, Any]: ...  # {"id"}
     def add_test_cases_to_suite(self, project_id: str, plan_id: int, suite_id: int, work_item_ids: list[int]) -> None: ...
+    # v2.7.0, opt-in only
+    def add_requirement_link(self, project_id: str, test_case_id: int, requirement_id: int) -> dict[str, Any]: ...  # {"id", "rev"}
+    def create_test_plan(self, project_id: str, name: str) -> dict[str, Any]: ...  # {"id", "root_suite_id"}
+    def rename_suite(self, project_id: str, plan_id: int, suite_id: int, name: str) -> None: ...
 
 
 class ReadOnlyRemote:
@@ -301,6 +311,9 @@ class ReadOnlyRemote:
         if name not in READ_METHODS:
             raise PermissionError(f"{name} is not available while preparing a publication (read-only)")
         return getattr(self._remote, name)
+
+    def supports(self, name: str) -> bool:
+        return name in READ_METHODS and callable(getattr(self._remote, name, None))
 
 
 class PublicationError(ValueError):
@@ -337,7 +350,17 @@ def resolve_target(remote: Any, target: dict[str, Any]) -> dict[str, Any]:
     if wanted not in {str(organization.get("url", "")).rstrip("/"), str(organization.get("name", ""))}:
         raise PublicationError("TARGET_MISMATCH", f"connected to {organization.get('url')}, not {wanted}")
     project = _pick(remote.list_projects(), target.get("project"), "project")
-    plan = _pick(remote.list_test_plans(project["id"]), target.get("plan"), "test plan")
+    plans = remote.list_test_plans(project["id"])
+    if target.get("create_plan") and target.get("plan") not in (None, "") and \
+            not [p for p in plans if str(p["id"]) == str(target["plan"]) or p["name"] == str(target["plan"])]:
+        # FTD-I06: an explicitly requested new Test Plan, created only by an approved apply
+        if target.get("root_suite") not in (None, ""):
+            raise PublicationError("TARGET_REQUIRED", "a Test Plan that does not exist yet has no root suite to name")
+        return {"organization": {"url": str(organization.get("url", "")).rstrip("/"), "name": organization.get("name")},
+                "project": {"id": project["id"], "name": project["name"]},
+                "plan": {"id": None, "name": str(target["plan"]), "root_suite_id": None, "create": True},
+                "root_suite": None}
+    plan = _pick(plans, target.get("plan"), "test plan")
     root = None
     if target.get("root_suite") not in (None, ""):
         root = _pick(remote.list_suites(project["id"], plan["id"]), target["root_suite"], "suite")
@@ -482,13 +505,25 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
 def build_publication_plan(
     package: dict[str, Any], mapping: dict[str, Any], remote: Any, target: dict[str, Any], source: dict[str, Any],
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
+    rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
+    uncertain_keys: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
     `emit` (FTD ADR only) produces the Work Item fields of a payload instead of `work_item_fields`;
     the synchronization hash then covers exactly those fields and each operation carries them for
     apply. Without it, a mapping entry an ADR round published is a CONFLICT for the canonical
-    package — the canonical definition never silently reverts an ADR update."""
+    package — the canonical definition never silently reverts an ADR update.
+
+    v2.7.0 protected reconciliation (FTD-I08), with the v2.6.0 decisions unchanged by default:
+    - an unmapped case whose `ftd-key` already exists remotely (a CREATE whose response was lost)
+      is adopted by a revision-guarded UPDATE instead of created twice; two such Work Items are a
+      DUPLICATE_FTD_KEY conflict; an uncertain CREATE that cannot be looked up is never repeated;
+    - a remote revision change stays a CONFLICT, now with a three-way field diagnosis (base =
+      the fields FTD last wrote); with `rebase_unmanaged` an edit that touched no field FTD manages
+      (state, assignee, a manual tag) is rebased instead of blocking;
+    - suites keep a stable identity (FTD group id -> suite id) across label changes and reorders;
+    - `link_requirements` adds missing Tests/Tested By links to mapped requirement Work Items."""
     remote = ReadOnlyRemote(remote)
     resolved = resolve_target(remote, target)
     project_id, plan_id = resolved["project"]["id"], resolved["plan"]["id"]
@@ -498,9 +533,15 @@ def build_publication_plan(
                   if c["export_key"] in entries and entries[c["export_key"]].get("project_id") == project_id]
     remote_items = remote.get_work_items(project_id, mapped_ids) if mapped_ids else {}
     unmanaged_titles: dict[str, list[int]] = {}
-    for item in remote.list_plan_test_cases(project_id, plan_id):
+    for item in (remote.list_plan_test_cases(project_id, plan_id) if plan_id is not None else []):
         if int(item["id"]) not in mapped_ids:
             unmanaged_titles.setdefault(item["title"], []).append(int(item["id"]))
+    unmapped = [c["export_key"] for c in cases if c["export_key"] not in entries]
+    can_find = remote.supports("find_test_cases_by_key")
+    by_key = remote.find_test_cases_by_key(project_id, unmapped) if (unmapped and can_find) else {}
+    can_read_fields = remote.supports("get_work_item_detail")
+    reconciliation = {"adopted": [], "duplicate_keys": [], "uncertain_creates": sorted(set(uncertain_keys)),
+                      "rebased": [], "diagnosed_conflicts": 0, "key_lookup": "DONE" if can_find else "UNSUPPORTED"}
     operations = []
     for case in cases:
         key = case["export_key"]
@@ -529,12 +570,35 @@ def build_publication_plan(
             if current is None:
                 operations.append({**entry, "action": "CONFLICT", "reason": "MAPPED_WORK_ITEM_MISSING", "work_item_id": work_item_id})
             elif int(current["rev"]) != int(prior.get("last_synchronized_version", -1)):
-                operations.append({**entry, "action": "CONFLICT", "reason": "REMOTE_CHANGED_SINCE_LAST_SYNC",
-                                   "work_item_id": work_item_id, "remote_rev": current["rev"]})
+                diagnosis = (three_way(prior, remote.get_work_item_detail(project_id, work_item_id),
+                                       entry.get("fields") or work_item_fields(payload, key))
+                             if can_read_fields else {"base": "UNREADABLE"})
+                reconciliation["diagnosed_conflicts"] += 1
+                if rebase_unmanaged and diagnosis.get("base") == "KNOWN" and not diagnosis["remote_changed_managed"]:
+                    reconciliation["rebased"].append(key)
+                    same = prior.get("content_hash") == content_hash
+                    operations.append({**entry, "action": "UNCHANGED" if same else "UPDATE", "work_item_id": work_item_id,
+                                       "expected_rev": int(current["rev"]), "rebased_from_rev": prior.get("last_synchronized_version"),
+                                       "diagnosis": diagnosis})
+                else:
+                    operations.append({**entry, "action": "CONFLICT", "reason": "REMOTE_CHANGED_SINCE_LAST_SYNC",
+                                       "work_item_id": work_item_id, "remote_rev": current["rev"], "diagnosis": diagnosis})
             elif prior.get("content_hash") == content_hash:
                 operations.append({**entry, "action": "UNCHANGED", "work_item_id": work_item_id})
             else:
                 operations.append({**entry, "action": "UPDATE", "work_item_id": work_item_id, "expected_rev": int(current["rev"])})
+        elif len(by_key.get(key, [])) > 1:
+            reconciliation["duplicate_keys"].append(key)
+            operations.append({**entry, "action": "CONFLICT", "reason": "DUPLICATE_FTD_KEY",
+                               "candidates": sorted(int(i["id"]) for i in by_key[key])})
+        elif len(by_key.get(key, [])) == 1:
+            found = by_key[key][0]
+            reconciliation["adopted"].append(key)
+            operations.append({**entry, "action": "UPDATE", "reason": "ADOPTED_BY_FTD_KEY",
+                               "work_item_id": int(found["id"]), "expected_rev": int(found["rev"])})
+        elif key in reconciliation["uncertain_creates"] and not can_find:
+            operations.append({**entry, "action": "CONFLICT", "reason": "UNCERTAIN_CREATE",
+                               "detail": "a previous CREATE has no recorded result and the remote cannot be searched by ftd-key"})
         elif {payload["title"], azure_title(payload)} & set(unmanaged_titles):
             candidates = unmanaged_titles.get(azure_title(payload), []) + unmanaged_titles.get(payload["title"], [])
             operations.append({**entry, "action": "CONFLICT", "reason": "POSSIBLE_UNMANAGED_MATCH",
@@ -542,18 +606,25 @@ def build_publication_plan(
         else:
             operations.append({**entry, "action": "CREATE"})
     parent_id = resolved["root_suite"]["id"] if resolved["root_suite"] else resolved["plan"]["root_suite_id"]
-    existing = [s for s in remote.list_suites(project_id, plan_id) if s.get("parent_id") == parent_id]
+    existing = [s for s in (remote.list_suites(project_id, plan_id) if plan_id is not None else [])
+                if s.get("parent_id") == parent_id]
+    known_suites = mapping.get("suites", {}).get(str(plan_id), {}) if plan_id is not None else {}
     suites, placements = [], []
     publishable = {op["export_key"] for op in operations if op["action"] in {"CREATE", "UPDATE", "UNCHANGED"}}
     for suite in package.get("suites", []):
-        same = [s for s in existing if s["name"] == suite["suite_name"]]
+        identity = suite_identity(suite)
+        mapped = [s for s in existing if str(s["id"]) == str(known_suites.get(identity))]
+        same = mapped or [s for s in existing if s["name"] == suite["suite_name"]]
         if len(same) > 1:
-            suites.append({"name": suite["suite_name"], "action": "CONFLICT", "reason": "AMBIGUOUS_SUITE",
-                           "candidates": [s["id"] for s in same]})
+            suites.append({"name": suite["suite_name"], "identity": identity, "action": "CONFLICT",
+                           "reason": "AMBIGUOUS_SUITE", "candidates": [s["id"] for s in same]})
             continue
         present = set(remote.list_suite_test_cases(project_id, plan_id, same[0]["id"])) if same else set()
-        suites.append({"name": suite["suite_name"], "action": "REUSE" if same else "CREATE",
-                       "suite_id": same[0]["id"] if same else None, "suite_type": suite.get("suite_type")})
+        renamed = bool(mapped) and mapped[0]["name"] != suite["suite_name"]
+        action = "CREATE" if not same else ("RENAME" if renamed and rename_suites else "REUSE")
+        suites.append({"name": suite["suite_name"], "identity": identity, "action": action,
+                       "suite_id": same[0]["id"] if same else None, "suite_type": suite.get("suite_type"),
+                       **({"remote_name": mapped[0]["name"]} if renamed else {})})
         for order, key in enumerate(suite["test_case_refs"], 1):
             op = next((o for o in operations if o["export_key"] == key), None)
             if key in publishable and not (op and op.get("work_item_id") and int(op["work_item_id"]) in present):
@@ -568,11 +639,93 @@ def build_publication_plan(
         "reuse_suites": sum(s["action"] == "REUSE" for s in suites),
         "add_suite_placements": len(placements), "delete_operations": 0,
     }
+    links = requirement_links(package, operations, remote, project_id, can_read_fields) if link_requirements else []
+    reconciliation.update(links=len(links), create_plan=bool(resolved["plan"].get("create")),
+                          rename_suites=sum(s["action"] == "RENAME" for s in suites))
     return {
         "schema_version": "1", "operation": "PUBLICATION_PLAN", "source": source, "target": resolved,
         "generated_at": _now(), "remote_versions": {str(k): v["rev"] for k, v in remote_items.items()},
-        "operations": {"test_cases": operations, "suites": suites, "placements": placements}, "summary": summary,
+        "operations": {"test_cases": operations, "suites": suites, "placements": placements, "links": links},
+        "summary": summary, "reconciliation": reconciliation,
     }
+
+
+def suite_identity(suite: dict[str, Any]) -> str:
+    """FTD's stable group id, never the display label (FTD-I05): a renamed or reordered group keeps
+    its Azure suite."""
+    return str(suite.get("group") or suite.get("identifier") or suite["suite_name"])
+
+
+def ftd_owned_tag(tag: str) -> bool:
+    return tag == MANAGED_TAG or tag.startswith("ftd-key:") or tag.split(":", 1)[0] in {p for p, _ in STATUS_TAGS}
+
+
+def split_tags(value: Any) -> list[str]:
+    return [t.strip() for t in str(value or "").split(";") if t.strip()]
+
+
+def field_hashes(fields: dict[str, Any]) -> dict[str, str]:
+    """The base of a later three-way comparison: what FTD wrote, per field (tags as a set)."""
+    return {name: _hash({"v": sorted(split_tags(value)) if name == "System.Tags" else value})
+            for name, value in fields.items()}
+
+
+def three_way(prior: dict[str, Any], detail: dict[str, Any], local_fields: dict[str, Any]) -> dict[str, Any]:
+    """Which fields changed remotely since FTD last wrote them (base), and which FTD would change now.
+    A manual tag added remotely is not a change of a managed field: FTD keeps it on update."""
+    base = prior.get("field_hashes")
+    if not base:
+        return {"base": "UNKNOWN", "note": "published before v2.7.0; base field values were not recorded"}
+    remote_fields = detail.get("fields") or {}
+    changed = []
+    for name, hashed in base.items():
+        value = remote_fields.get(name)
+        if name == "System.Tags":
+            written = set(prior.get("tags") or [])
+            if not written <= set(split_tags(value)):
+                changed.append(name)  # an FTD-written tag was removed remotely
+        elif _hash({"v": value}) != hashed:
+            changed.append(name)
+    local = [name for name, value in field_hashes(local_fields).items() if base.get(name) != value]
+    return {"base": "KNOWN", "remote_changed_managed": sorted(changed), "local_changes": sorted(local),
+            "both_changed": sorted(set(changed) & set(local)),
+            "remote_rev": detail.get("rev")}
+
+
+def merge_manual_tags(fields: dict[str, Any], remote_tags: Any, written: list[str] | None) -> dict[str, Any]:
+    """Keep tags a person added in Azure (I06): every remote tag FTD did not write is preserved.
+    Without a record of what FTD wrote (older mapping), FTD-owned patterns are not preserved and
+    every other remote tag is — keeping more, never dropping a manual tag."""
+    ours = set(split_tags(fields.get("System.Tags")))
+    previous = set(written or [])
+    manual = [t for t in split_tags(remote_tags)
+              if t not in ours and t not in previous and not (written is None and ftd_owned_tag(t))]
+    if not manual:
+        return fields
+    return {**fields, "System.Tags": "; ".join(dict.fromkeys([*split_tags(fields.get("System.Tags")), *manual]))}
+
+
+def requirement_links(package: dict[str, Any], operations: list[dict[str, Any]], remote: Any, project_id: str,
+                      can_read: bool) -> list[dict[str, Any]]:
+    """Tests/Tested By links (I06) from each published case to the requirement Work Items the user
+    mapped (`requirement_mapping` external ids). FTD never guesses a requirement Work Item; an
+    existing link is not added again."""
+    targets: dict[str, list[int]] = {}
+    for requirement in package.get("requirements", []):
+        if requirement.get("external_id"):
+            for key in requirement.get("test_case_refs", []):
+                targets.setdefault(key, []).append(int(requirement["external_id"]))
+    links = []
+    for op in operations:
+        if op["action"] not in {"CREATE", "UPDATE", "UNCHANGED"} or op["export_key"] not in targets:
+            continue
+        present: set[int] = set()
+        if op.get("work_item_id") and can_read:
+            detail = remote.get_work_item_detail(project_id, int(op["work_item_id"]))
+            present = {int(r["target_id"]) for r in detail.get("relations", []) if r.get("rel") == TESTS_LINK}
+        for requirement_id in sorted(set(targets[op["export_key"]]) - present):
+            links.append({"export_key": op["export_key"], "requirement_id": requirement_id, "action": "LINK", "rel": TESTS_LINK})
+    return links
 
 
 def publication_preview(plan: dict[str, Any]) -> str:
@@ -597,6 +750,14 @@ def publication_preview(plan: dict[str, Any]) -> str:
         f"ADD suite placements    {s['add_suite_placements']}",
         f"DELETE operations       {s['delete_operations']}",
     ]
+    r = plan.get("reconciliation") or {}
+    extra = [("CREATE test plan", int(bool(r.get("create_plan")))), ("ADOPT by ftd-key", len(r.get("adopted", []))),
+             ("REBASE unmanaged edit", len(r.get("rebased", []))), ("RENAME suites", r.get("rename_suites", 0)),
+             ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
+             ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
+    lines += [f"{label:<24}{count}" for label, count in extra if count]
+    if t["plan"].get("create"):
+        lines[2] = f"Test Plan: {t['plan']['name']} (NEW — created on approval)"
     return "\n".join(lines)
 
 
@@ -607,14 +768,24 @@ def approval_phrase(plan: dict[str, Any]) -> str:
 def apply_publication_plan(
     plan: dict[str, Any], remote: Any, mapping: dict[str, Any], *,
     confirmation: str | None = None, approved: bool = False,
+    journal: Any = None, checkpoint: Any = None,
 ) -> dict[str, Any]:
     """APPLY: revalidate the exact target and remote versions, then write only after explicit
-    approval. Any mismatch or new conflict stops before the first write."""
+    approval. Any mismatch or new conflict stops before the first write.
+
+    `journal(event)` receives an INTENT before and a DONE after every remote write (durable
+    receipts, FTD-I08) and `checkpoint(mapping)` persists the mapping after every write, so an
+    interruption leaves a record of what was written and nothing is created twice on retry."""
     result = {"status": "NOT_APPLIED", "writes": 0, "preview": publication_preview(plan)}
     target = plan["target"]
+    creating_plan = bool(target["plan"].get("create"))
     current = resolve_target(ReadOnlyRemote(remote), {
         "organization": target["organization"]["url"], "project": target["project"]["id"],
-        "plan": target["plan"]["id"], "root_suite": (target.get("root_suite") or {}).get("id")})
+        "plan": target["plan"]["name"] if creating_plan else target["plan"]["id"],
+        "root_suite": (target.get("root_suite") or {}).get("id"), "create_plan": creating_plan})
+    if creating_plan and not current["plan"].get("create"):
+        raise PublicationError("TARGET_MISMATCH", f"a Test Plan named {target['plan']['name']!r} appeared since prepare; "
+                                                  "prepare again")
     if (current["project"]["id"], current["plan"]["id"]) != (target["project"]["id"], target["plan"]["id"]):
         raise PublicationError("TARGET_MISMATCH", "the remote target differs from the one this plan was prepared for")
     if plan["summary"]["conflicts"]:
@@ -629,40 +800,88 @@ def apply_publication_plan(
     if not (approved or confirmation == approval_phrase(plan)):
         return {**result, "status": "APPROVAL_REQUIRED",
                 "reason": f"type {approval_phrase(plan)!r} to confirm, or pass the explicit approval flag"}
+    record = journal or (lambda event: None)
+    save = checkpoint or (lambda value: None)
     entries = mapping.setdefault("test_cases", {})
     work_item_of: dict[str, int] = {}
     writes = 0
+    parent_id = (target.get("root_suite") or {}).get("id") or target["plan"].get("root_suite_id")
+    if creating_plan:
+        record({"event": "INTENT", "kind": "create_test_plan", "name": target["plan"]["name"]})
+        created_plan = remote.create_test_plan(project_id, target["plan"]["name"])
+        writes += 1
+        plan_id, parent_id = int(created_plan["id"]), int(created_plan["root_suite_id"])
+        record({"event": "DONE", "kind": "create_test_plan", "plan_id": plan_id, "root_suite_id": parent_id})
     for op in plan["operations"]["test_cases"]:
         key = op["export_key"]
+        fields = op.get("fields") or (work_item_fields(op["payload"], key) if op["action"] in {"CREATE", "UPDATE"} else None)
         if op["action"] == "CREATE":
-            created = remote.create_test_case(project_id, op.get("fields") or work_item_fields(op["payload"], key))
+            record({"event": "INTENT", "kind": "create_test_case", "export_key": key})
+            created = remote.create_test_case(project_id, fields)
             writes += 1
             work_item_of[key] = int(created["id"])
             entries[key] = {"external_id": str(created["id"]), "project_id": project_id,
-                            "last_synchronized_version": created["rev"], "content_hash": op["content_hash"]}
+                            "last_synchronized_version": created["rev"], "content_hash": op["content_hash"],
+                            "field_hashes": field_hashes(fields), "tags": split_tags(fields.get("System.Tags"))}
+            record({"event": "DONE", "kind": "create_test_case", "export_key": key, "work_item_id": int(created["id"]),
+                    "rev": created["rev"]})
+            save(mapping)
         elif op["action"] == "UPDATE":
-            updated = remote.update_test_case(project_id, int(op["work_item_id"]),
-                                              op.get("fields") or work_item_fields(op["payload"], key), int(op["expected_rev"]))
+            prior = entries.get(key) or {}
+            remote_tags = now_items.get(int(op["work_item_id"]), {}).get("tags")
+            written = merge_manual_tags(fields, remote_tags, prior.get("tags") if prior else None)
+            record({"event": "INTENT", "kind": "update_test_case", "export_key": key, "work_item_id": int(op["work_item_id"]),
+                    "expected_rev": int(op["expected_rev"]), "reason": op.get("reason")})
+            updated = remote.update_test_case(project_id, int(op["work_item_id"]), written, int(op["expected_rev"]))
             writes += 1
             work_item_of[key] = int(op["work_item_id"])
             entries[key] = {"external_id": str(op["work_item_id"]), "project_id": project_id,
-                            "last_synchronized_version": updated["rev"], "content_hash": op["content_hash"]}
+                            "last_synchronized_version": updated["rev"], "content_hash": op["content_hash"],
+                            "field_hashes": field_hashes(fields), "tags": split_tags(fields.get("System.Tags"))}
+            record({"event": "DONE", "kind": "update_test_case", "export_key": key, "rev": updated["rev"]})
+            save(mapping)
         elif op["action"] == "UNCHANGED":
             work_item_of[key] = int(op["work_item_id"])
-    parent_id = (target.get("root_suite") or {}).get("id") or target["plan"].get("root_suite_id")
+            if op.get("rebased_from_rev") is not None:  # unmanaged remote edit accepted: no write
+                entries[key]["last_synchronized_version"] = int(op["expected_rev"])
+                save(mapping)
     suite_of: dict[str, int] = {}
+    known = mapping.setdefault("suites", {})
     for suite in plan["operations"]["suites"]:
         if suite["action"] == "CREATE":
+            record({"event": "INTENT", "kind": "create_suite", "name": suite["name"]})
             suite_of[suite["name"]] = int(remote.create_suite(project_id, plan_id, parent_id, suite["name"])["id"])
             writes += 1
-        elif suite["action"] == "REUSE":
+            record({"event": "DONE", "kind": "create_suite", "name": suite["name"], "suite_id": suite_of[suite["name"]]})
+        elif suite["action"] in {"REUSE", "RENAME"}:
             suite_of[suite["name"]] = int(suite["suite_id"])
+            if suite["action"] == "RENAME":
+                record({"event": "INTENT", "kind": "rename_suite", "suite_id": int(suite["suite_id"]), "name": suite["name"]})
+                remote.rename_suite(project_id, plan_id, int(suite["suite_id"]), suite["name"])
+                writes += 1
+                record({"event": "DONE", "kind": "rename_suite", "suite_id": int(suite["suite_id"])})
+        if suite["name"] in suite_of and suite.get("identity"):
+            known.setdefault(str(plan_id), {})[suite["identity"]] = suite_of[suite["name"]]
+    save(mapping)
     for name, suite_id in suite_of.items():
         ids = [work_item_of[p["export_key"]] for p in sorted(plan["operations"]["placements"], key=lambda p: p["order"])
                if p["suite"] == name and p["export_key"] in work_item_of]
         if ids:
+            record({"event": "INTENT", "kind": "add_test_cases_to_suite", "suite_id": suite_id, "work_item_ids": ids})
             remote.add_test_cases_to_suite(project_id, plan_id, suite_id, ids)
             writes += 1
+            record({"event": "DONE", "kind": "add_test_cases_to_suite", "suite_id": suite_id})
+    for link in plan["operations"].get("links", []):
+        test_case_id = work_item_of.get(link["export_key"])
+        if test_case_id is None:
+            continue
+        record({"event": "INTENT", "kind": "add_requirement_link", "export_key": link["export_key"],
+                "requirement_id": link["requirement_id"]})
+        linked = remote.add_requirement_link(project_id, test_case_id, int(link["requirement_id"]))
+        writes += 1
+        entries[link["export_key"]]["last_synchronized_version"] = linked["rev"]  # a link is a new revision
+        record({"event": "DONE", "kind": "add_requirement_link", "export_key": link["export_key"], "rev": linked["rev"]})
+        save(mapping)
     return {**result, "status": "APPLIED", "writes": writes, "mapping": mapping}
 
 
@@ -886,6 +1105,41 @@ class RestAzureRemote:
                  *({"op": "add", "path": f"/fields/{k}", "value": v} for k, v in fields.items())]
         item = self._call("PATCH", f"{project_id}/_apis/wit/workitems/{work_item_id}", patch, "application/json-patch+json")
         return {"id": int(item["id"]), "rev": int(item["rev"])}
+
+    def find_test_cases_by_key(self, project_id: str, keys: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """Read-only WIQL lookup of FTD-managed Test Cases by their `ftd-key:` tag (recovers a CREATE
+        whose response was lost). WIQL is a POST but never writes."""
+        wanted = set(keys)
+        query = ("SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
+                 f"AND [System.WorkItemType] = 'Test Case' AND [System.Tags] CONTAINS '{MANAGED_TAG}'")
+        ids = [int(w["id"]) for w in (self._call("POST", f"{project_id}/_apis/wit/wiql", {"query": query}) or {})
+               .get("workItems", [])]
+        found: dict[str, list[dict[str, Any]]] = {}
+        for start in range(0, len(ids), 200):
+            for item in self.get_work_items(project_id, ids[start:start + 200]).values():
+                for tag in split_tags(item.get("tags")):
+                    if tag.startswith("ftd-key:") and tag[8:] in wanted:
+                        found.setdefault(tag[8:], []).append({"id": item["id"], "rev": item["rev"]})
+        return found
+
+    def get_work_item_detail(self, project_id: str, work_item_id: int) -> dict[str, Any]:
+        item = self._call("GET", f"{project_id}/_apis/wit/workitems/{int(work_item_id)}?$expand=relations")
+        relations = [{"rel": r.get("rel"), "target_id": int(str(r.get("url", "")).rstrip("/").rsplit("/", 1)[-1])}
+                     for r in item.get("relations") or [] if str(r.get("url", "")).rstrip("/").rsplit("/", 1)[-1].isdigit()]
+        return {"id": int(item["id"]), "rev": int(item["rev"]), "fields": item.get("fields", {}), "relations": relations}
+
+    def add_requirement_link(self, project_id: str, test_case_id: int, requirement_id: int) -> dict[str, Any]:
+        patch = [{"op": "add", "path": "/relations/-",
+                  "value": {"rel": TESTS_LINK, "url": f"{self.url}/_apis/wit/workItems/{int(requirement_id)}"}}]
+        item = self._call("PATCH", f"{project_id}/_apis/wit/workitems/{int(test_case_id)}", patch, "application/json-patch+json")
+        return {"id": int(item["id"]), "rev": int(item["rev"])}
+
+    def create_test_plan(self, project_id: str, name: str) -> dict[str, Any]:
+        plan = self._call("POST", f"{project_id}/_apis/testplan/plans", {"name": name})
+        return {"id": int(plan["id"]), "root_suite_id": int((plan.get("rootSuite") or {})["id"])}
+
+    def rename_suite(self, project_id: str, plan_id: int, suite_id: int, name: str) -> None:
+        self._call("PATCH", f"{project_id}/_apis/testplan/Plans/{plan_id}/suites/{suite_id}", {"name": name})
 
     def create_suite(self, project_id: str, plan_id: int, parent_suite_id: int, name: str) -> dict[str, Any]:
         body = {"suiteType": "staticTestSuite", "name": name, "parentSuite": {"id": parent_suite_id}}

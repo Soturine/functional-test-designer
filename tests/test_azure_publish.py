@@ -38,6 +38,7 @@ class FakeAzure:
                                  20: [{"id": 200, "name": "Release", "parent_id": None}]}
         self.items: dict[int, dict] = {}
         self.members: dict[int, list[int]] = {}
+        self.relations: dict[int, list[dict]] = {}
         self.calls: list[str] = []
         self.next_id = 5000
 
@@ -66,7 +67,29 @@ class FakeAzure:
 
     def get_work_items(self, project_id, ids):
         self._log("get_work_items")
-        return {i: dict(self.items[i]) for i in ids if i in self.items}
+        return {i: {**self.items[i], "tags": self.items[i].get("tags", self.items[i].get("fields", {}).get("System.Tags", ""))}
+                for i in ids if i in self.items}
+
+    def find_test_cases_by_key(self, project_id, keys):
+        self._log("find_test_cases_by_key")
+        found = {}
+        for item in self.items.values():
+            for tag in str(item.get("fields", {}).get("System.Tags", "")).split("; "):
+                if tag.startswith("ftd-key:") and tag[8:] in keys:
+                    found.setdefault(tag[8:], []).append({"id": item["id"], "rev": item["rev"]})
+        return found
+
+    def get_work_item_detail(self, project_id, work_item_id):
+        self._log("get_work_item_detail")
+        item = self.items[work_item_id]
+        return {"id": work_item_id, "rev": item["rev"], "fields": dict(item.get("fields", {})),
+                "relations": list(self.relations.get(work_item_id, []))}
+
+    def edit(self, work_item_id, **fields):
+        """A person editing the Test Case in Azure: a new revision."""
+        item = self.items[work_item_id]
+        item["fields"] = {**item.get("fields", {}), **fields}
+        item["rev"] += 1
 
     def list_plan_test_cases(self, project_id, plan_id):
         self._log("list_plan_test_cases")
@@ -84,8 +107,27 @@ class FakeAzure:
         self._log("update_test_case")
         item = self.items[work_item_id]
         assert item["rev"] == expected_rev
-        item.update(rev=item["rev"] + 1, title=fields["System.Title"], fields=fields)
+        item.update(rev=item["rev"] + 1, title=fields["System.Title"], fields={**item.get("fields", {}), **fields})
         return {"id": work_item_id, "rev": item["rev"]}
+
+    def add_requirement_link(self, project_id, test_case_id, requirement_id):
+        self._log("add_requirement_link")
+        self.relations.setdefault(test_case_id, []).append({"rel": ado.TESTS_LINK, "target_id": requirement_id})
+        self.items[test_case_id]["rev"] += 1
+        return {"id": test_case_id, "rev": self.items[test_case_id]["rev"]}
+
+    def create_test_plan(self, project_id, name):
+        self._log("create_test_plan")
+        self.next_id += 1
+        plan_id, root = self.next_id, self.next_id + 1
+        self.next_id += 1
+        self.plans.setdefault(project_id, []).append({"id": plan_id, "name": name, "root_suite_id": root})
+        self.suites[plan_id] = [{"id": root, "name": name, "parent_id": None}]
+        return {"id": plan_id, "root_suite_id": root}
+
+    def rename_suite(self, project_id, plan_id, suite_id, name):
+        self._log("rename_suite")
+        next(s for s in self.suites[plan_id] if s["id"] == suite_id)["name"] = name
 
     def create_suite(self, project_id, plan_id, parent_suite_id, name):
         self._log("create_suite")

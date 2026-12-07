@@ -239,8 +239,11 @@ class WriteSurfaceTests(unittest.TestCase):
     EVIDENCE = re.compile(r"run|result|attachment|evidence|screenshot|log", re.IGNORECASE)
 
     def test_the_remote_write_allowlist_is_frozen(self) -> None:
-        self.assertEqual(("create_test_case", "update_test_case", "create_suite", "add_test_cases_to_suite"),
-                         ado.WRITE_METHODS)
+        # v2.7.0 adds three opt-in writes (Tests link, new Test Plan, suite rename); still no delete,
+        # no membership removal and nothing that touches execution data
+        self.assertEqual(("create_test_case", "update_test_case", "create_suite", "add_test_cases_to_suite",
+                          "add_requirement_link", "create_test_plan", "rename_suite"), ado.WRITE_METHODS)
+        self.assertFalse([n for n in ado.WRITE_METHODS if re.search(r"(?i)delete|remove|run|result|attach|point", n)])
         public = {n for n, v in vars(ado.RestAzureRemote).items() if callable(v) and not n.startswith("_")}
         self.assertEqual(set(), public - set(ado.READ_METHODS) - set(ado.WRITE_METHODS),
                          "a new remote method needs an explicit allowlist decision")

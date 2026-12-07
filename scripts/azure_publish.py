@@ -10,8 +10,13 @@ Two explicit phases over the local `/ftd-azure` package (which itself never conn
              exact target and remote versions, shows what will be written and writes only after
              explicit approval (the typed phrase `PUBLISH <project> / <plan>`, or --approved).
 
-Publication v1 is non-destructive: no delete, no suite-membership removal, no Test Plan
-creation, no overwrite of unmanaged or remotely changed Test Cases. Credentials are
+Publication v1 is non-destructive: no delete, no suite-membership removal, no overwrite of
+unmanaged or remotely changed Test Cases. v2.7.0 adds, each only when asked and approved, a new
+Test Plan (--create-plan), Tests/Tested By links to mapped requirements (--link-requirements),
+suite label renames (--rename-suites) and the rebase of a remote edit that touched no field FTD
+manages (--rebase-unmanaged). Every write is journaled before and after it happens
+(integration-state/azure-devops-receipts.jsonl), the mapping is saved after each write, and a
+CREATE whose result was lost is recovered by its ftd-key instead of repeated. Credentials are
 runtime-only and never written anywhere. All Azure specifics live in
 integrations/azure_devops.py; this module only ties them to a finalized FTD run.
 """
@@ -26,7 +31,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import file_digest, read_json, write_json  # noqa: E402
+import json  # noqa: E402
+
+from common import file_digest, read_json, stable_digest, write_json  # noqa: E402
 import azure_export  # noqa: E402
 import pipeline  # noqa: E402
 from integrations.azure_devops import (  # noqa: E402
@@ -41,13 +48,64 @@ def _package_path(run_dir: Path) -> Path:
     return Path(run["artifact_root"]) / "output" / "azure" / "azure-export-package.json"
 
 
+def receipts_path(run_dir: Path) -> Path:
+    return Path(run_dir) / "integration-state" / "azure-devops-receipts.jsonl"
+
+
+def read_receipts(run_dir: Path) -> list[dict[str, Any]]:
+    """The append-only, hash-chained publication journal. A broken chain fails closed."""
+    path = receipts_path(run_dir)
+    if not path.is_file():
+        return []
+    events, previous = [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line)
+        if event.get("previous") != previous or event.get("digest") != stable_digest(
+                {k: v for k, v in event.items() if k != "digest"}):
+            raise PublicationError("RECEIPTS_CORRUPT", f"{path.name} was edited or truncated; inspect it before publishing")
+        events.append(event)
+        previous = event["digest"]
+    return events
+
+
+def journal_for(run_dir: Path, plan_digest: str) -> Any:
+    path = receipts_path(run_dir)
+    events = read_receipts(run_dir)
+    state = {"previous": events[-1]["digest"] if events else None}
+
+    def record(event: dict[str, Any]) -> None:
+        from integrations.azure_devops import _now
+        entry = {**event, "plan_digest": plan_digest, "at": _now(), "previous": state["previous"]}
+        entry["digest"] = stable_digest(entry)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
+            handle.flush()
+        state["previous"] = entry["digest"]
+    return record
+
+
+def uncertain_creates(run_dir: Path) -> list[str]:
+    """Export keys whose CREATE was started but never confirmed (lost response, interruption)."""
+    pending: set[str] = set()
+    for event in read_receipts(run_dir):
+        key = event.get("export_key")
+        if not key:
+            continue
+        if event["event"] == "INTENT" and event.get("kind") == "create_test_case":
+            pending.add(key)
+        elif event["event"] == "DONE" and event.get("kind") in {"create_test_case", "update_test_case"}:
+            pending.discard(key)  # confirmed, or adopted by its ftd-key and updated
+    return sorted(pending)
+
+
 def _canonical_digest(run_dir: Path) -> str | None:
     return pipeline.read_canonical(run_dir / "canonical-suite.json").get("semantic_fingerprint")
 
 
 def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs_review: bool = True,
             include_blocked: bool = True,
-            adr: str | None = None, review: dict[str, str] | None = None) -> dict[str, Any]:
+            adr: str | None = None, review: dict[str, str] | None = None, **reconcile: Any) -> dict[str, Any]:
     """Read-only: resolve the explicit target and write the local publication plan. With `adr`,
     the plan covers only that finalized ADR round's delta (FTD ADR protections included)."""
     run_dir = Path(run_dir).resolve()
@@ -65,7 +123,7 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     source = {"run_id": run_id, "run_dir": str(run_dir), "package_path": str(package_path),
               "package_digest": file_digest(package_path), "canonical_digest": package["source_run"].get("canonical_digest")}
     plan = build_publication_plan(package, mapping, remote, target, source, include_needs_review=include_needs_review,
-                                  include_blocked=include_blocked)
+                                  include_blocked=include_blocked, uncertain_keys=uncertain_creates(run_dir), **reconcile)
     destination = package_path.parent / "publication-plan.json"
     write_json(destination, plan)
     return {"plan": str(destination), "summary": plan["summary"], "preview": publication_preview(plan),
@@ -86,7 +144,9 @@ def apply(plan_path: Path, remote: Any, *, confirmation: str | None = None, appr
     if _canonical_digest(run_dir) != source["canonical_digest"]:
         raise PublicationError("CANONICAL_CHANGED", "the canonical suite changed since prepare; prepare again")
     mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
-    result = apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved)
+    result = apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved,
+                                    journal=journal_for(run_dir, file_digest(Path(plan_path))),
+                                    checkpoint=lambda value: persist_integration_state(run_dir, value))
     if result["status"] == "APPLIED":
         persist_integration_state(run_dir, result.pop("mapping"))
     record = {key: value for key, value in result.items() if key != "mapping"}
@@ -126,6 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--adr", metavar="ADR_ID", help="with --prepare: publish only this finalized ADR round's delta")
     parser.add_argument("--review", action="append", default=[], metavar="TC=UPDATE_SAME_TEST_CASE",
                         help="with --adr: the human decision for an executed Test Case (repeatable)")
+    parser.add_argument("--create-plan", action="store_true", help="with --prepare: create --plan if no plan has that name")
+    parser.add_argument("--link-requirements", action="store_true",
+                        help="with --prepare: add Tests/Tested By links to requirement Work Items mapped in /ftd-azure")
+    parser.add_argument("--rename-suites", action="store_true", help="with --prepare: rename a suite whose FTD label changed")
+    parser.add_argument("--rebase-unmanaged", action="store_true",
+                        help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
     args = parser.parse_args(argv)
     try:
         if args.prepare:
@@ -142,8 +208,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Run: {run_dir.name}\nCanonical digest: {_canonical_digest(run_dir)}")
             review = dict(item.split("=", 1) for item in args.review if "=" in item)
             result = prepare(run_dir, {"organization": args.organization, "project": args.project, "plan": args.plan,
-                                       "root_suite": args.root_suite}, remote_for(args.organization, args.auth),
-                             adr=args.adr, review=review)
+                                       "root_suite": args.root_suite, "create_plan": args.create_plan},
+                             remote_for(args.organization, args.auth), adr=args.adr, review=review,
+                             **({} if args.adr else {"link_requirements": args.link_requirements,
+                                                     "rename_suites": args.rename_suites,
+                                                     "rebase_unmanaged": args.rebase_unmanaged}))
             print(result["preview"])
         else:
             plan = read_json(args.apply)
