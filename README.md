@@ -15,7 +15,20 @@ Agent Skill that designs **traceable, executable functional Test Cases** using o
 
 The model performs the QA reasoning; the runtime protects scope, traceability, validation, and publication. Nothing is silently invented: when the selected sources do not define something safely, the FTD records a Question or an explicit pending item instead.
 
-> Published version: 2.6.0.
+> Published version: 2.7.0.
+
+## Install
+
+FTD is an Agent Skill plus eight `/ftd-*` command wrappers. In Claude Code:
+
+~~~bash
+# for one project (run in the project root); use ~/.claude/ instead of .claude/ to install it for every project
+git clone --depth 1 --branch v2.7.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
+python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.10+; pypdf is optional
+~~~
+
+Start a new session: the skill is listed as `functional-test-designer`, and `/ftd-gen`, `/ftd-check` and the other commands appear in the command list. Plain requests such as “generate the test cases for this PRD” also select it. To update, run `git -C .claude/skills/functional-test-designer pull` (or clone the new tag) and copy the command files again.
 
 ## Quick start
 
@@ -118,6 +131,7 @@ Review the preview first: organization, project, Test Plan, CREATE/UPDATE/CONFLI
 - `--apply` rechecks the target and remote revisions, then writes only after you type `PUBLISH <project> / <plan>` (or pass `--approved` in non-interactive mode).
 - Every published Test Case carries FTD execution metadata for downstream executors: status, readiness, suitability, automation layer/tool hint, blockers, and Question ids — through a human-readable Description section, `FTD_STATUS:`/`FTD_READINESS:`/`FTD_SUITABILITY:`/`FTD_LAYER:`/`FTD_TOOL:` tags, and a versioned `FTD_METADATA_V1` JSON block. Structured `request_contract` data and related Test Cases are preserved. Full Question details remain in the HTML report, allowing Azure to act as the operational execution source without the original source corpus.
 - The destination is never guessed, nothing is deleted, Test Cases not managed by FTD are not overwritten, and credentials are never stored. Details: [`entrypoints/azure-publish.md`](entrypoints/azure-publish.md).
+- Safe to repeat: every write is recorded in a local receipt journal, so a create whose answer was lost is found again by its `ftd-key` instead of being duplicated. A Test Case someone edited in Azure is reported as a conflict, never overwritten. Opt-in extras: `--create-plan` (create the Test Plan), `--link-requirements` (Tests/Tested By links to requirement work items you map), `--rename-suites`, and `--question-details` on `/ftd-azure` (Question bodies in the Description).
 
 ### Manual Azure DevOps import
 
@@ -155,7 +169,8 @@ FTD uses the project's current validated run (and its latest finalized ADR round
 - shows which Test Cases are affected (directly or indirectly), proposes updates to existing Test Cases (same id) and new Test Cases where behavior is not covered yet, each with a complete executable procedure;
 - records new Questions and Findings and marks old Questions an ADR answers, without erasing history;
 - writes an offline report (`output/adr/<adr-id>/adr-report.html`) with decisions, before/after and procedure changes, and a local Azure delta with only the changed Test Cases;
-- never publishes by itself: `/ftd-azure-publish --prepare --adr <adr-id>` and an approved `--apply` update the same Azure Test Cases, and an executed Test Case whose behavior changed needs your explicit decision first.
+- never publishes by itself: `/ftd-azure-publish --prepare --adr <adr-id>` and an approved `--apply` update the same Azure Test Cases, and an executed Test Case whose behavior changed needs your explicit decision first;
+- also fixes the suite itself when an approved QA review asks for it, without a behavior decision: **correct** a defective Test Case (for example a missing positive control) under the same id, **retrace** a wrong requirement link with its reason, or **consolidate** a duplicate into a survivor that keeps every reference. Nothing is deleted, and the history shows each change.
 
 Details: [`entrypoints/adr.md`](entrypoints/adr.md).
 
@@ -232,6 +247,8 @@ python -m unittest discover -s tests
 ~~~
 
 ## Limits
+
+An executor can take a local handoff of the suite (identity, definition digest, eligibility, blockers and maintenance lineage): see [`references/execution-handoff.md`](references/execution-handoff.md). On request, a run can keep private snapshots of the exact sources it read, so its originals can be verified and recovered after the files change ([output contract](references/output-contract.md#source-snapshots-optional-private)).
 
 FTD does not execute tests, create Shared Steps, globally index the repository, perform OCR, or delete/move anything in Azure DevOps during publication. Native reading of PDFs, images and office documents is as good as the host agent's own tools; the runtime records, but cannot verify, what a reader saw in a picture.
 

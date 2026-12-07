@@ -1,6 +1,6 @@
 # v2.7.0 candidate — index and handoff
 
-Status: **candidate, not released.** No merge to `main`, tag or release without separate approval.
+Status: **release candidate for v2.7.0, awaiting approval.** No merge to `main`, tag or release without separate approval.
 
 | Document | Owns |
 |---|---|
@@ -9,6 +9,8 @@ Status: **candidate, not released.** No merge to `main`, tag or release without 
 | [research.md](research.md) | External research and ADOPT / ADAPT / EXPERIMENT / REJECT decisions |
 | [activation.md](activation.md) | Why another skill was chosen over FTD; description, duplicate/dead code and gate-cost audit |
 | [qualification.md](qualification.md) | Baseline, regression, reproductions, compatibility, release readiness and limits |
+| [dogfood/](dogfood/README.md) | Synthetic generation dogfood: sources, answer key, comparison |
+| [release-notes.md](release-notes.md) | Release notes, English and Portuguese |
 
 Contract owners stay where they were: [entrypoints/adr.md](../../entrypoints/adr.md) for ADR
 maintenance (including the new CORRECT / RETRACE / CONSOLIDATE intents),

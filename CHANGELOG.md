@@ -1,18 +1,36 @@
 # Changelog
 
-## Unreleased (v2.7.0 candidate)
+## 2.7.0 - 2026-12-07
 
-Maintenance integrity, activation and execution handoff. The eight gates, the 17 expansion dimensions, every command, `FTD_METADATA_V1` and the frozen v2.4.2 regression baseline are unchanged.
+Maintenance integrity, real activation, protected Azure reconciliation and an execution handoff. The eight gates, the 17 expansion dimensions, every command, the public schema (`2.2`) and the frozen v2.4.2 regression baseline are unchanged. `FTD_METADATA_V1` keeps its schema name and every existing key; it only gains optional keys.
 
-- **ADR traceability fixes (A–G):** granular identifiers and tags survive an update; a related requirement is context, not coverage; an unclear question is never minted as a requirement; an E2E journey keeps its classification; a changed oracle withdraws stale claim exercises; wrong traces can be removed; duplicates can be consolidated.
-- **Typed maintenance intents in `/ftd-adr`:** `CORRECT` (fix a test definition without a behavior change, with intent, defect kinds and the case's own authority), `RETRACE` (add or remove requirement traces with reasons; a removal may not leave a requirement uncovered) and `CONSOLIDATE` (retire a duplicate into a survivor, keeping aliases and history; no remote delete). Each needs an approved `MAINTAINS_TEST_SUITE` decision.
-- **Version stamping (FTD-I01):** the generator follows `VERSION`; `run.json` records release, schema versions and skill commit; legacy `2.3.0`-stamped runs still verify.
-- **Azure (FTD-I07, FTD-I06):** one status policy for every `BLOCKED*` status across preview, import, prepare and apply, with a reason on every skip; optional `--question-details` exports question bodies.
-- **Execution handoff (FTD-I09):** optional local `ftd-execution-handoff/1` package (`scripts/handoff.py`) with identity, definition digest, eligibility, blockers and lineage for an executor. See [references/execution-handoff.md](references/execution-handoff.md).
-- **Activation:** the skill description and every `/ftd-*` command now say when to use them in users' words; `SKILL.md` is about 17% shorter, with detail kept in the entrypoints.
-- **Cleanup:** duplicate helpers merged, dead functions removed; one false rejection of an unchanged oracle fixed.
+- **ADR traceability fixes (A–G):** granular identifiers and tags survive an update. A related requirement is context, not coverage. An unclear question is never minted as a requirement. An E2E journey keeps its classification. A changed oracle withdraws stale claim exercises. Wrong traces can be removed, and duplicates can be consolidated.
+- **Typed maintenance in `/ftd-adr`:** each intent needs an approved `MAINTAINS_TEST_SUITE` decision and is qualified across four successive rounds over one suite.
+  - `CORRECT` fixes a test definition without changing behavior. It records the intent, the defect kinds and the case's own authority.
+  - `RETRACE` adds or removes requirement traces, each with a reason. A removal may not leave a requirement uncovered.
+  - `CONSOLIDATE` retires a duplicate into a survivor that keeps aliases and history. Nothing is deleted remotely.
+- **Protected Azure reconciliation (FTD-I08):**
+  - a hash-chained local receipt journal, with a mapping checkpoint after each write;
+  - a create whose response was lost is adopted by its `ftd-key`, never repeated blindly, and two work items with one key are a conflict;
+  - a three-way diagnosis from stored field hashes: a remote edit is never overwritten, `--rebase-unmanaged` accepts it without writing, and manual tags survive an update.
+- **Azure hierarchy and links (FTD-I05, FTD-I06, FTD-I07):**
+  - suites are keyed by their stable FTD group, so a renamed group keeps its suite;
+  - opt-in `--rename-suites`, `--create-plan` and `--link-requirements` (Tests/Tested By, added once);
+  - one policy for every `BLOCKED*` status;
+  - `--question-details` exports Question bodies and, machine-readably, `blocking_question_refs`.
+- **Executor contract (FTD-I09):**
+  - an optional local `ftd-execution-handoff/1` package (`scripts/handoff.py`) with identity, definition digest, eligibility, blockers and lineage;
+  - in Azure, ADR rounds finalized by 2.7.0 declare `maintenance` (`change_kind`, `supersedes`, `retired_aliases`) in `FTD_METADATA_V1`;
+  - older blocks stay byte-identical. See [references/execution-handoff.md](references/execution-handoff.md).
+- **Source snapshots (FTD-I02):** on request, private content-addressed copies of the exact sources a run read (`scripts/source_snapshots.py`), with verify, restore to a new file, and prune after an explicit retention date. Secret-like files are never copied, and nothing is uploaded.
+- **Version stamping (FTD-I01):** the generator follows `VERSION`, and `run.json` records the release, schema versions and skill commit. Runs stamped with the legacy `2.3.0` still verify.
+- **Activation:** the skill description and every `/ftd-*` command say when to use them in users' words. Measured with the real Claude Code router beside six competing skills, requests that fit FTD reached it 32/38 times with Sonnet (v2.6.0: 21/38) and 17/19 with Opus (14/19), with no false picks. A YAML defect found by that run is fixed and covered by a strict frontmatter test. `SKILL.md` is about 17% shorter. The README now has install instructions.
+- **Cleanup:** duplicate helpers merged, dead functions removed, two weak test oracles tightened, and one false rejection of an unchanged oracle fixed.
+- **Regression:** a new v2.6.0 baseline (ADR rounds and reading records of the six packs) sits beside the frozen v2.4.2 firewall. Every difference must match a named intended change.
 
-Candidate records: [docs/v2.7.0/](docs/v2.7.0/README.md).
+Qualification evidence: [docs/evidence/v2.7.0.md](docs/evidence/v2.7.0.md); migration notes: [docs/migrations/v2.7.0.md](docs/migrations/v2.7.0.md); records: [docs/v2.7.0/](docs/v2.7.0/README.md).
+
+Compatibility: runs, manifests, ADR rounds and outputs written by earlier versions verify and render unchanged. Every new Azure behavior is opt-in or additive. Known limitations: Azure is exercised only against mocked REST; activation was measured only in Claude Code; the generation dogfood compared Design and Expansion only.
 
 ## 2.6.0 - 2026-11-27
 
