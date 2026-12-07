@@ -82,10 +82,15 @@ The candidate's Azure payloads were parsed by FTE's own `FTD_METADATA_V1` reader
 - the survivor of a consolidation plans `REVISED_REEXECUTE`, the retired alias `RETIRED_ALIAS_DO_NOT_EXECUTE`, and its earlier PASS `HISTORICAL_ONLY_NOT_INHERITED`;
 - `blocking_question_refs` parses.
 
-Two gaps belong to FTE and are left for its owner:
+That check (2026-12-06, FTE branch at the time) found two gaps that belong to FTE:
 
 - its key pattern rejects `adr:` export keys;
 - its readiness does not yet use `blocking_question_refs`.
+
+Rechecked on 2026-12-07 against the FTE v0.2.0 candidate (`feat/v0.2.0-qualification` at `b1b1f44`), read-only:
+
+- **`blocking_question_refs`: fixed.** Readiness turns each one into a `BLOCKING_QUESTION:<id>` gap, even on a READY case.
+- **`adr:` keys: partly fixed.** FTE's reader of `ftd-execution-handoff/1` accepts `adr:TC-NNN`. Its Azure identity parser still reports an `ftd-key:adr:TC-NNN` tag as `FTD_KEY_MALFORMED`. That tag is real: a Test Case created in an ADR round is published with it. This remains an FTE-side gap; FTD output is unchanged.
 
 ## Activation and installation
 

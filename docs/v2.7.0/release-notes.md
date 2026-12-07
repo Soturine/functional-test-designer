@@ -40,7 +40,7 @@ These are unchanged: the eight gates, the 17 expansion dimensions, every command
 - Full suite on Windows, with and without pypdf, and CI on Linux and Windows.
 - The frozen v2.4.2 firewall and a new v2.6.0 baseline (ADR rounds and reading records over six synthetic domains), where every difference must match a named intended change.
 - Multi-round maintenance qualification.
-- A synthetic generation dogfood comparing a bare agent with v2.6.0 and v2.7.0.
+- A partial synthetic generation dogfood (a bare agent, v2.6.0 and v2.7.0, compared through Design and Expansion only). It is directional evidence, not a complete semantic qualification.
 - A fresh-install check of the skill and its commands.
 
 Details: [evidence](../evidence/v2.7.0.md).
@@ -54,7 +54,7 @@ Reinstall the skill and copy the `/ftd-*` command files again. See the [migratio
 - Azure was exercised only against a mocked REST API.
 - Activation was measured only in Claude Code.
 - The generation dogfood compared Design and Expansion only.
-- Executors must accept `adr:` export keys for retired cases.
+- Executors must accept `adr:` export keys for retired cases and for cases created by an ADR round. In the FTE v0.2.0 candidate, the handoff reader does, but the Azure `ftd-key:` tag reader does not yet.
 
 ## Português (Brasil)
 
@@ -94,7 +94,7 @@ Continuam iguais: os oito gates, as 17 dimensões de expansão, todos os comando
 - Suíte completa no Windows, com e sem pypdf, e CI em Linux e Windows.
 - O firewall congelado da v2.4.2 e uma nova baseline da v2.6.0 (rodadas de ADR e registros de leitura em seis domínios sintéticos), em que toda diferença precisa corresponder a uma mudança intencional nomeada.
 - Qualificação de manutenção em várias rodadas.
-- Um dogfood sintético de geração comparando um agente sem skill com a v2.6.0 e a v2.7.0.
+- Um dogfood sintético e parcial de geração (agente sem skill, v2.6.0 e v2.7.0, comparados só em Design e Expansion). É evidência indicativa, não uma qualificação semântica completa.
 - Uma verificação de instalação limpa da skill e dos comandos.
 
 Detalhes: [evidências](../evidence/v2.7.0.md).
@@ -108,4 +108,4 @@ Reinstale a skill e copie de novo os arquivos de comando `/ftd-*`. Veja as [nota
 - O Azure foi exercitado só contra uma API REST simulada.
 - A ativação foi medida só no Claude Code.
 - O dogfood de geração comparou só Design e Expansion.
-- Executores precisam aceitar chaves de exportação `adr:` para casos aposentados.
+- Executores precisam aceitar chaves de exportação `adr:`, tanto em casos aposentados quanto em casos criados por uma rodada de ADR. Na candidata FTE v0.2.0, o leitor do handoff já aceita; o leitor da tag `ftd-key:` do Azure ainda não.
