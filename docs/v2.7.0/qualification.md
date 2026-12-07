@@ -40,8 +40,8 @@ have.
 | Full suite, Windows, pypdf present (commit 1a52aca) | **683 passed**, 327 subtests, 479 s |
 | Full suite, Windows, pypdf absent (`sys.modules["pypdf"] = None` via `sitecustomize`) | **679 passed, 4 skipped** (the four text-layer tests that need pypdf), 327 subtests, 430 s |
 | Regression firewall (6 domains, frozen v2.4.2 fixture) | PASS in both runs (`tests/test_regression_firewall.py`) |
-| Final candidate, Windows, pypdf present | {{PYPDF}} |
-| Final candidate, Windows, pypdf absent | {{NOPYPDF}} |
+| Final candidate, Windows, pypdf present | **711 passed**, 375 subtests, 457 s (clean clone of `ed02fef`) |
+| Final candidate, Windows, pypdf absent | **707 passed, 4 skipped** (the pypdf-only text-layer tests), 375 subtests, 510 s (clean clone of `ed02fef`) |
 | v2.6.0 baseline (`tests/test_regression_v260.py`): 3 ADR rounds and the reading records of 6 packs, generated from tag `v2.6.0` | PASS; every difference matches a named intended change, and every named change still occurs |
 | Linux and Windows CI (GitHub Actions) | PASS on 114d4c8, d560e8a, 5a26669. The v2.6.0 baseline then failed on Linux only, because pack sources carry platform line endings in `size_bytes`; fixed in 9f3a96b by making it volatile and regenerating from tag `v2.6.0` |
 
