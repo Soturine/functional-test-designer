@@ -469,5 +469,63 @@ class ConsolidationTests(MaintenanceCase):
         self.assertIn("into itself", self.rejected(itself))
 
 
+class MultiRoundMaintenanceTests(MaintenanceCase):
+    """CORRECT, RETRACE, a new case and CONSOLIDATE in four successive rounds over one suite: each round
+    keeps what the earlier rounds did, touches nothing else, and the lineage reaches the executor."""
+
+    create_duplicate = ConsolidationTests.create_duplicate
+    merge = ConsolidationTests.merge
+    entry = ConsolidationTests.entry
+
+    def round(self, files: dict[str, str], analysis_payload: dict, procedures_payload: dict | None = None) -> str:
+        self.corpus(files)
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, analysis_payload)
+        adr.submit_procedures(self.run.run_dir, adr_id, procedures_payload or {"procedures": []})
+        result = adr.finalize_adr(self.run.run_dir, adr_id)
+        self.assertEqual(0, result["metrics"]["unaffected_cases_changed"], adr_id)
+        return adr_id
+
+    def test_four_rounds_keep_every_earlier_change_and_the_lineage(self) -> None:
+        import handoff  # local: the executor view of the final round
+
+        correction = CorrectionTests.correction(self)
+        r1 = self.round({QA_FILE: QA_TEXT}, correction, CorrectionTests.positive_control(self))
+        corrected = self.case(self.effective(r1), "TC-004")
+
+        retrace = RetraceTests.retrace(self, [{
+            "test": "TC-012", "action": "RETRACE", "impact": "DIRECT", "decisions": ["D1"],
+            "reason": "The journey does not verify the member list rule.",
+            "remove_requirements": [{"requirement": "REQ-005", "reason": "TC-008 verifies the member list rule"}]}])
+        r2 = self.round({QA_FILE: QA_TEXT, TRACE_FILE: TRACE_TEXT}, retrace)
+        after_r2 = self.effective(r2)
+        self.assertEqual(corrected, self.case(after_r2, "TC-004"))
+        self.assertNotIn("REQ-005", self.case(after_r2, "TC-012")["requirement_refs"])
+
+        # round 3 adds a duplicate of the corrected case; round 4 retires it into the survivor
+        r3 = self.create_duplicate()
+        self.assertNotIn("REQ-005", self.case(self.effective(r3), "TC-012")["requirement_refs"])
+        r4 = self.round({DUP_FILE: DUP_TEXT, MERGE_FILE: MERGE_TEXT}, self.merge([self.entry()]))
+        final = self.effective(r4)
+
+        survivor = self.case(final, "TC-004")
+        self.assertEqual(corrected["steps"], survivor["steps"])  # the correction survives consolidation
+        self.assertNotIn("REQ-005", self.case(final, "TC-012")["requirement_refs"])  # the retrace survives too
+        self.assertEqual(["CORRECT", "ABSORB"], [h["action"] for h in final["case_history"]["TC-004"]
+                                                 if h["action"] in ("CORRECT", "ABSORB")])
+        self.assertEqual("RETRACE", final["case_history"]["TC-012"][-1]["action"])
+        self.assertEqual("CONSOLIDATED", final["case_states"]["TC-013"]["state"])
+        for case in self.base["cases"]:
+            if case["id"] not in ("TC-004", "TC-012"):
+                self.assertEqual(adr.case_digest(case), adr.case_digest(self.case(final, case["id"])), case["id"])
+
+        package = handoff.build_handoff(self.run.run_dir, r4)
+        cases = {c["case_id"]: c for c in package["test_cases"]}
+        self.assertEqual(["CORRECT", "ABSORB"], [m["action"] for m in cases["TC-004"]["lineage"]["maintenance"]
+                                                 if m["action"] in ("CORRECT", "ABSORB")])
+        self.assertEqual("RETRACE", cases["TC-012"]["lineage"]["maintenance"][-1]["action"])
+        self.assertTrue(cases["TC-013"]["execution"]["retired"])
+
+
 if __name__ == "__main__":
     unittest.main()
