@@ -23,7 +23,8 @@ v2.3 publishes schema `2.2` with additive optional fields. Schema `1.2` suites r
     |                          authority-text/, evidence/, reading/ (task-plan, results/,
     |                          source-catalog, reconciliation), stages/, run-manifest.json,
     |                          run-state.json, work-order.json, canonical-suite.json,
-    |                          run-metrics.json, challenges/<chaos-id>/ (internal chaos state)
+    |                          run-metrics.json, challenges/<chaos-id>/ (internal chaos state),
+    |                          source-snapshots/ (only on request: index.json, objects/<sha256>)
     |-- catalog-cache/         validated reader catalogs, keyed by source key + digest + role
     `-- text-cache/            extracted source text, keyed by content digest
 ```
@@ -36,6 +37,10 @@ v2.3 additions:
 
 - `output_locale`, `locale_source` (`EXPLICIT`, `FUNCTIONAL_AUTHORITY`, `USER_REQUEST`, `FALLBACK_AMBIGUOUS`).
 - `sources[]`: one record per physical source — `path`, `role`, `authority`, `status` (`READ`, `TRANSCRIBED`, `METADATA_ONLY`, `UNSUPPORTED`, `FAILED`), `reason`, `content_digest`.
+
+### Source snapshots (optional, private)
+
+`content_digest` detects a later edit to a source but cannot bring the original back. Only when the user asks, `python scripts/source_snapshots.py capture --run <run> [--retention-days N]` keeps a content-addressed copy of the exact bytes the run read in `<run>/source-snapshots/` (`ftd-source-snapshots/1`). It is local, never uploaded, and never exported. A source whose bytes already differ from the recorded digest is refused (`CHANGED_BEFORE_CAPTURE`). Secret-like files (`.env`, keys, certificates, credential stores) are never copied (`EXCLUDED_SECRET_PATTERN`). `verify` reports each source as `UNCHANGED`, `CHANGED` or `MISSING`, plus whether its original is `RECOVERABLE` from an intact snapshot. `restore --path <source> --to <new file>` writes the original to a new file and never overwrites one. `prune` removes snapshot objects only after their retention date.
 - `requirements[]`: `source_identifier`, `source_title` (exactly as the authority states it), `source_statement`, `kind`.
 - `identifier_dispositions[]`: every authority identifier with `disposition` in `COVERED_BY_ATOMIC_TC`, `COVERED_BY_MULTIPLE_ATOMIC_TCS`, `QUESTION_REQUIRED`, `BLOCKED_EXTERNAL_DEPENDENCY`, `NOT_TESTABLE_WITH_REASON`, `SUPERSEDED_BY_AUTHORITY`, plus `claim_refs`, `test_refs`, `requirement_refs`, `question_refs`, `reason`.
 - `findings[]`: `id`, `type`, `statement`, `requirement_refs`, `source_refs`, `related_test_cases`, `coverage_disposition` and, since 2.4 (optional, additive), `question_refs` — the Questions that must resolve a `QUESTION` Finding.
