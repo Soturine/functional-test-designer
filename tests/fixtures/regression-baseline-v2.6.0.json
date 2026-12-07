@@ -1088,42 +1088,42 @@
   "aerospace-inspection": {
    "authority_index": "ad55c09828566b56",
    "records": {
-    "normas/inspecao-componentes.md": "d67a96ed28a38f1b"
+    "normas/inspecao-componentes.md": "fdc708ad930a9486"
    }
   },
   "api-refunds": {
    "authority_index": "875ea020328ff181",
    "records": {
-    "api/payments-api.md": "e4d8a4f560e62ed7",
-    "service/refunds.py": "4e7036db9faff904",
-    "service/tests/test_refunds.py": "d0f8238b0ce79484"
+    "api/payments-api.md": "d6a9672d86b91705",
+    "service/refunds.py": "902c5afdec79d967",
+    "service/tests/test_refunds.py": "585df6bd87dc8884"
    }
   },
   "erp-sales-orders": {
    "authority_index": "3ba5b423c648b38e",
    "records": {
-    "docs/pedidos.md": "5809bf2ce9d0aaf0"
+    "docs/pedidos.md": "53599a4f7e1b3a80"
    }
   },
   "iot-line-monitoring": {
    "authority_index": "4f53cda18c2baa0c",
    "records": {
-    "gateway/ingest.py": "d93f66e92f69e10f",
-    "spec/line-monitoring.md": "13dec5ae0947a80e"
+    "gateway/ingest.py": "dc47f6b1a927e452",
+    "spec/line-monitoring.md": "f16a8e4dc106aab4"
    }
   },
   "logistics-storage": {
    "authority_index": "e195d683a8ade967",
    "records": {
-    "docs/requisitos.md": "db6bbb8237f91fa8"
+    "docs/requisitos.md": "fd298abf4ac34ce3"
    }
   },
   "saas-accounts": {
    "authority_index": "5bdfa58d686892b4",
    "records": {
-    "docs/requirements.md": "393b4206354b3ea1",
-    "src/invitations.py": "d6f8281b8713cabb",
-    "tests/test_invitations.py": "d312563933440730"
+    "docs/requirements.md": "3ab6fd5be7469624",
+    "src/invitations.py": "ed39e780772dcbe3",
+    "tests/test_invitations.py": "a019adf67a4c758e"
    }
   }
  }

@@ -32,9 +32,10 @@ from integrations import azure_devops as ado  # noqa: E402
 from support import PACKS, PackRun  # noqa: E402
 
 FIXTURE = ROOT / "tests" / "fixtures" / "regression-baseline-v2.6.0.json"
-# digests that embed run-local identity, timestamps or the producer stamp
+# digests that embed run-local identity, timestamps or the producer stamp; and the byte size of a pack
+# source, which (like `content_digest`) changes with the platform's line endings
 VOLATILE = rs.VOLATILE_KEYS | {"effective_digest", "previous_effective_digest", "generator", "provenance",
-                               "previous_definition_digest", "effective_definition_digest"}
+                               "previous_definition_digest", "effective_definition_digest", "size_bytes"}
 
 
 class Norm(rs.Normalizer):
