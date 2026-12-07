@@ -7,7 +7,7 @@
 | `main` f3099dd | v2.6.0 + interoperability roadmap | Base of this branch |
 | `develop` 4b5af7c | v2.6.0 evidence | PR target; `main` is one docs commit ahead (the roadmap), carried by this branch |
 | tag `v2.6.0` c8dfb7f | stable | Untouched |
-| PR #3 (draft, `docs/ecosystem-evolution-20261127`) | two proposal docs, not merged | Source of FTD-E01–E10. Not merged here; its items are dispositioned below so the PR can be closed or rebased on its own |
+| PR #3 (draft, `docs/ecosystem-evolution-20261127`) | two proposal docs | Superseded by PR #4: both documents carried unchanged into [docs/roadmap/](../roadmap/ecosystem-evolution-proposal.md); its FTD-E items are dispositioned below |
 | `docs/maintenance-integrity-followup` | no own commits | Nothing to carry |
 | PR #1, #2 | merged | — |
 
@@ -20,13 +20,13 @@ documented.
 | ID | Pri | Disposition | Evidence |
 |---|---|---|---|
 | I01 version stamping | P1 | **DONE** — generator follows `VERSION`; `run.json.provenance` reports release, public/internal schema and skill commit separately; legacy `2.3.0`-stamped runs still verify | `tests/test_provenance.py` |
-| I02 source snapshots | P1 | **DEFERRED** — needs an opt-in private store with retention; not started to keep scope honest | — |
+| I02 source snapshots | P1 | **DONE** — opt-in, private, content-addressed snapshots in the run folder (`scripts/source_snapshots.py`): capture refuses content that already changed and never copies secret-like files; verify reports UNCHANGED/CHANGED/MISSING and whether the original is recoverable; restore never overwrites; prune honors an explicit retention date. Never uploaded or exported | `tests/test_source_snapshots.py` |
 | I03 test-definition correction | P0 | **DONE** — `/ftd-adr` `CORRECT` with intent, defect kinds, authority, stable key, history and independent revalidation; a correction never changes behavior | `tests/test_adr_maintenance.py::CorrectionTests` |
 | I04 semantic challenge of procedures | P0 | **PARTIAL** — correction defect vocabulary covers `FALSE_PASS_RISK`, `MISSING_POSITIVE_CONTROL` etc.; the existing `/ftd-chaos`/challenge stage is unchanged. A dedicated false-green challenge is not added | — |
-| I05 suite hierarchy identity | P1 | **DEFERRED** | — |
-| I06 question bodies, links, plan | P0 | **PARTIAL** — optional `--question-details` exports question bodies into the Azure description; Tests/Tested By links and plan creation are DEFERRED | `test_azure_export.py::QuestionDetailTests` |
+| I05 suite hierarchy identity | P1 | **DONE** — each managed suite is keyed by its stable FTD group in the mapping (`suites[plan][group]`), so a renamed group keeps its suite; a rename is applied remotely only with `--rename-suites` | `test_azure_reconciliation.py::OptInTests::test_a_renamed_group_keeps_its_suite` |
+| I06 question bodies, links, plan | P0 | **DONE** — `--question-details` exports question bodies and, machine-readably, `blocking_question_refs` in `FTD_METADATA_V1`; `--link-requirements` adds each missing Tests/Tested By link once to a requirement work item mapped by the user; `--create-plan` creates a Test Plan only when asked. All opt-in | `test_azure_export.py::QuestionDetailTests`, `test_azure_reconciliation.py::OptInTests` |
 | I07 BLOCKED_* policy | P0 | **DONE** — one `excluded_by_policy` for preview, manual import, prepare and apply; every `BLOCKED*` status handled; deliberate inclusion is explicit; skips carry a reason | `test_azure_devops_adapter.py` |
-| I08 three-way reconciliation, receipts | P0 | **DEFERRED** — existing revision guard and no-delete rule kept; durable receipts and lost-CREATE recovery need the mocked REST harness extended | — |
+| I08 three-way reconciliation, receipts | P0 | **DONE** (mocked REST only) — hash-chained receipt journal with intent/done events and a mapping checkpoint after each write; a create whose response was lost is adopted by `ftd-key`, never repeated blindly; two work items with one key are a conflict; field hashes give a three-way diagnosis, a remote edit is never overwritten, `--rebase-unmanaged` accepts it without writing, manual tags survive. No live Azure organization was written | `tests/test_azure_reconciliation.py` |
 | I09 execution contract | P0 | **PARTIAL** — `ftd-execution-handoff/1` (local, versioned, `FTD_METADATA_V1` unchanged) carries identity, definition digest, eligibility, blockers, setup/cleanup, variants and lineage. Configuration applicability is explicitly `null` (FTD does not model it yet); safe-resource metadata DEFERRED | `references/execution-handoff.md`, `tests/test_handoff.py` |
 
 ## FTD-E (PR #3 ecosystem proposal)
@@ -37,10 +37,10 @@ documented.
 | E02 semantic coverage | P0 | **PARTIAL** — ADR now separates related requirements (context) from covered ones, and stale claim exercises are withdrawn (defects C, F). A general coverage grade is DEFERRED |
 | E03 PBD handoff | P0 | **DEFERRED** |
 | E04 FTE contract | P0 | **DONE** for the producer side — see I09; FTE consumption is FTE's work |
-| E05 ADR incremental invalidation | P1 | **PARTIAL** — typed RETRACE/CORRECT/CONSOLIDATE keep unaffected IDs and digests (`unaffected_cases_changed = 0`); existing executed-case checks kept |
+| E05 ADR incremental invalidation | P1 | **PARTIAL** — typed RETRACE/CORRECT/CONSOLIDATE keep unaffected IDs and digests (`unaffected_cases_changed = 0`), also across four successive rounds (`MultiRoundMaintenanceTests`); existing executed-case checks kept |
 | E06 meta-evals / Assertiva | P0 | see [qualification.md](qualification.md) |
 | E07 metamorphic / adversarial | P1 | **DEFERRED** |
-| E08 activation / identity | P0 | **PARTIAL** — description and wrappers rewritten with a blind selection proxy ([activation.md](activation.md)); `skill_commit` identifies the loaded runtime. A live check in the reviewer's host is NOT_RUN |
+| E08 activation / identity | P0 | **DONE** for Claude Code — description and wrappers rewritten, then measured with the real CLI in fresh projects beside six competing skills ([activation.md](activation.md)); the run found and fixed a YAML defect that hid the skill; `skill_commit` identifies the loaded runtime. Other hosts NOT_RUN |
 | E09 resume and trace | P1 | **DEFERRED** |
 | E10 broader domains | P2 | **DEFERRED** |
 

@@ -40,7 +40,38 @@ that. It kept requests that name traceability, Azure DevOps, existing tests or a
 **Limits.** One model family (the one running this session), 4 runs per variant, paraphrased
 competitor descriptions, and a proxy, not the host's real skill router. The design set was seen
 before the new description was written; the held-out set was not. Treat this as directional
-evidence, not a statistical claim. A live check in the reviewer's actual setup is still NOT_RUN.
+evidence, not a statistical claim.
+
+## 2b. Real selection in Claude Code
+
+The proxy was then replaced by the host's own router. Each variant was installed in a **fresh
+project** (`.claude/skills/` and `.claude/commands/`) beside six competing skills, chosen because
+their descriptions overlap FTD or sit next to it: two public test-case generators, a test-plan
+creator, a browser-testing skill, a test-quality auditor and a test executor. Each of 32 requests
+(19 that fit FTD, 13 near-misses: unit-test code, Playwright scripts, running tests, code review)
+went to `claude -p` with only the `Skill` tool, project settings only, no MCP servers and one turn;
+the skill the model invoked was recorded. "FTD" counts the skill and its `/ftd-*` commands.
+
+| Model | Variant | Requests that fit FTD routed to FTD | Lost to a competitor | Near-misses routed to FTD |
+|---|---|---|---|---|
+| Sonnet 5.5, 2 repeats | v2.6.0 | 21/38 | 9 | 0/26 |
+| Sonnet 5.5, 2 repeats | v2.7.0 first draft | 13/38 (the skill itself was not listed) | 17 | 0/26 |
+| Sonnet 5.5, 2 repeats | v2.7.0 | **32/38** | 1 | 0/26 |
+| Opus 5.5, 1 repeat | v2.6.0 | 14/19 | 3 | 0/13 |
+| Opus 5.5, 1 repeat | v2.7.0 | **17/19** | 2 | 0/13 |
+
+The remaining misses are requests that mention an attachment that is not there, or give no source
+at all; the model then answers directly (`none`), which is reasonable.
+
+**Defect found only by the real run.** The first v2.7.0 description contained `"plano de testes"):`
+followed by a space, which YAML reads as a mapping. The host silently dropped the skill from the
+model's list (only the `/ftd-*` commands stayed visible), and four command wrappers had the same
+problem. The descriptions were rephrased, and
+[`tests/test_activation.py`](../../tests/test_activation.py) now parses every frontmatter with a
+real YAML parser and rejects `": "` and `" #"` inside values.
+
+**Limits.** One host (Claude Code CLI), two models, 32 requests, competitor skills at their public
+versions of 2026-12-06. Other hosts are NOT_RUN.
 
 ## 3. Changes
 
