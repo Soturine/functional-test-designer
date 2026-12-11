@@ -1,0 +1,72 @@
+# ADR maintenance and Azure publication — follow-up qualification
+
+Companions: [dogfood findings](adr-maintenance-dogfood-findings.md) and [hardening plan](adr-maintenance-hardening-plan.md).
+
+Status: documentation and synthetic regression design only. This extends DF-01 through DF-12; it does not claim that the public runtime has been fixed. All example identities, cases, quantities and targets below are fictional. No external artifacts or live service calls are required to implement the tests.
+
+## Follow-up priorities
+
+| ID | Priority | Existing work package | Additional scope |
+| --- | --- | --- | --- |
+| DF-13 | P1 | H08 / DF-11 | Explicit flat/root-only Azure placement |
+| DF-14 | P1 | H08 / DF-11 | Complete effective-suite export across multiple ADRs |
+| DF-15 | P1 | H08 / DF-11 | Resumable publication, read-back and safe adoption |
+| DF-16 | P1 | H08 / DF-10 | Preserve ADR provenance and status metadata |
+| DF-17 | P1 | H02 / DF-03 | Repair coverage without fictitious decisions or orphan cases |
+| DF-18 | P1 | H03 / H06 | Avoid inherited stale oracle indices and stage anchors |
+| DF-19 | P0 | H01 / DF-01 | Qualify isolation beyond an opt-in guard |
+| DF-20 | P2 | H07 / H08 | Bounded resource usage, checkpoints and publication gates |
+
+## DF-13 — Explicit layout selection
+
+The current root-suite destination option is not the same as a flat layout. Child-suite generation and placement topology must be independently selectable. Add an explicit layout choice (for example, grouped vs root-only; final CLI naming subject to review). Preserve grouped as the compatible default. Flat mode must create no child suites and place each selected active case exactly once into the explicitly resolved root/destination. If no named plan exists, create it only when separately authorized. Reuse an existing exact target; reject ambiguity. Preview topology and exact write counts before apply. Never delete, move or reorganize an existing suite to simulate flat layout.
+
+Synthetic regression: a suite has four active cases and three overlapping groups. Select flat layout: plan creation at most once, zero child-suite creation, four unique placements; second prepare/apply is a no-op. Grouped control preserves existing grouping and deduplication. With both layouts, deny unauthorized creation or requirement linking.
+
+## DF-14 — First publication of the full effective suite
+
+A canonical export plus the latest round's delta is not equivalent to the current effective suite. Example: baseline A, B, C; first maintenance round changes A and adds D; second round changes B and leaves A and D untouched. First publication must create A', B', C and D, with current definitions and stable keys. It must not create outdated A or omit D. Include cases introduced by earlier overlays, exclude retired cases according to explicit policy, preserve unchanged canonical identities, and use verified finalized lineage and manifest digests. Distinguish canonical, delta and effective selection in CLI and plan contracts; no silent fallback. Retired remote records must not be deleted. Validate export/package consistency, exact selected case keys, scope and payload hashes. Test both grouped and flat layouts and manual export compatibility.
+
+## DF-15 — Recoverable publication and independent verification
+
+A one-shot driver that refuses every existing key avoids some duplicates but cannot resume a partial publication. A local after-create receipt alone does not cover a lost response or a failed write before receipt persistence. Reuse the public publisher's existing protected prepare/apply, journal and conflict mechanisms rather than introducing a second publisher.
+
+Acceptance matrix: crash before create; remote create succeeds but response lost; local receipt write fails; placement fails midway; duplicate key; unmapped similar title; conflicting remote revision; plan already created; same request repeated; no authorized permission. After restart, resolve confirmed keys and revisions using explicit managed-ownership evidence, reconcile missing placements only and stop on ambiguous writes. Journal must distinguish intent, committed, verified, uncertain and failed operations. No automatic deletion or overwrite of unrelated work items.
+
+Read-back should compare the complete selected set of remote managed fields (including ordered action/expected pairs, title, priority, descriptions, tags, identity and status metadata), not only membership counts or a sample. Normalize only documented server representations; report actual mismatches and verify existing memberships, no extra placements and no unauthorized writes. A field check or a published case is not a successful functional test execution.
+
+## DF-16 — ADR lineage and publication metadata
+
+Full effective publication must retain the existing portable execution metadata AND applicable ADR lineage (stable export key, source definition/overlay, effective digest, relevant change history). Qualify existing FTD_METADATA_V1 and FTD_ADR_METADATA_V1 readers, synchronization hash and downstream executor compatibility; avoid embedding sensitive source content or machine-local paths. An unchanged case must not be falsely attributed to the latest correction. A new case from an earlier round retains its creation identity.
+
+Make requirement links opt-in and separate from layout. Tags are not equivalent to formal Tests/Tested By links. If links are not requested, preview zero link writes and do not modify existing requirement work items. Preserve functional readiness and automation readiness as distinct metadata and never synthesize an execution verdict or advance a work item lifecycle state merely because it was published. Validate READY, NEEDS_REVIEW, EXPLORATORY and external-blocker cases.
+
+## DF-17 — Explicit coverage repair and honest orphan handling
+
+The schema may require every case to reference a coverage point, even when the old point is no longer exercised. Neither assigning every claim to a single oracle nor inventing an approved change just to satisfy the schema is acceptable.
+
+Support explicit claim-by-claim observation bindings with authority and reason. Preserve superseded historical statements and lineage; add a new point only with real source-backed authority, distinguishing a correction of an incomplete test design from a product behavior change. If no legitimate witness remains, provide a review-required disposition that preserves identity and does not award coverage (or a supported retirement proposal requiring approval). Do not relax the active coverage invariant.
+
+Synthetic cases: replace an approved rule with a new rule; remove one of two claims; remove the last claim of a case while its purpose remains valid; remove the last witness of a required point; restore an authorized prior claim; reject automatic broad binding. Verify bidirectional coverage and step-level evidence, historical immutability and rejection atomicity. Keep unresolved items visible rather than blocking unrelated valid cases or asking for unnecessary human decisions. Existing sources must answer a Question when sufficient; missing detail is characterization, not a fabricated normative requirement.
+
+## DF-18 — Oracle index inheritance and E2E repair
+
+A patch that changes the step list may inherit an old oracle_step that now points to a different observation. Verify full replacement and typed partial patch paths, including changed step count, moved oracles, inherited fields and omitted oracle updates. Require explicit revalidation when the observing step changes; do not silently remap all claims to the new index. Reject out-of-range or ungrounded bindings; unchanged definitions must remain byte-equivalent. E2E stage anchors need current effective actions and expected results for both journey and component changes. A matching string alone is not semantic proof. Revalidate composed stages against their actual active cases and authority.
+
+## DF-19 — Isolation qualification
+
+An opt-in runtime guard that checks configured root, stored artifact root, current pointers and filesystem links is a useful containment measure, but not a complete public clone/relocate design. Qualify all writer entry points, guard absence or invalid configuration, relative path normalization, symlinks, hard links, Windows junctions and stale metadata. Evaluate the cost of scanning a large tree on every write and ensure optimization cannot weaken containment. Validate root before writes; reject mismatches safely; preserve original file inventory and hashes including pointers. Add a supported relocation entry point and explicit legacy compatibility policy. Do not publish implementation-specific local workarounds or imply an opt-in check alone closes DF-01.
+
+## DF-20 — Bounded workflow and release evidence
+
+Keep preparation, qualification, approval, apply and read-back separately checkpointable. Resume an interrupted review or test run from verified evidence tied to code/configuration/manifest hashes, without regenerating the suite. Report actual completed tests, skips and running/failed gates. A passing targeted suite is not a completed full regression, and an in-progress suite is not a green publication gate. For an already published target, offer read-only reconciliation against the final qualified package; do not re-create records. Use side-effect-free preflight to detect unsupported combinations (effective selection, layout, link policy) before authentication or long validation. Expose precise diagnostics and avoid repeated full-suite execution when a valid result for the identical candidate already exists. Preserve local-first operation and authorization controls.
+
+## Implementation sequencing
+
+1. Extend H01/H02 and H03/H06 with DF-17 through DF-19. Keep the baseline, valid controls and false-green regression pairs.
+2. Extend H08 with DF-13 through DF-16: one official effective-suite exporter and publisher, explicit layout and link policies, mocked REST tests, stable ownership and resume. Do not copy a one-shot driver into the runtime.
+3. Extend H07 with DF-20: checkpointing, full read-back reporting and gating.
+4. Verify old canonical, delta, grouped and manual export paths, existing FTE consumers, Windows/Linux and all native CI checks. Document compatible contract changes and migration strategy before release.
+5. Reuse the original semantic procedure, fixture, cleanup, readiness and reporting acceptance matrix. No keyword-only semantic validator or arbitrary minimum step count.
+
+No source code, private identifiers, external records or external logs are included. No runtime changes or CI qualification are claimed by this addendum. The synthetic acceptance matrix is proposed and must be executed on the future implementation before declaring these findings resolved.
