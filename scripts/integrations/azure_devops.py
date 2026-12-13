@@ -626,7 +626,7 @@ def build_publication_plan(
     existing = [s for s in (remote.list_suites(project_id, plan_id) if plan_id is not None else [])
                 if s.get("parent_id") == parent_id]
     known_suites = mapping.get("suites", {}).get(str(plan_id), {}) if plan_id is not None else {}
-    suites, placements = [], []
+    suites, placements, membership = [], [], []
     publishable = {op["export_key"] for op in operations if op["action"] in {"CREATE", "UPDATE", "UNCHANGED"}}
     operation_of = {op["export_key"]: op for op in operations}
 
@@ -641,6 +641,7 @@ def build_publication_plan(
         suites.append({"name": name, "identity": None, "action": "ROOT", "suite_id": parent_id})
         ordered = [k for s in package.get("suites", []) for k in s["test_case_refs"]] + [c["export_key"] for c in cases]
         for order, key in enumerate(dict.fromkeys(k for k in ordered if k in publishable), 1):
+            membership.append({"suite": name, "export_key": key})
             if not placed(key, present):
                 placements.append({"suite": name, "export_key": key, "order": order})
     for suite in package.get("suites", []) if layout == "grouped" else []:
@@ -658,6 +659,8 @@ def build_publication_plan(
                        "suite_id": same[0]["id"] if same else None, "suite_type": suite.get("suite_type"),
                        **({"remote_name": mapped[0]["name"]} if renamed else {})})
         for order, key in enumerate(suite["test_case_refs"], 1):
+            if key in publishable:
+                membership.append({"suite": suite["suite_name"], "export_key": key})
             if key in publishable and not placed(key, present):
                 placements.append({"suite": suite["suite_name"], "export_key": key, "order": order})
     summary = {
@@ -678,6 +681,8 @@ def build_publication_plan(
         "schema_version": "1", "operation": "PUBLICATION_PLAN", "source": source, "target": resolved,
         "generated_at": _now(), "remote_versions": {str(k): v["rev"] for k, v in remote_items.items()},
         "operations": {"test_cases": operations, "suites": suites, "placements": placements, "links": links},
+        # every membership the publication must leave in place, new or pre-existing (read-back)
+        "expected_membership": membership,
         "summary": summary, "reconciliation": reconciliation,
     }
 
@@ -716,14 +721,27 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         differences = []
         for name, value in expected.items():
             if name == "System.Tags":
-                missing = sorted(set(split_tags(value)) - set(split_tags(actual.get(name))))
-                if missing:
-                    differences.append({"field": name, "missing_tags": missing})
+                wanted, remote_tags = set(split_tags(value)), set(split_tags(actual.get(name)))
+                missing = sorted(wanted - remote_tags)
+                stale = sorted(t for t in remote_tags - wanted if ftd_owned_tag(t))  # an FTD tag no longer true
+                if missing or stale:
+                    differences.append({"field": name, **({"missing_tags": missing} if missing else {}),
+                                        **({"stale_managed_tags": stale} if stale else {})})
             elif actual.get(name) != value:
                 differences.append({"field": name})
         mismatched += bool(differences)
         cases.append({"export_key": key, "work_item_id": int(entry["external_id"]), "rev": detail.get("rev"),
                       "status": "MISMATCH" if differences else "VERIFIED", "differences": differences})
+    published = [c["export_key"] for c in cases if c.get("work_item_id")]
+    if published and remote.supports("find_test_cases_by_key"):  # a second item claiming the key
+        for key, found in remote.find_test_cases_by_key(project_id, published).items():
+            others = sorted(int(i["id"]) for i in found if int(i["id"]) != next(
+                c["work_item_id"] for c in cases if c["export_key"] == key))
+            if others:
+                case = next(c for c in cases if c["export_key"] == key)
+                if case["status"] == "VERIFIED":
+                    mismatched += 1
+                case.update(status="DUPLICATED", duplicate_work_items=others)
     work_item = {c["export_key"]: c.get("work_item_id") for c in cases}
     suite_ids = {s["name"]: s.get("suite_id") for s in plan["operations"]["suites"]}
     known = (mapping.get("suites") or {}).get(str(plan_id), {})
@@ -734,7 +752,8 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
                       for s in plan["operations"]["suites"] if s["action"] == "ROOT"})
     members: dict[Any, list[int]] = {}
     placements = []
-    for placement in plan["operations"]["placements"]:
+    expected_membership = plan.get("expected_membership")  # plans prepared before v2.8.0 lack it
+    for placement in plan["operations"]["placements"] if expected_membership is None else expected_membership:
         suite_id = suite_ids.get(placement["suite"])
         if suite_id not in members:
             members[suite_id] = list(remote.list_suite_test_cases(project_id, plan_id, suite_id)) if suite_id else []
@@ -744,9 +763,12 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         mismatched += status != "VERIFIED"
         placements.append({**placement, "suite_id": suite_id, "status": status})
     statuses = [c["status"] for c in cases]
-    return {"status": "VERIFIED" if not mismatched else "MISMATCH", "remote_writes": 0,
+    unpublished = [c["export_key"] for c in cases if c["status"] == "NOT_PUBLISHED"]
+    status = "MISMATCH" if mismatched else ("INCOMPLETE" if unpublished else "VERIFIED")
+    return {"status": status, "remote_writes": 0, "unpublished": unpublished,
             "summary": {"verified": statuses.count("VERIFIED"), "mismatch": statuses.count("MISMATCH"),
                         "missing": statuses.count("MISSING"), "not_published": statuses.count("NOT_PUBLISHED"),
+                        "duplicated": statuses.count("DUPLICATED"),
                         "placements_verified": sum(p["status"] == "VERIFIED" for p in placements),
                         "placements_failed": sum(p["status"] != "VERIFIED" for p in placements)},
             "test_cases": cases, "placements": placements,

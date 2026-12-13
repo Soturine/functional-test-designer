@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import adr  # noqa: E402
 import adr_azure  # noqa: E402
 import adr_support as fx  # noqa: E402
+import azure_export as az  # noqa: E402
 import azure_publish as pub  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
 from test_azure_publish import ORG, TARGET, FakeAzure  # noqa: E402
@@ -145,3 +146,55 @@ class EffectivePublicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadBackTests(unittest.TestCase):
+    """The read-back proves the whole publication, not only this apply's new operations (v2.8.0
+    audit): a no-op republish still checks every membership, and a removed member, a stale FTD
+    tag, a second item claiming the key or a case left unpublished is never VERIFIED."""
+
+    def setUp(self) -> None:
+        from support import PackRun
+        from test_azure_publish import FakeAzure, TARGET
+        self.run = PackRun("saas-accounts")
+        self.addCleanup(self.run.close)
+        self.run.finalize(("JSON",))
+        az.convert_run(self.run.run_dir)
+        self.azure, self.target = FakeAzure(), TARGET
+        self.plan = self.run.artifacts / "output" / "azure" / "publication-plan.json"
+        for _ in range(2):  # the second publication has nothing left to do
+            pub.prepare(self.run.run_dir, TARGET, self.azure)
+            pub.apply(self.plan, self.azure, approved=True)
+
+    def test_noop_republish_still_checks_every_membership(self) -> None:
+        report = pub.verify(self.plan, self.azure)
+        self.assertEqual("VERIFIED", report["status"])
+        self.assertGreater(report["summary"]["placements_verified"], 0)
+        suite = next(k for k, v in self.azure.members.items() if v)
+        self.azure.members[suite] = self.azure.members[suite][1:]
+        self.assertEqual("MISMATCH", pub.verify(self.plan, self.azure)["status"])
+
+    def test_stale_managed_tag_is_a_mismatch(self) -> None:
+        item = next(iter(self.azure.items.values()))
+        item["fields"]["System.Tags"] += "; FTD_STATUS:NEEDS_REVIEW"
+        report = pub.verify(self.plan, self.azure)
+        self.assertEqual("MISMATCH", report["status"])
+        diff = next(c for c in report["test_cases"] if c["status"] == "MISMATCH")["differences"]
+        self.assertEqual(["FTD_STATUS:NEEDS_REVIEW"], diff[0]["stale_managed_tags"])
+
+    def test_second_item_with_the_key_is_duplicated(self) -> None:
+        wid, item = next(iter(self.azure.items.items()))
+        copy = max(self.azure.items) + 1
+        self.azure.items[copy] = {**item, "id": copy, "fields": dict(item["fields"])}
+        report = pub.verify(self.plan, self.azure)
+        self.assertEqual("MISMATCH", report["status"])
+        self.assertEqual(1, report["summary"]["duplicated"])
+
+    def test_case_left_unpublished_is_incomplete(self) -> None:
+        wid = next(iter(self.azure.items))
+        self.azure.edit(wid, **{"System.Title": "changed by a person in Azure"})
+        pub.prepare(self.run.run_dir, self.target, self.azure)
+        pub.apply(self.plan, self.azure, approved=True)
+        report = pub.verify(self.plan, self.azure)
+        self.assertEqual("INCOMPLETE", report["status"])
+        self.assertEqual(1, len(report["unpublished"]))
