@@ -653,6 +653,14 @@ def procedure_metrics(procedures: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# A cleanup that resets something the case does not own (shared fixtures, a database, an outside
+# system). Only a warning: the agent judges whether the reset is really the case's own undo.
+SHARED_RESET = re.compile(
+    r"\b(?:reset|re-?seed|reload|restore|wipe|truncate|redefin\w*|restaur\w*|recarreg\w*|reinici\w*|"
+    r"restablec\w*|recarg\w*)\b.*\b(?:fixtures?|seed|database|banco|base de datos|environment|ambiente|"
+    r"entorno|sandbox|device|dispositivo|partner|parceiro|socio)\b", re.IGNORECASE)
+
+
 def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
     warnings = []
     metrics = procedure_metrics(procedures)
@@ -664,6 +672,12 @@ def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
     if implicit:
         warnings.append("RESTORATION_IMPLICIT: cleanup without a declared restoration is read as SELF_CLEANING for "
                         f"{', '.join(implicit[:10])}; declare restoration when the cleanup is a shared reset")
+    shared = sorted(t for t, p in procedures.items() if p.get("restoration") in {None, "SELF_CLEANING"}
+                    and any(SHARED_RESET.search(line) for line in p["cleanup"]))
+    if shared:
+        warnings.append("SHARED_RESET_AS_SELF_CLEANING: the cleanup of " + ", ".join(shared[:10]) + " resets shared "
+                        "fixtures, a database or outside state, yet the case reads as self-cleaning; declare "
+                        "REQUIRES_FIXTURE_RESET, ISOLATED_DATABASE or EXTERNAL_STATE unless it only undoes its own changes")
     for test_id, procedure in procedures.items():
         for step in procedure["steps"]:
             if len(procedure["steps"]) > 1 and compressed_action(step["action"]):

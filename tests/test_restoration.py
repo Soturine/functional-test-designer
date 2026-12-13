@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import azure_export  # noqa: E402
 from common import StageError  # noqa: E402
-from procedures import RESTORATIONS, state_contract  # noqa: E402
+from procedures import RESTORATIONS, procedure_warnings, state_contract  # noqa: E402
 from support import PackRun, procedure  # noqa: E402
 
 
@@ -49,6 +49,19 @@ class RestorationTests(unittest.TestCase):
         package = json.loads((run.artifacts / "output" / "azure" / "azure-export-package.json").read_text(encoding="utf-8"))
         record = next(r for r in package["test_cases"] if r["local_id"] == "TC-001")
         self.assertEqual("REQUIRES_FIXTURE_RESET", record["restoration"])
+
+    def test_a_shared_reset_read_as_self_cleaning_is_flagged_not_refused(self) -> None:
+        def item(cleanup, restoration=None):
+            return {"cleanup": cleanup, "restoration": restoration, "evidence_refs": [], "unknowns": [],
+                    "steps": [{"step": 1, "action": "Open the member list.", "expected_result": "x"}]}
+        flagged = {"T1": item(["Reset the shared fixtures before the next case."]),
+                   "T2": item(["Restaurar o banco de dados de teste."], "SELF_CLEANING")}
+        controls = {"T3": item(["Delete the invitation created by the case."]),
+                    "T4": item(["Restore the original display name of USER_A."], "SELF_CLEANING"),
+                    "T5": item(["Reset the shared fixtures."], "REQUIRES_FIXTURE_RESET")}
+        warnings = [w for w in procedure_warnings({**flagged, **controls}) if w.startswith("SHARED_RESET")]
+        self.assertEqual(1, len(warnings))
+        self.assertIn("the cleanup of T1, T2 resets", warnings[0])
 
     def test_inconsistent_declarations_are_refused_with_a_repair(self) -> None:
         for strategy, cleanup, message in (
