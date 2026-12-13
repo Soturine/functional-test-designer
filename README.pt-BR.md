@@ -233,6 +233,7 @@ Ler e interpretar é papel do agente; verificar é papel do runtime. Os leitores
 python scripts/pipeline.py start --workspace <raiz> --source "docs/requisitos.pdf=FUNCTIONAL_AUTHORITY" \
     --source "src=IMPLEMENTATION_EVIDENCE" --artifact-root <destino> --run-id <id>
 python scripts/pipeline.py submit --run <run> --stage design --file design.json      # depois expansion, procedures
+python scripts/pipeline.py submit --run <run> --stage procedures --file procedures.json --check  # --check valida um lote sem registrá-lo
 python scripts/pipeline.py finalize --run <run>
 python scripts/pipeline.py verify --run <run>
 ```

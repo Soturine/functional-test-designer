@@ -131,7 +131,7 @@ Review the preview first: organization, project, Test Plan, CREATE/UPDATE/CONFLI
 - `--apply` rechecks the target and remote revisions, then writes only after you type `PUBLISH <project> / <plan>` (or pass `--approved` in non-interactive mode).
 - Every published Test Case carries FTD execution metadata for downstream executors: status, readiness, suitability, automation layer/tool hint, blockers, and Question ids — through a human-readable Description section, `FTD_STATUS:`/`FTD_READINESS:`/`FTD_SUITABILITY:`/`FTD_LAYER:`/`FTD_TOOL:` tags, and a versioned `FTD_METADATA_V1` JSON block. Structured `request_contract` data and related Test Cases are preserved. Full Question details remain in the HTML report, allowing Azure to act as the operational execution source without the original source corpus.
 - The destination is never guessed, nothing is deleted, Test Cases not managed by FTD are not overwritten, and credentials are never stored. Details: [`entrypoints/azure-publish.md`](entrypoints/azure-publish.md).
-- Safe to repeat: every write is recorded in a local receipt journal, so a create whose answer was lost is found again by its `ftd-key` instead of being duplicated. A Test Case someone edited in Azure is reported as a conflict, never overwritten. Opt-in extras: `--create-plan` (create the Test Plan), `--link-requirements` (Tests/Tested By links to requirement work items you map), `--rename-suites`, and `--question-details` / `--case-context` on `/ftd-azure` (Question bodies; priority rationale and what is missing before execution, in the Description).
+- Safe to repeat: every write is recorded in a local receipt journal, so a create whose answer was lost is found again by its `ftd-key` instead of being duplicated. A Test Case someone edited in Azure is reported as a conflict, never overwritten. After apply, `--verify <plan>` reads every managed field and suite membership back and reports VERIFIED, MISMATCH or INCOMPLETE. Opt-in extras: `--create-plan` (create the Test Plan), `--link-requirements` (Tests/Tested By links to requirement work items you map), `--rename-suites`, and `--question-details` / `--case-context` on `/ftd-azure` (Question bodies; priority rationale and what is missing before execution, in the Description).
 
 ### Manual Azure DevOps import
 
@@ -233,6 +233,7 @@ Reading and interpretation belong to the agent; verification belongs to the runt
 python scripts/pipeline.py start --workspace <root> --source "docs/requirements.pdf=FUNCTIONAL_AUTHORITY" \
     --source "src=IMPLEMENTATION_EVIDENCE" --artifact-root <destination> --run-id <id>
 python scripts/pipeline.py submit --run <run> --stage design --file design.json      # then expansion, procedures
+python scripts/pipeline.py submit --run <run> --stage procedures --file procedures.json --check  # add --check to preflight a batch without recording it
 python scripts/pipeline.py finalize --run <run>
 python scripts/pipeline.py verify --run <run>
 ~~~

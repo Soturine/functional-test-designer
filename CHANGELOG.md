@@ -2,15 +2,21 @@
 
 ## Unreleased — v2.8.0 candidate
 
-Not released: the generation dogfood and the holdout are still pending. See [docs/v2.8.0/ledger.md](docs/v2.8.0/ledger.md).
+Not released: no version bump, tag or release. The qualification, including the dogfood and holdout, is in [docs/v2.8.0/ledger.md](docs/v2.8.0/ledger.md).
 
 - **Root isolation (DF-01/02/19):** writers derive the artifact root from where the run is, never from persisted absolute paths. A copied, moved or hard-linked root writes only into itself. A link that leads out of the root is refused before any write.
 - **Coverage integrity (DF-03/17):** an ADR round cannot leave a coverage point without an active witness unless an approved decision removes the rule or a Question names it. An allowed loss is recorded as `uncovered` and never credited. A consolidation survivor inherits the coverage.
 - **Oracle index (DF-08/18):** `oracle_step` is patchable. An inherited oracle or claim step follows its observation only when the observation is unchanged; otherwise it must be given.
-- **E2E journeys (DF-04):** a journey with a stage on a retired case, or whose component changed without the journey being reviewed in the round, is refused.
+- **E2E journeys (DF-04):** a journey with a stage on a retired case, or whose component changed without the journey being reviewed in the round, is refused. A journey kept unchanged (REVIEW_ONLY / AFFECTED_NO_CHANGE) proves the review with `stage_reviews`.
+- **Coverage over time:** a withdrawn claim can be restored by a later round (`claim_exercises` STILL_EXERCISED), a point left uncovered while a Question was open must be restored or removed by decision in the round that answers it, and a claim mapping dropped without revalidation is announced (`CLAIM_MAPPING_DROPPED`) instead of silent.
+- **Procedure quality:** optional `claim_steps` credits each claim to the step that observes it; optional `oracle_alignment` recovers valid concrete oracles that the word-overlap check rejected (measured: 4 of 10 in a labelled en/pt/es set), reported as `ORACLE_ALIGNED_BY_AGENT`; interval and inch notation are no longer "unbalanced prose"; a shared reset read as self-cleaning is warned about.
+- **Preflight (DF-09):** `pipeline.py submit --check` validates a stage batch and records nothing.
+- **Reporting (DF-10):** ADR reports label the round's counts and add effective-suite totals (active, retired, review, blocked, uncovered).
+- **Atomic writes:** the per-case Markdown, the HTML report, the challenge plan, the manual-import files and the shared text-extraction cache are written atomically.
 - **Restoration (DF-06):** an optional typed `restoration`, validated against `cleanup`. `state_contract` is its projection.
-- **Publication (DF-11/13/14/15/16/20):** `--adr <id> --selection effective` publishes the complete effective suite, `--layout root-only` creates no suites, and `--verify` reads back every managed field and placement. Unsupported combinations are refused before authentication. Planning is linear in suite size.
+- **Publication (DF-11/13/14/15/16/20):** `--adr <id> --selection effective` publishes the complete effective suite, `--layout root-only` creates no suites, and `--verify` reads back every managed field, every expected membership (also on a no-op republish), stale FTD tags and duplicate key holders, and reports INCOMPLETE when a case was left unpublished. Unsupported combinations are refused before authentication. Planning is linear in suite size.
 - **Case context (DF-21/22):** opt-in `/ftd-azure --case-context` adds the priority rationale and the procedure's declared unknowns to the Azure description.
+- **Guidance:** a reviewer self-check for procedures (DF-05/DF-23) and API surface design (PR #6 FTD-API-01/02/03/05/07/08) in `references/method.md`.
 - The PR #5, PR #6 and adaptive-research documents were incorporated with their authorship.
 
 ## 2.7.0 - 2026-12-07
