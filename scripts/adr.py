@@ -841,15 +841,26 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
     return document
 
 
-def active_witnesses(document: dict[str, Any], point: dict[str, Any]) -> set[str]:
+def witness_index(document: dict[str, Any]) -> tuple[set[str], dict[str, set[str]]]:
+    """ACTIVE case ids and, per coverage point, the cases that reference it — built once per
+    document so witness checks stay linear in suite size."""
+    active = {cid for cid, state in document["case_states"].items() if state.get("state") == "ACTIVE"}
+    referencing: dict[str, set[str]] = {}
+    for case in document["cases"]:
+        for point in case.get("coverage_point_refs", []):
+            referencing.setdefault(point, set()).add(case["id"])
+    return active, referencing
+
+
+def active_witnesses(document: dict[str, Any], point: dict[str, Any],
+                     index: tuple[set[str], dict[str, set[str]]] | None = None) -> set[str]:
     """The ACTIVE Test Cases that currently witness a coverage point: its targets, plus cases
     that reference it (a superseding CREATE) unless that case's witness was withdrawn. A
     retired, consolidated or superseded case is never a witness."""
-    active = {cid for cid, state in document["case_states"].items() if state.get("state") == "ACTIVE"}
+    active, referencing = index or witness_index(document)
     targets = set(point.get("target_refs", []))
     withdrawn = {w["test_case"] for w in point.get("withdrawn_targets", [])} - targets
-    referencing = {c["id"] for c in document["cases"] if point["id"] in c.get("coverage_point_refs", [])}
-    return (targets | (referencing - withdrawn)) & active
+    return (targets | (referencing.get(point["id"], set()) - withdrawn)) & active
 
 
 def _uncovering_authority(point: dict[str, Any], analysis: dict[str, Any], lost: set[str]) -> dict[str, Any] | None:
@@ -876,12 +887,14 @@ def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], anal
     witness back keeps the earlier disposition as history. An unauthorized loss is left unmarked
     for validate_round to reject."""
     before = {p["id"]: p for p in base["coverage_points"]}
+    now, then = witness_index(document), witness_index(base)
     for point in document["coverage_points"]:
-        witnesses = active_witnesses(document, point)
+        witnesses = active_witnesses(document, point, now)
+        lost = active_witnesses(base, before[point["id"]], then) if point["id"] in before else set()
         if witnesses and point.get("uncovered"):
             point.setdefault("uncovered_history", []).append({**point.pop("uncovered"), "restored_in": adr_id})
-        elif not witnesses and point["id"] in before and active_witnesses(base, before[point["id"]]):
-            authority = _uncovering_authority(point, analysis, active_witnesses(base, before[point["id"]]))
+        elif not witnesses and lost:
+            authority = _uncovering_authority(point, analysis, lost)
             if authority:
                 point["uncovered"] = {**authority, "adr_run_id": adr_id}
 
@@ -889,12 +902,13 @@ def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], anal
 def lost_witnesses(base: dict[str, Any], document: dict[str, Any]) -> list[str]:
     """DF-03: a round may not silently leave a coverage point with no active witness."""
     before = {p["id"]: p for p in base["coverage_points"]}
+    now, then = witness_index(document), witness_index(base)
     errors = []
     for point in document["coverage_points"]:
         previous = before.get(point["id"])
-        if previous is None or point.get("uncovered") or active_witnesses(document, point):
+        if previous is None or point.get("uncovered") or active_witnesses(document, point, now):
             continue
-        lost = sorted(active_witnesses(base, previous))
+        lost = sorted(active_witnesses(base, previous, then))
         if lost:
             errors.append(
                 f"{point['id']} ({point.get('requirement_ref')}) loses its last active witness {lost} in this round. "
