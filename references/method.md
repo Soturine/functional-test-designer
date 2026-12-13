@@ -46,7 +46,30 @@ Write steps the way a good product manual does, for the person who uses the scre
 - **Side effects after the confirming action.** Observe what changed (state, balance, record, message) in a step after the one that commits it.
 - **Never invent controls.** A menu, button, message, limit or permission that no selected evidence shows becomes an unknown (`MISSING_EXECUTION_SURFACE`, `UNKNOWN_SETUP_PATH`, `MISSING_SELECTOR`) or a Question, never prose.
 - **Cite the path.** `evidence_refs` names the source and section each procedure relies on. Evidence is looked up once per section and shared by the family batch, never reread per Test Case.
-- **The oracle step observes the designed expected result.** Navigation evidence can add steps; it never changes what the test asserts.
+- **The oracle step observes the designed expected result.** Navigation evidence can add steps; it never changes what the test asserts. Credit each claim of a multi-claim case to the step that observes it (`claim_steps`); when the step proves the oracle in other words, say how in `oracle_alignment`.
+
+**Before you submit, reread each procedure as its reviewer** (your judgement; no gate checks this, and passing the gates never proves it):
+
+- every asserted change is caused by an action or a declared setup — a step that moves a copy to shelf B does not also expect shelf A to change unless something changes it;
+- the expected observation is visible on the surface the steps use, and a refusal is reached through the rule under test, not an unrelated guard (a negative case keeps one positive control when a prerequisite could fail silently);
+- a transient message is observed before navigation or reload, and the persistent state afterwards, separately;
+- a downloaded or exported file is opened and its required contents checked, not just its existence; data preservation checks identities and values, not counts alone;
+- the path is the one a user takes (menu, screen, role, configuration or interface variant the evidence shows), not a direct URL or a back-end shortcut, unless the case is about that interface;
+- concurrency is actually controlled (separate sessions, a barrier, a held request), not inferred from two tabs;
+- `restoration` says who restores state: `SELF_CLEANING` only when the cleanup undoes the case's own changes.
+
+### API and event surfaces
+
+When the selected sources describe an API (OpenAPI, AsyncAPI, GraphQL schema, proto, route code, collections):
+
+- inventory the operations from the sources and keep the approved contract apart from what the implementation does; an operation named nowhere becomes a Question, never an invented route;
+- design the same atomic families as for a screen — success, negatives, boundaries, actor/role/ownership, state transitions, pagination/filter/sort, idempotency and retry, concurrency, recovery, external dependencies — with no status code, error body or threshold the sources do not state;
+- a workflow captures the identifier from the documented response of one step and uses it in the next, reads the result back, and checks emitted events (correlation, duplicates, order) when the contract defines them; symbolic fixtures, never real credentials;
+- existing collections and API tests (Postman, Bruno, Hurl, native) are `TEST_ASSET`s: credit them only where their assertions support the claim, never by a similar name;
+- contract, fuzz, performance and security ideas without an authority stay exploratory or a Question; load cases carry `request_contract`;
+- an API contract change is maintained like any ADR: the cases whose operation, auth or state changed are listed, the others stay byte-identical.
+
+An API execution sidecar or a Bruno/Hurl/Postman/Arazzo export is not part of FTD until a consumer needs it and its lossless subset is proven (proposal FTD-API-04/06).
 
 ### One procedure for humans and automation agents
 
