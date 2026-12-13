@@ -130,7 +130,7 @@ class EffectivePublicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             copy = Path(temporary) / "copy"
             shutil.copytree(self.fixture.artifacts, copy)
-            plan = copy / self.plan_path().relative_to(self.fixture.artifacts)
+            plan = copy / self.plan_path().resolve().relative_to(self.fixture.artifacts.resolve())
             self.assertEqual(copy.resolve() / ".ftd" / "runs" / self.fixture.run_dir.name,
                              pub.run_of_plan(plan, self.fixture.run_dir.name))
 
