@@ -111,6 +111,20 @@ class WitnessTests(WitnessCase):
         self.assertEqual(set(), adr.active_witnesses(base, point))
 
 
+class AnchoredCaseTests(unittest.TestCase):
+    def test_a_case_only_anchored_to_a_claim_does_not_witness_it(self) -> None:
+        # dogfood v2.8.0: "the fifth loan is still allowed" (DERIVED) was the last witness of "a sixth
+        # loan is refused" after the acceptance case lost its mapping
+        document = {"case_states": {"A": {"state": "ACTIVE"}, "D": {"state": "ACTIVE"}, "N": {"state": "ACTIVE"}},
+                    "cases": [{"id": "A", "test_basis": "ACCEPTANCE"}, {"id": "D", "test_basis": "DERIVED"},
+                              {"id": "N", "test_basis": "DERIVED"}]}
+        self.assertEqual({"A"}, adr.active_witnesses(document, {"id": "CP-1", "target_refs": ["A", "D"]}))
+        self.assertEqual(set(), adr.active_witnesses(document, {"id": "CP-1", "target_refs": ["D"]}))
+        # a point an ADR decision created exists for the cases created for it, whatever their basis
+        self.assertEqual({"N"}, adr.active_witnesses(document, {"id": "CP-9", "target_refs": ["N"],
+                                                                "adr_decision": "ADR-DEC-001"}))
+
+
 class OracleIndexTests(WitnessCase):
     def test_a_prepended_step_moves_the_inherited_oracle_and_claim_with_it(self) -> None:
         prior = self.prior_procedure("TC-004")

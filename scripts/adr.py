@@ -859,26 +859,38 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
     return document
 
 
-def witness_index(document: dict[str, Any]) -> tuple[set[str], dict[str, set[str]]]:
-    """ACTIVE case ids and, per coverage point, the cases that reference it — built once per
-    document so witness checks stay linear in suite size."""
+# Bases whose cases observe the claim of the point they reference. A DERIVED, CHARACTERIZATION or
+# EXPLORATORY case is anchored to a claim (e.g. "the third loan is still allowed" next to "a fourth
+# is refused") without observing it, so it never counts as that claim's witness.
+OBSERVING_BASES = {None, "ACCEPTANCE", "REGRESSION", "E2E"}
+
+
+def witness_index(document: dict[str, Any]) -> tuple[set[str], dict[str, set[str]], set[str]]:
+    """ACTIVE case ids, the cases referencing each coverage point, and the cases whose basis
+    observes a claim — built once per document so witness checks stay linear in suite size."""
     active = {cid for cid, state in document["case_states"].items() if state.get("state") == "ACTIVE"}
     referencing: dict[str, set[str]] = {}
+    observing = set()
     for case in document["cases"]:
+        if case.get("test_basis") in OBSERVING_BASES:
+            observing.add(case["id"])
         for point in case.get("coverage_point_refs", []):
             referencing.setdefault(point, set()).add(case["id"])
-    return active, referencing
+    return active, referencing, observing
 
 
 def active_witnesses(document: dict[str, Any], point: dict[str, Any],
-                     index: tuple[set[str], dict[str, set[str]]] | None = None) -> set[str]:
+                     index: tuple[set[str], dict[str, set[str]], set[str]] | None = None) -> set[str]:
     """The ACTIVE Test Cases that currently witness a coverage point: its targets, plus cases
-    that reference it (a superseding CREATE) unless that case's witness was withdrawn. A
-    retired, consolidated or superseded case is never a witness."""
-    active, referencing = index or witness_index(document)
+    that reference it (a superseding CREATE) unless that case's witness was withdrawn. A retired,
+    consolidated or superseded case is never a witness, and on a requirement point neither is a case
+    that is only anchored to the claim (see OBSERVING_BASES). Every case an ADR decision created for
+    its own point witnesses it: that point exists only for those cases."""
+    active, referencing, observing = index or witness_index(document)
     targets = set(point.get("target_refs", []))
     withdrawn = {w["test_case"] for w in point.get("withdrawn_targets", [])} - targets
-    return (targets | (referencing.get(point["id"], set()) - withdrawn)) & active
+    eligible = active if point.get("adr_decision") else active & observing
+    return (targets | (referencing.get(point["id"], set()) - withdrawn)) & eligible
 
 
 def _uncovering_authority(point: dict[str, Any], analysis: dict[str, Any], lost: set[str]) -> dict[str, Any] | None:
