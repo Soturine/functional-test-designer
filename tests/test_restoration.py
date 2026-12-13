@@ -63,6 +63,20 @@ class RestorationTests(unittest.TestCase):
         self.assertEqual(1, len(warnings))
         self.assertIn("the cleanup of T1, T2 resets", warnings[0])
 
+    def test_a_read_only_case_that_observes_a_written_trace_is_flagged(self) -> None:
+        # A refused change can still write a log, audit or history entry (v2.8.0 §6.5).
+        def item(expected, restoration="READ_ONLY"):
+            return {"cleanup": [], "restoration": restoration, "evidence_refs": [], "unknowns": [],
+                    "steps": [{"step": 1, "action": "Submit the refund above the captured amount.", "expected_result": expected}]}
+        flagged = {"T1": item("The refund is refused and an audit entry REFUND_DENIED is recorded."),
+                   "T2": item("A recusa é registrada no log de auditoria.")}
+        controls = {"T3": item("The order history still shows the original order."),
+                    "T4": item("The refund is refused and an audit entry is recorded.", "EXTERNAL_STATE"),
+                    "T5": item("The refund is refused with code REFUND_EXCEEDS_CAPTURE.")}
+        warnings = [w for w in procedure_warnings({**flagged, **controls}) if w.startswith("READ_ONLY_WITH_TRACE")]
+        self.assertEqual(["READ_ONLY_WITH_TRACE: T1, T2"], [w[:len("READ_ONLY_WITH_TRACE: T1, T2")] for w in warnings])
+        self.assertNotIn("T3", warnings[0])
+
     def test_inconsistent_declarations_are_refused_with_a_repair(self) -> None:
         for strategy, cleanup, message in (
                 ("SELF_CLEANING", [], "SELF_CLEANING needs the cleanup steps"),

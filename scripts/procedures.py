@@ -709,6 +709,19 @@ SHARED_RESET = re.compile(
     r"entorno|sandbox|device|dispositivo|partner|parceiro|socio)\b", re.IGNORECASE)
 
 
+# A step that observes a trace being written: a refused change can still log, audit or append
+# history. Only a warning: whether the trace matters to the next case is the agent's judgement.
+TRACE = re.compile(r"\b(?:audit\w*|auditor\w*|logs?|history|trail|hist[oó]ric\w*|historial|bit[aá]cora|trilha)\b",
+                   re.IGNORECASE)
+WRITTEN = re.compile(r"\b(?:logged|recorded|written|created|added|appended|registrad\w*|gravad\w*|criad\w*|"
+                     r"cread\w*|añadid\w*|anotad\w*)\b", re.IGNORECASE)
+
+
+def leaves_trace(procedure: dict[str, Any]) -> bool:
+    return any(TRACE.search(text) and WRITTEN.search(text)
+               for step in procedure["steps"] for text in (step["action"], step["expected_result"] or ""))
+
+
 def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
     warnings = []
     metrics = procedure_metrics(procedures)
@@ -730,6 +743,12 @@ def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append("SHARED_RESET_AS_SELF_CLEANING: the cleanup of " + ", ".join(shared[:10]) + " resets shared "
                         "fixtures, a database or outside state, yet the case reads as self-cleaning; declare "
                         "REQUIRES_FIXTURE_RESET, ISOLATED_DATABASE or EXTERNAL_STATE unless it only undoes its own changes")
+    traced = sorted(t for t, p in procedures.items() if p.get("restoration") == "READ_ONLY" and leaves_trace(p))
+    if traced:
+        warnings.append("READ_ONLY_WITH_TRACE: " + ", ".join(traced[:10]) + " is declared READ_ONLY, yet a step observes "
+                        "a log, audit or history entry being written; a refused change can still leave a trace. Keep "
+                        "READ_ONLY only if nothing a later case reads changes; otherwise declare SELF_CLEANING, "
+                        "REQUIRES_FIXTURE_RESET or EXTERNAL_STATE")
     for test_id, procedure in procedures.items():
         for step in procedure["steps"]:
             if len(procedure["steps"]) > 1 and compressed_action(step["action"]):

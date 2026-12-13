@@ -56,7 +56,9 @@ Write steps the way a good product manual does, for the person who uses the scre
 - a downloaded or exported file is opened and its required contents checked, not just its existence; data preservation checks identities and values, not counts alone;
 - the path is the one a user takes (menu, screen, role, configuration or interface variant the evidence shows), not a direct URL or a back-end shortcut, unless the case is about that interface;
 - concurrency is actually controlled (separate sessions, a barrier, a held request), not inferred from two tabs;
-- `restoration` says who restores state: `SELF_CLEANING` only when the cleanup undoes the case's own changes.
+- `restoration` says who restores state: `SELF_CLEANING` only when the cleanup undoes the case's own changes; a refused change can still write a log, audit or history entry, so `READ_ONLY` only when nothing a later case reads changes (`READ_ONLY_WITH_TRACE` flags the doubt);
+- a passing operation within a limit does not prove the refusal beyond it, and a case only anchored to a claim does not witness it: each claim is credited to the step that observes it (`claim_steps`);
+- after a rule changes, each kept case's title, objective and expected results no longer state the old value.
 
 ### API and event surfaces
 
