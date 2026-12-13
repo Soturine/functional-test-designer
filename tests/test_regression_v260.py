@@ -35,6 +35,9 @@ INTENDED = {
     # additive counters of the typed maintenance intents
     rf"^{ROUNDS}/metrics/(corrected_cases|retraced_cases|consolidated_cases|stale_claim_exercises_removed)$": "new metrics",
     rf"^{ROUNDS}/delta/diagnostics/consolidation_proposals$": "new diagnostic",
+    # v2.8.0 DF-10 (additive): whole-suite totals labelled apart from the round's own counts
+    rf"^{ROUNDS}/metrics/effective_(active|retired|review|blocked)_cases$": "effective-suite totals",
+    rf"^{ROUNDS}/metrics/effective_uncovered_points$": "effective-suite totals",
 }
 
 

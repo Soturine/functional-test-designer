@@ -22,7 +22,8 @@ LABELS = {
         "sources": "ADR files", "read": "read", "reused": "reused", "new": "new", "changed": "changed",
         "unsupported": "unsupported", "failed": "failed", "removed": "removed from selection",
         "decisions": "Decisions", "direct": "Directly affected", "indirect": "Indirectly affected",
-        "updates": "Proposed updates", "creates": "Proposed new", "review": "Need review", "blocked": "Blocked",
+        "updates": "Proposed updates", "creates": "Proposed new", "review": "Need review (this round)", "blocked": "Blocked (this round)",
+        "effective": "Effective suite", "active": "active", "retired": "retired", "uncovered": "uncovered points",
         "superseded": "Superseded", "questions": "Questions", "findings": "Findings", "unaffected": "Unaffected",
         "statements": "ADR evidence catalog", "decision": "Decision", "relationship": "Relationship",
         "previous_rule": "Previous rule", "evidence": "Evidence", "affected": "Affected Test Cases",
@@ -39,8 +40,9 @@ LABELS = {
         "sources": "Arquivos de ADR", "read": "lidos", "reused": "reaproveitados", "new": "novos", "changed": "alterados",
         "unsupported": "não suportados", "failed": "com falha", "removed": "removidos da seleção",
         "decisions": "Decisões", "direct": "Afetados diretamente", "indirect": "Afetados indiretamente",
-        "updates": "Atualizações propostas", "creates": "Novos propostos", "review": "Precisam de revisão",
-        "blocked": "Bloqueados", "superseded": "Substituídos", "questions": "Questions", "findings": "Findings",
+        "updates": "Atualizações propostas", "creates": "Novos propostos", "review": "Precisam de revisão (nesta rodada)",
+        "effective": "Suíte efetiva", "active": "ativos", "retired": "retirados", "uncovered": "pontos sem cobertura",
+        "blocked": "Bloqueados (nesta rodada)", "superseded": "Substituídos", "questions": "Questions", "findings": "Findings",
         "unaffected": "Não afetados", "statements": "Catálogo de evidências do ADR", "decision": "Decisão",
         "relationship": "Relação", "previous_rule": "Regra anterior", "evidence": "Evidência",
         "affected": "Test Cases afetados", "action": "Ação do ADR", "impact": "Impacto", "status": "Status de execução",
@@ -56,8 +58,9 @@ LABELS = {
         "sources": "Archivos de ADR", "read": "leídos", "reused": "reutilizados", "new": "nuevos", "changed": "modificados",
         "unsupported": "no soportados", "failed": "con error", "removed": "quitados de la selección",
         "decisions": "Decisiones", "direct": "Afectados directamente", "indirect": "Afectados indirectamente",
-        "updates": "Actualizaciones propuestas", "creates": "Nuevos propuestos", "review": "Requieren revisión",
-        "blocked": "Bloqueados", "superseded": "Reemplazados", "questions": "Questions", "findings": "Findings",
+        "updates": "Actualizaciones propuestas", "creates": "Nuevos propuestos", "review": "Requieren revisión (en esta ronda)",
+        "effective": "Suite efectiva", "active": "activos", "retired": "retirados", "uncovered": "puntos sin cobertura",
+        "blocked": "Bloqueados (en esta ronda)", "superseded": "Reemplazados", "questions": "Questions", "findings": "Findings",
         "unaffected": "No afectados", "statements": "Catálogo de evidencias del ADR", "decision": "Decisión",
         "relationship": "Relación", "previous_rule": "Regla anterior", "evidence": "Evidencia",
         "affected": "Test Cases afectados", "action": "Acción del ADR", "impact": "Impacto",
@@ -180,12 +183,26 @@ def _sources_line(view: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def _effective_line(view: dict[str, Any]) -> str:
+    """DF-10: the whole suite after the round, kept apart from the round's own counts."""
+    m, l = view["metrics"], view["labels"]
+    if "effective_active_cases" not in m:  # a round sealed before v2.8.0
+        return ""
+    parts = [f"{m['effective_active_cases']} {l['active']}", f"{m['effective_retired_cases']} {l['retired']}",
+             f"{m['effective_review_cases']} {l['review'].split(' (')[0].lower()}",
+             f"{m['effective_blocked_cases']} {l['blocked'].split(' (')[0].lower()}"]
+    if m["effective_uncovered_points"]:
+        parts.append(f"{m['effective_uncovered_points']} {l['uncovered']}")
+    return f"{l['effective']}: " + " · ".join(parts)
+
+
 def summary_markdown(view: dict[str, Any]) -> str:
     l, lineage = view["labels"], view["lineage"]
     lines = [f"# {l['title']} — {lineage['adr_run_id']}", "",
              f"- {l['baseline']}: {lineage['parent_run_id']}",
              f"- {l['previous']}: {lineage['previous_adr_id'] or lineage['parent_run_id']}",
-             f"- {l['sources']}: {_sources_line(view)}", "",
+             f"- {l['sources']}: {_sources_line(view)}",
+             *([f"- {_effective_line(view)}"] if _effective_line(view) else []), "",
              "| | |", "| --- | --- |", *(f"| {name} | {value} |" for name, value in _headline(view)), "",
              f"## {l['decisions']}", ""]
     for decision in view["decisions"]:
@@ -297,6 +314,7 @@ def report_html(view: dict[str, Any]) -> str:
 <p class="muted">{_e(l['baseline'])}: {_e(lineage['parent_run_id'])} · {_e(l['previous'])}: {_e(lineage['previous_adr_id'] or lineage['parent_run_id'])}
  · {_e(l['lineage'])}: {_e(' → '.join([lineage['parent_run_id'], *lineage['rounds']]))}</p>
 <p>{_e(l['sources'])}: {_e(_sources_line(view))}</p>
+{f"<p>{_e(_effective_line(view))}</p>" if _effective_line(view) else ""}
 <div class="cards">{cards}</div>
 <h2>{_e(l['decisions'])}</h2>{''.join(decisions) or none}
 <h2>{_e(l['affected'])}</h2><div class="scroll"><table><tr><th>ID</th><th></th><th>{_e(l['action'])}</th><th>{_e(l['impact'])}</th>

@@ -1109,6 +1109,8 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
     statuses = {cid: case["status"] for cid, case in built["cases"].items()}
     previous = {c["id"]: case_digest(c) for c in base["cases"]}
     unaffected = [cid for cid in previous if cid not in affected]
+    now = {c["id"]: c for c in document["cases"]}
+    active = [now[cid] for cid, s in document["case_states"].items() if s.get("state") == "ACTIVE" and cid in now]
     count = lambda name: sum(e["disposition"] == name for e in entries)  # noqa: E731
     return {
         "adr_files_total": sum(e["disposition"] != "SOURCE_REMOVED_FROM_SELECTION" for e in entries),
@@ -1126,8 +1128,7 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "review_cases": sum(s == "NEEDS_REVIEW" for s in statuses.values()),
         "blocked_cases": sum(str(s).startswith("BLOCKED") for s in statuses.values()),
         "unaffected_cases": len(unaffected),
-        "unaffected_cases_changed": sum(case_digest(next(c for c in document["cases"] if c["id"] == cid)) != previous[cid]
-                                        for cid in unaffected),
+        "unaffected_cases_changed": sum(case_digest(now[cid]) != previous[cid] for cid in unaffected),
         "corrected_cases": actions.count("CORRECT"), "retraced_cases": actions.count("RETRACE"),
         "consolidated_cases": actions.count("CONSOLIDATE"),
         "stale_claim_exercises_removed": sum(item["result"] in {"STALE_REMOVED", "NO_LONGER_EXERCISED"}
@@ -1138,6 +1139,12 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "questions_created": len(analysis["questions"]), "findings_created": len(analysis["findings"]),
         "questions_resolved_by_adr": sum(d["disposition"] == "RESOLVED_BY_ADR" for d in analysis["question_dispositions"]),
         "azure_delta_test_cases": len(delta["test_cases"]), "live_azure_calls": 0,
+        # DF-10: the counts above describe this round's cases; these describe the whole effective suite
+        "effective_active_cases": len(active),
+        "effective_retired_cases": len(document["case_states"]) - len(active),
+        "effective_review_cases": sum(c["status"] == "NEEDS_REVIEW" for c in active),
+        "effective_blocked_cases": sum(str(c["status"]).startswith("BLOCKED") for c in active),
+        "effective_uncovered_points": sum(bool(p.get("uncovered")) for p in document["coverage_points"]),
     }
 
 

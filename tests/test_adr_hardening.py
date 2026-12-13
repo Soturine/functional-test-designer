@@ -81,6 +81,15 @@ class WitnessTests(WitnessCase):
         self.assertEqual([], point["target_refs"])
         self.assertEqual("AWAITING_QUESTION", point["uncovered"]["reason"])
         self.assertEqual(1, len(point["uncovered"]["question_refs"]))
+        # DF-10: the round's counts and the whole suite's totals are labelled apart
+        out = self.run.artifacts / "output" / "adr" / adr.current_adr(self.run.run_dir)
+        import json
+        metrics = json.loads((out / "adr-analysis.json").read_text(encoding="utf-8"))["metrics"]
+        active = [c for c, s in document["case_states"].items() if s["state"] == "ACTIVE"]
+        self.assertEqual((len(active), 1), (metrics["effective_active_cases"], metrics["effective_uncovered_points"]))
+        summary = (out / "adr-summary.md").read_text(encoding="utf-8")
+        self.assertIn(f"Effective suite: {len(active)} active", summary)
+        self.assertIn("1 uncovered points", summary)
 
     def test_a_retired_duplicate_hands_its_coverage_to_the_survivor(self) -> None:
         # end to end in ConsolidationTests; here the witness rule itself
