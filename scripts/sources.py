@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
-from common import detect_language, file_digest, normalize, normalize_identifier
+from common import detect_language, file_digest, normalize, normalize_identifier, write_text_atomic
 
 
 IGNORED_DIRECTORIES = {
@@ -306,9 +306,8 @@ def _extract(path: Path, digest: str, text_cache: Path | None) -> tuple[str | No
         return entry["text"], entry["status"], entry["reason"], entry.get("meta") or {}
     text, status, reason, meta = _read(path)
     if cached and status == "READ":
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        cached.write_text(json.dumps({"text": text, "status": status, "reason": reason, "meta": meta}),
-                          encoding="utf-8")
+        # shared by every run of the root: never leave half an entry for the next run to read
+        write_text_atomic(cached, json.dumps({"text": text, "status": status, "reason": reason, "meta": meta}))
     return text, status, reason, meta
 
 

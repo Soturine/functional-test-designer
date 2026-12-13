@@ -58,14 +58,14 @@ def read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def write_text_atomic(path: Path, value: str) -> None:
+def write_text_atomic(path: Path, value: str, newline: str | None = None) -> None:
     """Write UTF-8 text by replacing the directory entry: an interrupted write never leaves half
     a file, and a destination that is a hard link shared with another tree (a `cp -l` copy of an
     artifact root) is detached instead of written through."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(value, encoding="utf-8")
+    temporary.write_text(value, encoding="utf-8", newline=newline)
     temporary.replace(path)
 
 

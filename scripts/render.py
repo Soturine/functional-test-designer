@@ -19,6 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from common import write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
 
@@ -419,8 +420,7 @@ def render_markdown(output_dir: Path) -> list[Path]:
         if markdown_dir.resolve() not in destination.parents:
             raise ValueError(f"Markdown path escapes test-cases-md: {entry['markdown_file']}")
         family = families.get((case.get("scenario_refs") or [""])[0])
-        with destination.open("w", encoding="utf-8", newline="\n") as handle:
-            handle.write(render_case_markdown(case, entry["file"], labels, requirements, family))
+        write_text_atomic(destination, render_case_markdown(case, entry["file"], labels, requirements, family), "\n")
         rendered.append(destination)
     for stale in markdown_dir.glob("*.md"):
         if stale.resolve() not in rendered:
@@ -1694,8 +1694,7 @@ applyFilters();
 </html>
 """
     destination = Path(destination).resolve() if destination else output_dir / "report.html"
-    with destination.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(report)
+    write_text_atomic(destination, report, "\n")
     return destination
 
 

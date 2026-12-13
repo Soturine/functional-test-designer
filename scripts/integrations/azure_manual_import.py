@@ -12,10 +12,13 @@ identity (`ftd-key:` tag, then the FTD_METADATA_V1 export key) — never by titl
 from __future__ import annotations
 
 import csv
+import io
+import json
 import re
 from pathlib import Path
 from typing import Any
 
+from common import write_text_atomic
 from integrations.azure_devops import map_test_case, work_item_fields
 
 # Azure's nine required import columns, then the mapped fields FTD also fills.
@@ -263,11 +266,11 @@ def _slug(text: str) -> str:
 
 
 def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns, lineterminator="\r\n")
-        writer.writeheader()
-        writer.writerows(rows)
+    handle = io.StringIO(newline="")
+    writer = csv.DictWriter(handle, fieldnames=columns, lineterminator="\r\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    write_text_atomic(path, handle.getvalue(), newline="")
 
 
 def _clear(destination: Path) -> None:
@@ -280,7 +283,6 @@ def _clear(destination: Path) -> None:
 
 
 def write_manual_import(package: dict[str, Any], destination: Path, plan: dict[str, Any]) -> dict[str, Any]:
-    import json
     destination = Path(destination)
     _clear(destination)
     options = plan["options"]
@@ -316,10 +318,10 @@ def write_manual_import(package: dict[str, Any], destination: Path, plan: dict[s
         _write_csv(destination / SECONDARY_FILE, ("FTD ID", "FTD Key", "Azure ID", "Title", "Primary Suite", "Additional Suite"),
                    secondary)
         files.append(SECONDARY_FILE)
-    (destination / "suite-order.md").write_text(suite_order_markdown(package["suites"]), encoding="utf-8")
+    write_text_atomic(destination / "suite-order.md", suite_order_markdown(package["suites"]))
     plan["files"] = [*files, "suite-order.md", "manual-import-summary.md"]
-    (destination / "manual-import-plan.json").write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    (destination / "manual-import-summary.md").write_text(summary_markdown(plan), encoding="utf-8")
+    write_text_atomic(destination / "manual-import-plan.json", json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
+    write_text_atomic(destination / "manual-import-summary.md", summary_markdown(plan))
     return {"manual_import_dir": str(destination), "files": plan["files"], **plan["summary"], "mode": plan["mode"]}
 
 

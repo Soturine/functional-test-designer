@@ -738,7 +738,7 @@ def finalize_challenge(
     write_json(challenge_dir / "challenge-cases.json", {"cases": result["cases"]})
     write_json(challenge_dir / "seed-dispositions.json", {"seed_dispositions": result["seed_dispositions"]})
     plan = render_manual_plan(canonical, result["cases"])
-    (challenge_dir / "challenge-plan.md").write_text(plan, encoding="utf-8")
+    write_text_atomic(challenge_dir / "challenge-plan.md", plan)
     files = ["challenge-cases.json", "seed-dispositions.json", "challenge-plan.md"]
     # Marked FINALIZED before the (optional) Azure package build, which reads this
     # challenge run's own finalized state back from disk like any other consumer would.
