@@ -714,7 +714,19 @@ def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> di
     write_json(round_dir / "procedures.result.json", result)
     _set_status(round_dir, lineage, "PROCEDURES_READY", procedures_at=now())
     return {"adr_run_id": adr_id, "status": "PROCEDURES_READY", "cases": sorted(result["cases"]),
-            "statuses": {cid: case["status"] for cid, case in result["cases"].items()}, "next": "finalize"}
+            "statuses": {cid: case["status"] for cid, case in result["cases"].items()}, "next": "finalize",
+            "warnings": dropped_claims(result)}
+
+
+def dropped_claims(built: dict[str, Any]) -> list[str]:
+    """A claim mapping dropped because its observing step changed and nobody revalidated it. The
+    point may keep another witness, so this is not an error, but the case stops being credited
+    for the claim: say so while the round can still be redone, never silently."""
+    return [f"CLAIM_MAPPING_DROPPED: {cid} no longer credits {item['claim']} - its observing step changed and the "
+            "analysis did not revalidate it; if the updated step still observes the claim, start the round again "
+            "with claim_exercises STILL_EXERCISED and that step (or NO_LONGER_EXERCISED with the reason)"
+            for cid, notes in sorted((built.get("traceability") or {}).items())
+            for item in notes.get("claim_exercises", []) if item["result"] == "STALE_REMOVED"]
 
 
 # --- finalize --------------------------------------------------------------------------
@@ -1087,7 +1099,8 @@ def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
         raise AdrError("the parent canonical run changed during ADR finalize")
     mark_current_adr(run_dir, adr_id, document)
     return {"adr_run_id": adr_id, "status": "FINALIZED", "effective_digest": document["effective_digest"],
-            "outputs": outputs, "metrics": metrics, "live_azure_calls": 0, "azure_writes": 0}
+            "outputs": outputs, "metrics": metrics, "live_azure_calls": 0, "azure_writes": 0,
+            "warnings": dropped_claims(built)}
 
 
 def _complete_pointer(run_dir: Path, adr_id: str) -> dict[str, Any]:

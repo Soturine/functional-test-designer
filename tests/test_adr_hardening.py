@@ -63,6 +63,15 @@ class WitnessTests(WitnessCase):
         self.assertEqual(tree, {p: file_digest(p) for p in self.run.artifacts.rglob("*")
                                 if p.is_file() and "adr" not in p.parts})
 
+    def test_a_dropped_mapping_is_announced_when_procedures_are_submitted(self) -> None:
+        # dogfood v2.8.0: a changed observing step silently stopped crediting the claim when another
+        # case still witnessed the point; the round now says so while it can still be redone
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correction())
+        result = adr.submit_procedures(self.run.run_dir, adr_id, self.reworded())
+        self.assertEqual(1, len(result["warnings"]))
+        self.assertTrue(result["warnings"][0].startswith("CLAIM_MAPPING_DROPPED: TC-004 no longer credits CLAIM-004"))
+
     def test_an_explicit_revalidation_keeps_the_witness(self) -> None:
         payload = self.correction(claim_exercises=[{"claim": "CLAIM-004", "disposition": "STILL_EXERCISED", "step": 2}])
         document = self.effective(self.finalize(payload, self.reworded()))

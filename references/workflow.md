@@ -187,6 +187,7 @@ python scripts/challenge.py verify --run <run> --challenge-id <id>
 - Finalize refuses, with a repair message, (v2.8.0):
   - a coverage point left without an active witness. Keep the claim with `claim_exercises` STILL_EXERCISED and the observing step, cover it with another case, raise a Question naming the requirement and the case, or cite the APPROVED decision that removes the rule. A point left uncovered while a Question is open must be restored, or its rule removed by an APPROVED decision, in the round that resolves that Question; a later UPDATE / CORRECT restores a withdrawn claim with `claim_exercises` STILL_EXERCISED and the step that observes it again;
   - an E2E journey whose component procedure changed when the journey is not listed in the round (give it UPDATE / CORRECT, or REVIEW_ONLY / AFFECTED_NO_CHANGE with `stage_reviews`: one `{component, journey_step, reason}` per changed component, naming the journey step whose trigger and observation still hold).
+- When a defining action changes the step that observed a claim and the analysis does not revalidate it, the mapping is dropped and `submit-procedures` / `finalize` warn `CLAIM_MAPPING_DROPPED`; revalidate with `claim_exercises` if the new step still observes the claim.
 - A procedure `patch` may set `oracle_step` and `restoration`. When it replaces `steps`, give `oracle_step` unless the previous observing step is kept word for word.
 
 ## Output selection
