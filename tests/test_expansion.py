@@ -327,6 +327,46 @@ class OppositeOutcomeCoverageTests(unittest.TestCase):
         self.assertIn("expected_polarity", " ".join(caught.exception.errors))
 
 
+class CoverageAlignmentTests(unittest.TestCase):
+    """v2.8.0: word overlap is a first signal, not the judgement. A correct coverage claim worded
+    differently from its covering test is accepted when the agent states how the covering test's
+    expected result observes the candidate's, naming both; it is surfaced for the reviewer. A
+    generic statement connects nothing, and no statement excuses an opposite outcome."""
+
+    REWORDED = "EMAIL_NEW appears in the people list of the account labelled Member"
+
+    def submit(self, expected, alignment=None):
+        def change(pack):
+            entry = candidate(pack, "STATE_TRANSITION", "S1")
+            entry["intent"]["expected"] = expected
+            if alignment is not None:
+                entry["coverage_alignment"] = alignment
+        run = PackRun("saas-accounts", change)
+        self.addCleanup(run.close)
+        run.through("design")
+        return run
+
+    def test_a_different_wording_alone_is_refused_with_the_way_out(self) -> None:
+        with self.assertRaisesRegex(StageError, r"S1 is not semantically covered .*coverage_alignment"):
+            self.submit(self.REWORDED).submit("expansion")
+
+    def test_a_grounded_statement_credits_the_coverage_and_is_surfaced(self) -> None:
+        statement = "joining the account with the Member role is what puts EMAIL_NEW in its people list as Member"
+        result = self.submit(self.REWORDED, statement).submit("expansion")
+        self.assertTrue(result["recorded"])
+        self.assertTrue(any(w.startswith("COVERAGE_ALIGNED_BY_AGENT: STATE_TRANSITION candidate S1") for w in result["warnings"]))
+
+    def test_a_generic_statement_is_not_evidence(self) -> None:
+        with self.assertRaisesRegex(StageError, "S1 is not semantically covered"):
+            self.submit(self.REWORDED, "the existing test already covers this scenario completely").submit("expansion")
+
+    def test_no_statement_excuses_the_opposite_outcome(self) -> None:
+        statement = "the user joins the account with the Member role, so the Member role check is the same"
+        with self.assertRaises(StageError) as caught:
+            self.submit("The user does not join the account with the Member role.", statement).submit("expansion")
+        self.assertIn("expected_polarity", " ".join(caught.exception.errors))
+
+
 class ExternalSeedIdentityTests(GuidanceAccountabilityTests):
     """A seed handed over by another tool (a PBD handoff 1.1 puts the canonical criterion id at the
     start of the seed) is published verbatim, so the other tool can join its ids back by exact token.

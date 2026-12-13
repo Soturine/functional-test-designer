@@ -941,7 +941,7 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
         "checklists": expanded["checklists"], "journeys": expanded["journeys"],
         "test_asset_challenge": expanded["test_asset_challenge"],
         "merge_detector": {k: v for k, v in merge.items() if k != "candidates"},
-        "warnings": [*design["warnings"], *_result(run_dir, "procedures")["warnings"]],
+        "warnings": [*design["warnings"], *expanded.get("warnings", []), *_result(run_dir, "procedures")["warnings"]],
     }
     if reconciliation.get("reading_policy"):
         diagnostics["source_reading"] = {

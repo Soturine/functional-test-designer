@@ -13,7 +13,8 @@ import json
 import re
 from typing import Any
 
-from common import text, StageError, jaccard, negated, normalize, normalize_identifier, similarity
+from common import (text, StageError, grounded_alignment, jaccard, negated, normalize, normalize_identifier,
+                    similarity)
 from design import (
     check_locale, mechanical_templates, traceability, unknown_keys, validate_questions_and_findings,
     validate_test_intent,
@@ -169,6 +170,7 @@ def _resolve_test(ref: str, tests_by_ref: dict[str, dict[str, Any]]) -> dict[str
 
 def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     errors = unknown_keys(payload, EXPANSION_KEYS, "expansion")
+    warnings: list[str] = []
     locale = context["locale"]
     context = {**context, "authority": {normalize_identifier(e["identifier"]): e for e in context["authority_index"]}}
     design = context["design"]
@@ -394,7 +396,8 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
             record["covered_by"] = covered
             if not covered:
                 errors.append(f"{label} is ALREADY_COVERED_BY without covered_by")
-            pending_coverage.append((label, {"intent": record["intent"]}, covered, record))
+            pending_coverage.append((label, {"intent": record["intent"], "coverage_alignment": item.get("coverage_alignment")},
+                                     covered, record))
         elif disposition in {"PROMOTE_DERIVED", "PROMOTE_CHARACTERIZATION"}:
             raw = dict(item.get("test") or {})
             basis = "DERIVED" if disposition == "PROMOTE_DERIVED" else "CHARACTERIZATION"
@@ -443,10 +446,28 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
         best = max(results, key=lambda value: sum(value["scores"].values()))
         entry["alignment"] = best
         if not any(result["aligned"] for result in results):
-            errors.append(
-                f"{label} is not semantically covered by {covered}: "
-                f"misaligned {best['misaligned_fields']} (scores {best['scores']})"
+            # Word overlap is a first signal, not the judgement: a correct coverage claim may word the
+            # same outcome differently. The agent may then state how the covering test's oracle
+            # observes the candidate's; a statement that connects both outcomes is kept, surfaced and
+            # left to the reviewer. Opposite polarity is never excused.
+            justified = _text(raw.get("coverage_alignment"))
+            grounded = justified and any(
+                "expected_polarity" not in result["misaligned_fields"]
+                and grounded_alignment(justified, intent.get("expected"), target.get("expected"))
+                for result, target in zip(results, targets)
             )
+            if grounded:
+                entry["coverage_alignment"] = justified
+                warnings.append(
+                    f"COVERAGE_ALIGNED_BY_AGENT: {label} is credited to {covered} on the agent's statement "
+                    f"{justified!r} (word overlap misaligned {best['misaligned_fields']}); the reviewer judges it")
+            else:
+                errors.append(
+                    f"{label} is not semantically covered by {covered}: "
+                    f"misaligned {best['misaligned_fields']} (scores {best['scores']}); if the covering test "
+                    "does observe it in other words, state in coverage_alignment how its expected result "
+                    "observes the candidate's (naming both)"
+                )
         if any(_copied(intent, target) for target in targets):
             errors.append(
                 f"{label} intent repeats the target test word for word; describe the scenario actually "
@@ -527,6 +548,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
         "checklists": reviews, "test_asset_challenge": challenge, "journeys": journeys,
         "guidance_dispositions": guidance,
         "unknown_family_titles": sorted({normalize(t["family"]) for t in tests} - families),
+        **({"warnings": warnings} if warnings else {}),
     }
 
 

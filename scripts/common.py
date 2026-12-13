@@ -237,6 +237,16 @@ def negated(text: Any) -> bool:
     return sum(word in _NEGATION_WORDS for word in normalize(text).split()) % 2 == 1
 
 
+def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:
+    """An agent's alignment statement (oracle_alignment, coverage_alignment) is evidence only when
+    it connects the two sides: it names something on each side (what a step shows and what the
+    oracle requires; what a candidate expects and what the covering test expects). A generic
+    sentence ("this step proves the expected result") connects nothing; whether the connection is
+    true is the reviewer's judgement."""
+    said = content_tokens(alignment)
+    return len(alignment.split()) >= 6 and bool(said & content_tokens(observed)) and bool(said & content_tokens(expected))
+
+
 def similarity(left: Any, right: Any) -> float:
     """Containment similarity: shared meaningful tokens over the smaller token set."""
     a, b = content_tokens(left), content_tokens(right)

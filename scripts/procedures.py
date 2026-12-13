@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from common import text, StageError, content_tokens, jaccard, negated, normalize, similarity
+from common import text, StageError, grounded_alignment, jaccard, negated, normalize, similarity
 from design import check_locale, unknown_keys
 
 
@@ -155,14 +155,6 @@ def check_restoration(raw: Any, cleanup: list[str], label: str, errors: list[str
 
 
 OPPOSITE_WORDING_OVERLAP = 0.8  # as in expansion: near-identical wording, so polarity decides
-
-
-def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:
-    """An oracle_alignment is evidence only when it connects the two sides: it names something the
-    step shows and something the designed oracle requires. A generic sentence ("this step proves the
-    expected result") connects nothing; whether the connection is true is the reviewer's judgement."""
-    said = content_tokens(alignment)
-    return len(alignment.split()) >= 6 and bool(said & content_tokens(observed)) and bool(said & content_tokens(expected))
 
 
 def check_claim_steps(raw: Any, test: dict[str, Any], steps: int, label: str, errors: list[str]) -> dict[str, int]:
