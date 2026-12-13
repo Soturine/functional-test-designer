@@ -114,6 +114,24 @@ ALIGNMENTS = [
 ]
 
 
+# Two observable outcomes joined in one claim, in each language, and single outcomes that are not.
+COMPOUND = ["The copy is marked as lost and a replacement fee is created.",
+            "A cópia é marcada como perdida e uma multa de reposição é criada.",
+            "The order is cancelled and a notification is sent to the customer."]
+SINGLE = ["The copy is marked as lost.", "A cópia é marcada como perdida.", "The order is cancelled."]
+
+
+class CompoundClaimTests(unittest.TestCase):
+    def test_both_languages_see_two_outcomes_and_no_more(self) -> None:
+        from design import compound_signals
+        for text in COMPOUND:
+            with self.subTest(text=text):
+                self.assertIn("MULTIPLE_OBSERVABLE_OUTCOMES", compound_signals(text))
+        for text in SINGLE:
+            with self.subTest(text=text):
+                self.assertEqual([], compound_signals(text))
+
+
 class JustificationTests(unittest.TestCase):
     def test_a_near_identical_opposite_observation_is_a_contradiction(self) -> None:
         for designed, observed in CONTRADICTIONS:

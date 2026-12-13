@@ -72,8 +72,8 @@ _PT_ENDING = (
 )
 OBSERVABLE_VERB = re.compile(
     r"\b(?:(?:show|display|search|filter|record|create|change|decrease|update|block|prevent|"
-    r"return|persist|send|receive|release|complete|finali[sz]e|reverse|cancel|notify|generate|"
-    r"remove)\w*|(?:exib|mostr|busc|pesquis|filtr|registr|cri|alter|reduz|atualiz|bloque|imped|"
+    r"return|persist|send|sent(?!\w)|receive|release|complete|finali[sz]e|reverse|cancel|notify|generate|"
+    r"remove|mark)\w*|(?:exib|mostr|busc|pesquis|filtr|registr|cri|alter|reduz|atualiz|bloque|imped|"
     r"retorn|persist|envi|receb|liber|conclu|finaliz|revert|cancel|notific|ger|remov|mud|marc)"
     + _PT_ENDING + r")",
     re.IGNORECASE,
