@@ -42,7 +42,7 @@ PROCEDURE_KEYS = {"procedures"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
-    "request_contract", "restoration", "claim_steps",
+    "request_contract", "restoration", "claim_steps", "oracle_alignment",
 }
 # How a case can be executed beyond its default surface (e.g. the same flow through a real
 # device); used to place the one Test Case in more execution views, never to clone it.
@@ -112,7 +112,12 @@ def malformed_prose(text: str) -> bool:
         return False
     if TRUNCATED.search(text):
         return True
+    text = _INTERVAL.sub(" ", _INCH.sub(" ", text))  # [1, 10) and 5" are notation, not unbalanced prose
     return any(text.count(a) != text.count(b) for a, b in ("()", "[]", "{}")) or text.count('"') % 2 == 1
+
+
+_INTERVAL = re.compile(r"[\[(]\s*-?\d+(?:[.,]\d+)?\s*[,;]\s*-?\d+(?:[.,]\d+)?\s*[\])]")
+_INCH = re.compile(r"(?<=\d)\"(?=\s|$|[.,;])")
 
 
 # A step performed on behalf of a fixture actor ("As USER_A, ...", "Como USER_A, ...").
@@ -518,14 +523,20 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             if compressed_action(action):
                 errors.append(f"{label} compresses a multi-action flow into one step: {action!r}")
         oracle_step = int(item.get("oracle_step") or len(normalized_steps) or 1)
+        alignment = _text(item.get("oracle_alignment"))
         if test["basis"] in {"ACCEPTANCE", "DERIVED", "CHARACTERIZATION"} and normalized_steps and not missing_oracle:
             if not 1 <= oracle_step <= len(normalized_steps):
                 errors.append(f"{label} oracle_step {oracle_step} is outside the procedure")
             else:
                 observed = normalized_steps[oracle_step - 1]["expected_result"] or ""
-                if similarity(observed, test["expected"]) < 0.4:
+                # Word overlap is only a first signal: a concrete observation may share no word with
+                # the designed oracle (an HTTP code, "exactly one reading"). The agent then states how
+                # the step proves the oracle; the runtime keeps and surfaces that statement.
+                if similarity(observed, test["expected"]) < 0.4 and len(alignment.split()) < 6:
                     errors.append(
-                        f"{label} step {oracle_step} does not observe the designed oracle {test['expected']!r}"
+                        f"{label} step {oracle_step} does not observe the designed oracle {test['expected']!r}; "
+                        "observe it, point oracle_step at the step that does, or state in oracle_alignment how this "
+                        "step's result proves it"
                     )
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))
                         if not FIXTURE_SHAPE.search(value) and value not in observed and value.strip('"“”') not in observed]
@@ -570,6 +581,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             "automation_tool_hint": hint, **classification,
             "execution_variants": variants, "request_contract": contract,
             **({"claim_steps": claim_steps} if claim_steps else {}),
+            **({"oracle_alignment": alignment} if alignment else {}),
         }
         if missing_oracle and not any(u["question"] for u in unknowns if u["kind"] == "MISSING_ORACLE"):
             errors.append(f"{label} MISSING_ORACLE requires the Question that asks for the oracle")
@@ -696,6 +708,10 @@ def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
     if implicit:
         warnings.append("RESTORATION_IMPLICIT: cleanup without a declared restoration is read as SELF_CLEANING for "
                         f"{', '.join(implicit[:10])}; declare restoration when the cleanup is a shared reset")
+    aligned = sorted(t for t, p in procedures.items() if p.get("oracle_alignment"))
+    if aligned:
+        warnings.append("ORACLE_ALIGNED_BY_AGENT: the oracle step of " + ", ".join(aligned[:10]) + " shares few words "
+                        "with the designed oracle; the stated oracle_alignment is the reviewer's evidence")
     shared = sorted(t for t, p in procedures.items() if p.get("restoration") in {None, "SELF_CLEANING"}
                     and any(SHARED_RESET.search(line) for line in p["cleanup"]))
     if shared:

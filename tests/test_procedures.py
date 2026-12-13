@@ -82,6 +82,28 @@ class ProcedureStageTests(unittest.TestCase):
         with self.assertRaisesRegex(StageError, "does not observe the designed oracle"):
             run.submit("procedures")
 
+    def test_a_concrete_observation_with_other_words_is_kept_with_its_stated_alignment(self) -> None:
+        # v2.8.0 heuristic audit: overlap below 0.4 rejected valid concrete oracles (an HTTP code,
+        # a counted row). The agent may state how the step proves the oracle; it is kept and warned.
+        def concrete(pack, alignment=None):
+            item = procedure(pack, "T3")
+            item["steps"][-1]["expected_result"] = "EMAIL_NEW now sees the team dashboard with its collaborator badge."
+            if alignment:
+                item["oracle_alignment"] = alignment
+        run = self.reach_procedures("saas-accounts", concrete)
+        with self.assertRaisesRegex(StageError, "state in oracle_alignment how this step's result proves it"):
+            run.submit("procedures")
+        reason = "the collaborator badge on the team dashboard is shown only to users who joined with the Member role"
+        run = self.reach_procedures("saas-accounts", lambda pack: concrete(pack, reason))
+        result = run.submit("procedures")
+        self.assertTrue(any(w.startswith("ORACLE_ALIGNED_BY_AGENT") and "TC-003" in w for w in result["warnings"]))
+
+    def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
+        from procedures import malformed_prose
+        self.assertFalse(malformed_prose("Values in the range [1, 10) are accepted."))
+        self.assertFalse(malformed_prose("The 5\" display shows the total."))
+        self.assertTrue(malformed_prose("The list shows ORDER_A (and ORDER_B."))
+
     def test_every_test_case_needs_a_procedure(self) -> None:
         def drop(pack):
             pack["stages"]["procedures"]["procedures"].pop()

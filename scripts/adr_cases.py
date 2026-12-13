@@ -27,7 +27,7 @@ QUOTED = re.compile(r"\"([^\"]{2,})\"|“([^”]{2,})”")
 DEFINES = {"UPDATE", "CREATE", "CORRECT"}
 PATCHABLE = ("preconditions", "test_data", "steps", "postconditions", "cleanup", "notes", "unknowns", "evidence_refs",
              "single_step_reason", "automation", "execution_variants", "request_contract", "oracle_step",
-             "restoration")
+             "restoration", "oracle_alignment", "claim_steps")
 TRACE_FIELDS = ("requirement_refs", "source_identifiers", "tags", "question_refs", "finding_refs", "source_refs")
 DEFINITION_FIELDS = ("title", "objective", "status", "priority", "type", "requirement_refs", "preconditions",
                      "test_data", "steps", "postconditions", "cleanup", "state_contract", "restoration", "automation_suitability",
@@ -74,6 +74,10 @@ def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], contex
             errors.append(f"procedure for {ref} patch may change only {list(PATCHABLE)} (got {unknown or sorted(set(item) - {'test', 'patch'})})")
             continue
         result = {**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref}
+        if "steps" in patch:  # statements about the old steps never describe new ones
+            for stale in ("oracle_alignment", "claim_steps"):
+                if stale not in patch:
+                    result.pop(stale, None)
         if "steps" in patch and "oracle_step" not in patch:
             # DF-18: an inherited oracle index is only kept when it still names the same observation.
             old_steps, new_steps = prior.get("steps", []), result.get("steps") or []

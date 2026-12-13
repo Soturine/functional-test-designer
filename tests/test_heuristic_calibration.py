@@ -1,0 +1,88 @@
+"""v2.8.0 heuristic audit: a labelled synthetic set (English, Portuguese, Spanish) of valid and
+defective step text. The lexical checks may miss a defect (the agent judges semantics), but a
+check that refuses outright must not refuse a valid, concrete step. Overlap with the designed
+oracle is only a first signal: valid concrete observations below it are recovered with an
+explicit oracle_alignment, so here it is measured, not asserted to be perfect."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from common import similarity  # noqa: E402
+from procedures import compressed_action, hidden_subtest, malformed_prose, semantically_empty  # noqa: E402
+
+VALID_ACTIONS = [
+    "Open the invitation link as EMAIL_NEW and accept it.",
+    "Submit a refund of 150.00 for PAYMENT_CAPTURED_100.",
+    "Scan the label of PALLET_A with the handheld reader.",
+    "Confirm the dialog \"Delete user?\" by clicking Delete.",
+    "Search for ORDER_A by its number in the search box.",
+    "Read the value shown in the Total field.",
+    "Move PALLET_A to SLOT_B using the drag handle.",
+    "Envie o formulário com o e-mail EMAIL_VALIDO preenchido.",
+    "Seleccione PAGO_A en el listado de pagos pendientes.",
+]
+COMPRESSED = [
+    "Select the order, then confirm the cancellation.",
+    "Log in as USER_A, open Settings, choose Security, enable 2FA and save.",
+    "Acesse a tela, em seguida filtre por status e exporte o resultado.",
+]
+EMPTY = ["An observable result on the affected resource.", "The system behaves as expected.",
+         "O sistema apresenta o resultado esperado.", "The data is correct.", "The state is valid."]
+CONCRETE = ["The status changes to Shipped.", "The record is deleted.", "A mensagem de erro é exibida.",
+            "The response is 200.", "The result appears in the list.", "El pago figura como Pendiente."]
+CLEAN_PROSE = ["The order shows status Cancelled (and the stock is released).", "The dialog says \"Saved\".",
+               "Values in range [1, 10) are accepted.", "Use the 5\" display mode.", "The total is 3 - 1.",
+               "O pedido é salvo com o status (Pendente)."]
+BROKEN_PROSE = ["The order shows status Cancelled and", "The list shows ORDER_A, ORDER_B,", "A tela mostra o valor de",
+                "The list shows ORDER_A (and ORDER_B."]
+# (designed oracle, observed oracle step, observes it)
+ORACLES = [
+    ("The user joins the account with the Member role.", "USER_NEW is listed in the member list with the Member role.", True),
+    ("The order is cancelled and the stock is released.", "ORDER_A shows status Cancelled and its 3 units return to available stock.", True),
+    ("O pedido é cancelado e o estoque liberado.", "PEDIDO_A aparece como Cancelado e as unidades voltam ao estoque disponível.", True),
+    ("El pago queda pendiente de aprobación.", "PAGO_A figura con estado Pendiente de aprobación en el listado.", True),
+    ("The pallet is assigned to an empty slot.", "PALLET_A is shown in slot SLOT_EMPTY_A, which was free before.", True),
+    ("The invoice total includes tax.", "The invoice shows subtotal 100.00, tax 21.00 and total 121.00.", True),
+    ("The refund is rejected because it exceeds the captured amount.", "The API answers 422 with code REFUND_EXCEEDS_CAPTURE; no refund is recorded.", True),
+    ("The sensor reading is stored once.", "Exactly one reading from DEVICE_A with timestamp T1 appears in the history.", True),
+    ("Access is denied for a viewer.", "USER_VIEWER gets the message \"You do not have permission\" and the edit form does not open.", True),
+    ("The export file contains every filtered row.", "The downloaded CSV has the same 12 rows the filtered grid shows.", True),
+    ("The user joins the account with the Member role.", "The invitation page loads.", False),
+    ("The order is cancelled and the stock is released.", "The order list opens.", False),
+    ("The refund is rejected because it exceeds the captured amount.", "The refund form is displayed with empty fields.", False),
+    ("O pedido é cancelado e o estoque liberado.", "A tela de pedidos é exibida.", False),
+]
+
+
+class HeuristicCalibrationTests(unittest.TestCase):
+    def test_no_valid_action_is_read_as_compressed(self) -> None:
+        self.assertEqual([], [a for a in VALID_ACTIONS if compressed_action(a)])
+        self.assertEqual([], [a for a in COMPRESSED if not compressed_action(a)])
+
+    def test_meta_outcomes_are_empty_and_concrete_ones_are_not(self) -> None:
+        self.assertEqual([], [e for e in EMPTY if not semantically_empty(e, set())])
+        self.assertEqual([], [e for e in CONCRETE if semantically_empty(e, set())])
+
+    def test_notation_is_not_broken_prose(self) -> None:
+        self.assertEqual([], [t for t in CLEAN_PROSE if malformed_prose(t)])
+        self.assertEqual([], [t for t in BROKEN_PROSE if not malformed_prose(t)])
+
+    def test_independent_variants_are_hidden_subtests(self) -> None:
+        self.assertTrue(hidden_subtest("Submit the valid and invalid values separately."))
+        self.assertFalse(hidden_subtest("Check each line item total."))
+
+    def test_overlap_never_accepts_a_wrong_observation_and_its_misses_are_recoverable(self) -> None:
+        wrong = [o for d, o, ok in ORACLES if not ok and similarity(o, d) >= 0.4]
+        self.assertEqual([], wrong, "overlap accepted an observation of something else")
+        below = [o for d, o, ok in ORACLES if ok and similarity(o, d) < 0.4]
+        # measured in v2.8.0: 4 of 10 valid concrete observations; each needs an oracle_alignment
+        self.assertLessEqual(len(below), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
