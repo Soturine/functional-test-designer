@@ -245,8 +245,8 @@ def traceability(previous: dict[str, Any] | None, entry: dict[str, Any], analysi
     return {"requirement_refs": refs, "source_identifiers": identifiers, "tags": tags}, notes
 
 
-def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], steps: list[dict[str, Any]]
-                    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], steps: list[dict[str, Any]],
+                    restorable: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Revalidate the previous claim -> step mapping against the resulting procedure. A mapping is
     kept unchanged only when its observed step still says the same thing; otherwise the model's
     explicit revalidation decides, and an unrevalidated mapping is dropped, never copied stale."""
@@ -272,6 +272,13 @@ def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], step
         else:
             record.append({"claim": item["claim_id"], "result": "STALE_REMOVED",
                            "reason": "the observed step changed and the mapping was not revalidated"})
+    for claim, point in sorted((restorable or {}).items()):  # a claim given back after an earlier withdrawal
+        decl = declared.get(claim)
+        if decl and decl["disposition"] == "STILL_EXERCISED":
+            kept.append({"claim_id": claim, "coverage_point_id": point, "test_case_id": previous["id"],
+                         "step_refs": [decl["step"]], "assertion_refs": ["expected"],
+                         "primary_type": previous.get("primary_type") or previous.get("type")})
+            record.append({"claim": claim, "result": "RESTORED", "step": decl["step"], "coverage_point": point})
     return kept, record
 
 
@@ -347,7 +354,9 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         "automation_readiness": procedure["automation_readiness"], "readiness_blockers": procedure["readiness_blockers"],
         "failure_domain": design["failure_domain"], "source_identifiers": trace["source_identifiers"],
     }
-    kept, record = claim_exercises(previous, entry, procedure["steps"])
+    from adr_contract import withdrawn_claims
+    restorable = withdrawn_claims(base, previous["id"]) if previous else {}
+    kept, record = claim_exercises(previous, entry, procedure["steps"], restorable)
     notes["claim_exercises"] = record
     if kept:
         case["claim_exercise_map"] = kept

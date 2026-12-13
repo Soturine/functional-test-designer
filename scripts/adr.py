@@ -781,6 +781,11 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
     for cid, notes in (built.get("traceability") or {}).items():
         previous = next((c for c in base["cases"] if c["id"] == cid), {})
         for item in notes.get("claim_exercises", []):
+            if item["result"] == "RESTORED":  # the case observes the claim again: it witnesses the point again
+                for cp in document["coverage_points"]:
+                    if cp["id"] == item["coverage_point"] and cid not in cp["target_refs"]:
+                        cp["target_refs"].append(cid)
+                continue
             if item["result"] not in {"STALE_REMOVED", "NO_LONGER_EXERCISED"}:
                 continue
             point = next((m["coverage_point_id"] for m in previous.get("claim_exercise_map", [])
@@ -789,7 +794,7 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
                 if cp["id"] == point and cid in cp.get("target_refs", []):
                     cp["target_refs"] = [t for t in cp["target_refs"] if t != cid]
                     cp.setdefault("withdrawn_targets", []).append({"test_case": cid, "adr_run_id": adr_id,
-                                                                   "reason": item["result"]})
+                                                                   "reason": item["result"], "claim": item["claim"]})
     for decision in analysis["decisions"]:
         document["decisions"] = [d for d in document["decisions"] if d["id"] != decision["id"]] + [decision]
     document["adr_requirements"] += analysis["new_requirements"]
@@ -897,6 +902,29 @@ def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], anal
             authority = _uncovering_authority(point, analysis, lost)
             if authority:
                 point["uncovered"] = {**authority, "adr_run_id": adr_id}
+        elif not witnesses and _answered_wait(point, analysis):
+            # the awaited answer arrived without a witness: only a removing decision keeps it uncovered
+            authority = _uncovering_authority(point, analysis, set())
+            if authority:
+                point.setdefault("uncovered_history", []).append({**point.pop("uncovered"), "superseded_in": adr_id})
+                point["uncovered"] = {**authority, "adr_run_id": adr_id}
+
+
+def _answered_wait(point: dict[str, Any], analysis: dict[str, Any]) -> bool:
+    """A point left uncovered while a Question was open, whose Questions this round resolves."""
+    waiting = point.get("uncovered") or {}
+    resolved = {d["question"] for d in analysis["question_dispositions"] if d["disposition"] == "RESOLVED_BY_ADR"}
+    return waiting.get("reason") == "AWAITING_QUESTION" and set(waiting.get("question_refs", [])) <= resolved
+
+
+def answered_without_witness(document: dict[str, Any], analysis: dict[str, Any]) -> list[str]:
+    """An uncovered point may not outlive the Question it was waiting for: once it is answered the
+    round restores a witness or cites the APPROVED decision that removes the rule."""
+    index = witness_index(document)
+    return [f"{p['id']} ({p.get('requirement_ref')}) was left uncovered awaiting {p['uncovered']['question_refs']}, "
+            "which this round resolves: cover the point with an active or new Test Case, or cite the APPROVED "
+            "decision that removes or supersedes the rule"
+            for p in document["coverage_points"] if _answered_wait(p, analysis) and not active_witnesses(document, p, index)]
 
 
 def lost_witnesses(base: dict[str, Any], document: dict[str, Any]) -> list[str]:
@@ -978,6 +1006,7 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
         if document["case_states"][cid]["export_key"] != state["export_key"]:
             errors.append(f"{cid} changed its export key")
     errors += lost_witnesses(base, document)
+    errors += answered_without_witness(document, analysis)
     errors += stale_journeys(document, affected, built)
     return errors
 

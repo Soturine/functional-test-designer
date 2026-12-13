@@ -433,6 +433,11 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             record = {"claim": _text(decl.get("claim")), "disposition": _text(decl.get("disposition")),
                       "step": decl.get("step"), "reason": _text(decl.get("reason")) or None}
             known_claims = {m.get("claim_id") for m in (previous_case or {}).get("claim_exercise_map", []) or []}
+            restorable = withdrawn_claims(base, ref) if previous_case else {}
+            if record["claim"] in restorable and record["disposition"] != "STILL_EXERCISED":
+                errors.append(f"{label} claim_exercises {record['claim']} was already withdrawn; only "
+                              "STILL_EXERCISED (with the observing step) restores it")
+            known_claims |= set(restorable)
             if action not in {"UPDATE", "CORRECT"}:
                 errors.append(f"{label} {action} cannot revalidate claim exercises")
             if record["claim"] not in known_claims:
@@ -704,6 +709,19 @@ def _design(design: dict[str, Any]) -> dict[str, Any]:
     result["priority"] = result["priority"] if result["priority"] in PRIORITIES else result["priority"]
     result["dimension"] = result["dimension"] or None
     return result
+
+
+def withdrawn_claims(document: dict[str, Any], cid: str) -> dict[str, str]:
+    """Claims an earlier round withdrew from this Test Case and nothing gave back: {claim: point}.
+    A later round may restore one by naming the step that observes it again."""
+    found = {}
+    for point in document.get("coverage_points", []):
+        if cid in point.get("target_refs", []):
+            continue
+        for item in point.get("withdrawn_targets", []):
+            if item["test_case"] == cid and item.get("claim"):
+                found[item["claim"]] = point["id"]
+    return found
 
 
 def _dispositions(raw: Any, known: set[str], allowed: tuple[str, ...], kind: str, decisions: dict[str, Any],

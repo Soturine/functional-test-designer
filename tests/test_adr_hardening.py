@@ -159,3 +159,59 @@ class JourneyTests(WitnessCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ANSWER_FILE = "qa-answer-tc-004.md"
+ANSWER_TEXT = """# QA answer about TC-004
+
+Status: Answer approved by the QA lead on 2026-12-02.
+
+The refusal is proved by the message "Invitation expired" in step 2; TC-004 observes it again.
+"""
+
+
+class RestorationOfCoverageTests(WitnessCase):
+    """An uncovered point never outlives the Question it waits for, and a later round can give the
+    witness back (v2.8.0 audit: historical uncovered points and coverage restoration)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        payload = self.correction(claim_exercises=[{"claim": "CLAIM-004", "disposition": "NO_LONGER_EXERCISED",
+                                                    "reason": "the reworded oracle no longer shows the refusal message"}])
+        payload["questions"] = [{"key": "Q1", "question": "Which observation proves that an expired invitation is refused?",
+                                 "reason": "The review rewords the oracle and the refusal observation is unclear.",
+                                 "impact": "EXPECTED_RESULT", "blocking": False, "decisions": ["D1"],
+                                 "statements": ["S1"], "requirements": ["REQ-002"], "tests": ["TC-004"]}]
+        first = self.effective(self.finalize(payload, self.reworded()))
+        self.question = self.point(first)["uncovered"]["question_refs"][0]
+        self.corpus({QA_FILE: QA_TEXT, ANSWER_FILE: ANSWER_TEXT})
+
+    def answer(self, cases: list) -> dict:
+        payload = _maintenance(ANSWER_FILE, 'The refusal is proved by the message "Invitation expired" in step 2',
+                               "Status: Answer approved by the QA lead", "TC-004 observes the refusal again.", cases)
+        payload["question_dispositions"] = [{"question": self.question, "disposition": "RESOLVED_BY_ADR",
+                                             "decision": "D1", "reason": "the QA lead names the observing step"}]
+        return payload
+
+    def test_an_answer_without_a_witness_is_refused(self) -> None:
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        with self.assertRaises(StageError) as raised:
+            adr.submit_analysis(self.run.run_dir, adr_id, self.answer([]))
+            adr.submit_procedures(self.run.run_dir, adr_id, {"procedures": []})
+            adr.finalize_adr(self.run.run_dir, adr_id)
+        self.assertIn("CP-004 (REQ-002) was left uncovered awaiting", "\n".join(raised.exception.errors))
+
+    def test_a_restored_claim_gives_the_witness_back(self) -> None:
+        case = {"test": "TC-004", "action": "CORRECT", "impact": "DIRECT", "decisions": ["D1"],
+                "reason": "The answer names the step that observes the refusal.",
+                "intent": "TEST_DEFINITION_CORRECTION", "defects": ["OVERLY_BROAD_ORACLE"],
+                "claim_exercises": [{"claim": "CLAIM-004", "disposition": "STILL_EXERCISED", "step": 2}]}
+        prior = self.prior_procedure("TC-004")
+        document = self.effective(self.finalize(self.answer([case]),
+                                                {"procedures": [{"test": "TC-004", "patch": {"steps": prior["steps"]}}]}))
+        point = self.point(document)
+        self.assertEqual(["TC-004"], point["target_refs"])
+        self.assertNotIn("uncovered", point)
+        self.assertEqual("AWAITING_QUESTION", point["uncovered_history"][-1]["reason"])
+        self.assertIn("restored_in", point["uncovered_history"][-1])
+        self.assertEqual([2], self.case(document, "TC-004")["claim_exercise_map"][0]["step_refs"])
