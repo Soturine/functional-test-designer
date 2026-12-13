@@ -978,6 +978,34 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
         if document["case_states"][cid]["export_key"] != state["export_key"]:
             errors.append(f"{cid} changed its export key")
     errors += lost_witnesses(base, document)
+    errors += stale_journeys(document, affected, built)
+    return errors
+
+
+PROCEDURE_FIELDS = {"steps", "preconditions", "test_data", "postconditions", "cleanup"}
+
+
+def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: dict[str, Any]) -> list[str]:
+    """DF-04: an active E2E journey may not keep a stage on a retired case, and a journey whose
+    component procedure changed in this round must itself be listed in the round (UPDATE,
+    CORRECT, REVIEW_ONLY or AFFECTED_NO_CHANGE with its reason) instead of silently keeping
+    stage triggers and observations that may now be stale."""
+    states = document["case_states"]
+    changed = {cid for cid, change in (built.get("changes") or {}).items()
+               if PROCEDURE_FIELDS & set(change.get("changed", []))}
+    errors = []
+    for case in document["cases"]:
+        if states[case["id"]]["state"] != "ACTIVE" or not case.get("e2e_stage_map"):
+            continue
+        stages = [s.get("atomic_test_ref") for s in case["e2e_stage_map"]]
+        retired = sorted({ref for ref in stages if ref in states and states[ref]["state"] != "ACTIVE"})
+        if retired:
+            errors.append(f"E2E journey {case['id']} keeps stages on retired cases {retired}; update the journey")
+        moved = sorted(set(stages) & changed)
+        if moved and case["id"] not in affected:
+            errors.append(f"E2E journey {case['id']} composes {moved}, whose procedure this round changes; list "
+                          f"{case['id']} in test_cases (UPDATE / CORRECT, or REVIEW_ONLY / AFFECTED_NO_CHANGE "
+                          "with the reason its stages still hold)")
     return errors
 
 

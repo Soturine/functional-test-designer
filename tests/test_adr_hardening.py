@@ -123,5 +123,39 @@ class OracleIndexTests(WitnessCase):
         self.assertIn("oracle_step 7 is outside the procedure", "\n".join(raised.exception.errors))
 
 
+class JourneyTests(WitnessCase):
+    """DF-04: TC-012 (onboarding journey) composes TC-001, TC-003 and TC-008."""
+
+    def correct_tc003(self, journey_entry=None) -> dict:
+        case = {"test": "TC-003", "action": "CORRECT", "impact": "DIRECT", "decisions": ["D1"],
+                "reason": "The review asks for the member role to be observed in the member list.",
+                "intent": "TEST_DEFINITION_CORRECTION", "defects": ["OVERLY_BROAD_ORACLE"],
+                "claim_exercises": [{"claim": "CLAIM-003", "disposition": "STILL_EXERCISED", "step": 2}]}
+        cases = [case] + ([journey_entry] if journey_entry else [])
+        return _maintenance(QA_FILE, "Add a positive control: accept a valid invitation first, then check the expired one.",
+                            "Status: Correction approved by the QA lead", "TC-003 is corrected.", cases)
+
+    def sharper(self) -> dict:
+        prior = self.prior_procedure("TC-003")
+        steps = [prior["steps"][0], {**prior["steps"][1], "expected_result":
+                                     "EMAIL_NEW is listed in the member list of ACCOUNT_A with the Member role."}]
+        return {"procedures": [{"test": "TC-003", "patch": {"steps": steps, "oracle_step": 2}}]}
+
+    def test_a_changed_component_needs_its_journey_reviewed(self) -> None:
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correct_tc003())
+        adr.submit_procedures(self.run.run_dir, adr_id, self.sharper())
+        with self.assertRaises(StageError) as raised:
+            adr.finalize_adr(self.run.run_dir, adr_id)
+        self.assertIn("E2E journey TC-012 composes ['TC-003'], whose procedure this round changes",
+                      "\n".join(raised.exception.errors))
+
+    def test_an_explicit_review_of_the_journey_is_accepted_and_recorded(self) -> None:
+        review = {"test": "TC-012", "action": "REVIEW_ONLY", "impact": "INDIRECT", "decisions": ["D1"],
+                  "reason": "Its stage on TC-003 still observes the member joining with the Member role."}
+        document = self.effective(self.finalize(self.correct_tc003(review), self.sharper()))
+        self.assertEqual("REVIEW_ONLY", document["case_history"]["TC-012"][-1]["action"])
+
+
 if __name__ == "__main__":
     unittest.main()
