@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 from typing import Any, Protocol
 
+from common import write_text_atomic
+
 
 class AzureTransport(Protocol):
     def create_test_case(self, payload: dict[str, Any]) -> dict[str, Any]: ...
@@ -232,7 +234,7 @@ def write_fallback_export(root: Path, preview: dict[str, Any]) -> list[Path]:
     paths = []
     for name, document in documents.items():
         path = destination / name
-        path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        write_text_atomic(path, json.dumps(document, indent=2) + "\n")
         paths.append(path)
     return paths
 
@@ -244,8 +246,7 @@ def _integration_state_path(run_dir: Path) -> Path:
 def persist_integration_state(run_dir: Path, state: dict[str, Any]) -> Path:
     """Persist non-secret idempotency metadata under the private run directory."""
     path = _integration_state_path(run_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(state, indent=2) + "\n")
     return path
 
 

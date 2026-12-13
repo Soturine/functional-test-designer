@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import file_digest, read_json, write_json
+from common import artifact_root_of, file_digest, read_json, write_json
 
 LABELS = {
     "en": {
@@ -85,7 +85,7 @@ def publish(run_dir: Path, round_dir: Path, document: dict[str, Any], base: dict
             lineage: dict[str, Any]) -> dict[str, dict[str, str]]:
     import adr_azure
     adr_id = document["adr_run_id"]
-    artifact_root = Path(read_json(Path(run_dir) / "run.json")["artifact_root"])
+    artifact_root = artifact_root_of(run_dir)
     destination = artifact_root / "output" / "adr" / adr_id
     view = report_model(document, base, analysis, built, entries, metrics, lineage)
     documents = {

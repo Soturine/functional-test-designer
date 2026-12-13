@@ -156,6 +156,13 @@ class TraceabilityDefectTests(MaintenanceCase):
         payload["decisions"][0]["previous_authority"]["decisions"] = []
         payload["decisions"][0]["relationship"] = "ADDS_BEHAVIOR"
         payload["decisions"][0].pop("previous_authority")
+        # v2.8.0 (DF-03): with nothing removing the 7-day rule, TC-002's changed oracle would leave
+        # CP-002 without a witness; the round must say so through a Question naming that case.
+        payload["questions"].append({
+            "key": "Q2", "question": "Does the 7-day expiry rule still apply next to the added behavior?",
+            "reason": "The decision adds behavior and TC-002 no longer observes the earlier 7-day rule.",
+            "impact": "EXPECTED_RESULT", "blocking": False, "decisions": ["D1"], "statements": ["S1"],
+            "requirements": ["REQ-001"], "tests": ["TC-002"]})
         result = self.run.round(payload)
         document = self.effective(result["adr_run_id"])
         self.assertEqual(["ADR-007"], [r["source_identifier"] for r in document["adr_requirements"]])

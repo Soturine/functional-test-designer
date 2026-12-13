@@ -31,7 +31,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import file_digest, now, read_json, stable_digest, write_json  # noqa: E402
+from common import artifact_root_of, file_digest, now, read_json, stable_digest, write_json  # noqa: E402
 import pipeline  # noqa: E402
 import sources  # noqa: E402
 
@@ -171,8 +171,9 @@ def verify_round_manifest(round_dir: Path) -> dict[str, Any]:
 
 
 def _pointer_path(run_dir: Path) -> Path:
-    artifact_root = Path(read_json(Path(run_dir) / "run.json")["artifact_root"])
-    return artifact_root / ".ftd" / POINTER_FILE
+    """The current-ADR pointer of the root the run lives in now (never the root recorded in
+    run.json, which a copied or moved root still names)."""
+    return artifact_root_of(run_dir) / ".ftd" / POINTER_FILE
 
 
 def current_adr(run_dir: Path) -> str | None:
@@ -741,6 +742,12 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             document["case_states"][survivor].setdefault("aliases", []).append(
                 {"id": cid, "export_key": document["case_states"][cid]["export_key"], "adr_run_id": adr_id})
             document["case_states"][survivor]["last_changed_by"] = adr_id
+            for point in document["coverage_points"]:  # the survivor witnesses what the duplicate did
+                if cid in point.get("target_refs", []):
+                    point["target_refs"] = [t for t in point["target_refs"] if t != cid] + \
+                        ([survivor] if survivor not in point["target_refs"] else [])
+                    point.setdefault("withdrawn_targets", []).append(
+                        {"test_case": cid, "adr_run_id": adr_id, "reason": "CONSOLIDATED", "replaced_by": survivor})
         elif entry["action"] == "SUPERSEDE":
             document["case_states"][cid].update(state="SUPERSEDED", superseded_by=entry["superseded_by"],
                                                 superseded_in=adr_id)
@@ -829,8 +836,72 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
                                          "disposition": entry["disposition"], "reason": entry.get("reason")}
         elif entry["disposition"] == "SOURCE_REMOVED_FROM_SELECTION":
             document["sources"][path] = {**document["sources"][path], "removed_from_selection_in": adr_id}
+    record_uncovered_points(base, document, analysis, adr_id)
     document["effective_digest"] = effective_digest(document)
     return document
+
+
+def active_witnesses(document: dict[str, Any], point: dict[str, Any]) -> set[str]:
+    """The ACTIVE Test Cases that currently witness a coverage point: its targets, plus cases
+    that reference it (a superseding CREATE) unless that case's witness was withdrawn. A
+    retired, consolidated or superseded case is never a witness."""
+    active = {cid for cid, state in document["case_states"].items() if state.get("state") == "ACTIVE"}
+    targets = set(point.get("target_refs", []))
+    withdrawn = {w["test_case"] for w in point.get("withdrawn_targets", [])} - targets
+    referencing = {c["id"] for c in document["cases"] if point["id"] in c.get("coverage_point_refs", [])}
+    return (targets | (referencing - withdrawn)) & active
+
+
+def _uncovering_authority(point: dict[str, Any], analysis: dict[str, Any], lost: set[str]) -> dict[str, Any] | None:
+    """Why a point may honestly stay without a witness: an APPROVED decision of this round that
+    removes or supersedes the rule, or a Question of this round that names both the requirement and
+    the Test Case that stops witnessing it (a Question about another aspect is not enough)."""
+    requirement = point.get("requirement_ref")
+    removing = [d["id"] for d in analysis["decisions"] if d.get("status") == "APPROVED"
+                and d.get("relationship") in {"REMOVES_BEHAVIOR", "SUPERSEDES"}
+                and requirement in (d.get("previous_authority") or {}).get("requirements", [])]
+    if removing:
+        return {"reason": "RULE_REMOVED_BY_DECISION", "decision_refs": removing}
+    asking = [q["id"] for q in analysis["questions"]
+              if requirement in q.get("requirements", []) and lost & set(q.get("tests", []))]
+    if asking:
+        return {"reason": "AWAITING_QUESTION", "question_refs": asking}
+    return None
+
+
+def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], analysis: dict[str, Any],
+                            adr_id: str) -> None:
+    """A point that loses its last active witness this round keeps its identity and is marked
+    `uncovered` (with the authority that allows it) so no report credits it; a point that gets a
+    witness back keeps the earlier disposition as history. An unauthorized loss is left unmarked
+    for validate_round to reject."""
+    before = {p["id"]: p for p in base["coverage_points"]}
+    for point in document["coverage_points"]:
+        witnesses = active_witnesses(document, point)
+        if witnesses and point.get("uncovered"):
+            point.setdefault("uncovered_history", []).append({**point.pop("uncovered"), "restored_in": adr_id})
+        elif not witnesses and point["id"] in before and active_witnesses(base, before[point["id"]]):
+            authority = _uncovering_authority(point, analysis, active_witnesses(base, before[point["id"]]))
+            if authority:
+                point["uncovered"] = {**authority, "adr_run_id": adr_id}
+
+
+def lost_witnesses(base: dict[str, Any], document: dict[str, Any]) -> list[str]:
+    """DF-03: a round may not silently leave a coverage point with no active witness."""
+    before = {p["id"]: p for p in base["coverage_points"]}
+    errors = []
+    for point in document["coverage_points"]:
+        previous = before.get(point["id"])
+        if previous is None or point.get("uncovered") or active_witnesses(document, point):
+            continue
+        lost = sorted(active_witnesses(base, previous))
+        if lost:
+            errors.append(
+                f"{point['id']} ({point.get('requirement_ref')}) loses its last active witness {lost} in this round. "
+                "Keep the claim exercised (claim_exercises STILL_EXERCISED with the observing step), cover the point "
+                "with another active or new Test Case, raise a Question naming the requirement, or cite the APPROVED "
+                "decision that removes or supersedes the rule")
+    return errors
 
 
 def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dict[str, Any], built: dict[str, Any],
@@ -892,6 +963,7 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
     for cid, state in base["case_states"].items():
         if document["case_states"][cid]["export_key"] != state["export_key"]:
             errors.append(f"{cid} changed its export key")
+    errors += lost_witnesses(base, document)
     return errors
 
 

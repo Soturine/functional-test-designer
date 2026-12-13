@@ -27,7 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import normalize_identifier, read_json, write_json
+from common import artifact_root_of, normalize_identifier, read_json, write_json
 from procedures import state_contract
 import pipeline
 from integrations import azure_manual_import as manual
@@ -333,7 +333,7 @@ def convert_run(
         suite=target.get("suite") or run["run_id"], mapping={"test_cases": state.get("test_cases", {})},
     )
     preview["operation"] = "LOCAL_PREVIEW_ONLY"
-    destination = Path(run["artifact_root"]) / "output" / "azure"
+    destination = artifact_root_of(run_dir) / "output" / "azure"
     write_json(destination / "azure-export-package.json", package)
     write_json(destination / "azure-preview.json", preview)
     imported = manual.write_manual_import(package, destination / "manual-import", import_plan) if import_plan else None

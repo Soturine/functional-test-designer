@@ -26,7 +26,7 @@ SELECTOR = re.compile(r"\b(?:data-testid|data-test|aria-label|testid)\s*=\s*[\"'
 QUOTED = re.compile(r"\"([^\"]{2,})\"|“([^”]{2,})”")
 DEFINES = {"UPDATE", "CREATE", "CORRECT"}
 PATCHABLE = ("preconditions", "test_data", "steps", "postconditions", "cleanup", "notes", "unknowns", "evidence_refs",
-             "single_step_reason", "automation", "execution_variants", "request_contract")
+             "single_step_reason", "automation", "execution_variants", "request_contract", "oracle_step")
 TRACE_FIELDS = ("requirement_refs", "source_identifiers", "tags", "question_refs", "finding_refs", "source_refs")
 DEFINITION_FIELDS = ("title", "objective", "status", "priority", "type", "requirement_refs", "preconditions",
                      "test_data", "steps", "postconditions", "cleanup", "state_contract", "automation_suitability",
@@ -72,8 +72,32 @@ def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], contex
         if unknown or set(item) - {"test", "patch"}:
             errors.append(f"procedure for {ref} patch may change only {list(PATCHABLE)} (got {unknown or sorted(set(item) - {'test', 'patch'})})")
             continue
-        merged.append({**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref})
+        result = {**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref}
+        if "steps" in patch and "oracle_step" not in patch:
+            # DF-18: an inherited oracle index is only kept when it still names the same observation.
+            old_steps, new_steps = prior.get("steps", []), result.get("steps") or []
+            inherited = prior.get("oracle_step") or len(old_steps)  # unset means the last step
+            moved = moved_step(old_steps, new_steps, inherited)
+            if moved is None:
+                errors.append(f"procedure for {ref} patch replaces the steps and the previous oracle step "
+                              f"{inherited} is no longer present unchanged; give `oracle_step` in the patch")
+                continue
+            if prior.get("oracle_step") or moved != len(new_steps):
+                result["oracle_step"] = moved
+        merged.append(result)
     return {**payload, "procedures": merged}
+
+
+def moved_step(old_steps: list[dict[str, Any]], new_steps: list[dict[str, Any]], number: Any) -> int | None:
+    """The new position of an old step that is still present word for word (action and expected
+    result), when it appears exactly once; None otherwise. Objective identity, not a semantic match:
+    a reworded or duplicated step needs an explicit revalidation."""
+    if not isinstance(number, int) or not 1 <= number <= len(old_steps):
+        return None
+    wanted = (_squash(old_steps[number - 1].get("action")), _squash(old_steps[number - 1].get("expected_result")))
+    hits = [i for i, step in enumerate(new_steps, 1)
+            if (_squash(step.get("action")), _squash(step.get("expected_result"))) == wanted]
+    return hits[0] if len(hits) == 1 else None
 
 
 def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[str, Any],
@@ -240,6 +264,10 @@ def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], step
                  for n in item.get("step_refs", [])):
             kept.append(copy.deepcopy(item))
             record.append({"claim": item["claim_id"], "result": "KEPT_ORACLE_UNCHANGED"})
+        elif item.get("step_refs") and all(moved_step(old_steps, steps, n) for n in item["step_refs"]):
+            refs = [moved_step(old_steps, steps, n) for n in item["step_refs"]]
+            kept.append({**copy.deepcopy(item), "step_refs": refs})
+            record.append({"claim": item["claim_id"], "result": "KEPT_STEP_MOVED", "step_refs": refs})
         else:
             record.append({"claim": item["claim_id"], "result": "STALE_REMOVED",
                            "reason": "the observed step changed and the mapping was not revalidated"})
@@ -354,7 +382,7 @@ def absorb(survivor: dict[str, Any], retired: list[dict[str, Any]]) -> dict[str,
     reference of the retired equivalents, so no trace, Question or Finding is lost."""
     case = copy.deepcopy(survivor)
     for other in retired:
-        for field in TRACE_FIELDS:
+        for field in (*TRACE_FIELDS, "coverage_point_refs"):
             merged = list(case.get(field, []))
             for value in other.get(field, []):
                 if value not in merged:

@@ -29,7 +29,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import adr  # noqa: E402
-from common import provenance, read_json, stable_digest, write_json  # noqa: E402
+from common import artifact_root_of, provenance, read_json, stable_digest, write_json  # noqa: E402
 
 HANDOFF_SCHEMA = "ftd-execution-handoff/1"
 ELIGIBILITY = ("ELIGIBLE", "EXPLORATORY_ONLY", "REVIEW_REQUIRED", "BLOCKED")
@@ -138,8 +138,7 @@ def build_handoff(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
 
 def write_handoff(run_dir: Path, adr_id: str | None = None) -> Path:
     package = build_handoff(run_dir, adr_id)
-    run = read_json(Path(run_dir) / "run.json")
-    folder = Path(run["artifact_root"]) / "output" / "handoff"
+    folder = artifact_root_of(run_dir) / "output" / "handoff"
     path = folder / (f"ftd-execution-handoff-{adr_id}.json" if adr_id else "ftd-execution-handoff.json")
     write_json(path, package)
     return path

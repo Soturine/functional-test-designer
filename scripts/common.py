@@ -58,13 +58,64 @@ def read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def write_json(path: Path, value: Any) -> None:
-    """Write UTF-8 JSON atomically so an interrupted run never leaves half a file."""
+def write_text_atomic(path: Path, value: str) -> None:
+    """Write UTF-8 text by replacing the directory entry: an interrupted write never leaves half
+    a file, and a destination that is a hard link shared with another tree (a `cp -l` copy of an
+    artifact root) is detached instead of written through."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(value, encoding="utf-8")
     temporary.replace(path)
+
+
+def write_json(path: Path, value: Any) -> None:
+    """Write UTF-8 JSON atomically (see write_text_atomic)."""
+    write_text_atomic(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+
+
+def copy_atomic(source: Path, destination: Path) -> None:
+    """Copy a file the way write_text_atomic writes one: never through an existing hard link."""
+    import shutil
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    shutil.copy2(source, temporary)
+    temporary.replace(destination)
+
+
+def detach_hard_link(path: Path) -> None:
+    """Before appending to a file (a journal), give it its own inode when another directory
+    entry shares it, so an append never lands in a copied-from tree."""
+    path = Path(path)
+    if path.is_file() and path.stat().st_nlink > 1:
+        copy_atomic(path, path)
+
+
+class RootError(ValueError):
+    """A run directory whose artifact root cannot be established safely."""
+
+
+def artifact_root_of(run_dir: Path) -> Path:
+    """The artifact root that owns a run, derived from where the run *is*
+    (`<root>/.ftd/runs/<run-id>`), never from a path persisted inside it: a copied or moved
+    root writes only into itself. Fails closed when the run is not in that layout, or when a
+    link inside the root (`.ftd`, `runs`, the run itself, `output`, `diagnostics`) leads out
+    of it — a link at or above the root is the user's own choice of root and is followed."""
+    import os
+    lexical = Path(os.path.abspath(run_dir))
+    resolved = lexical.resolve()
+    if lexical.parent.name != "runs" or lexical.parent.parent.name != ".ftd":
+        raise RootError(f"{lexical} is not a run directory inside <artifact-root>/.ftd/runs/")
+    root = lexical.parents[2].resolve()
+    if resolved != root / ".ftd" / "runs" / lexical.name:
+        raise RootError(f"{lexical} resolves outside its artifact root {root} (a link inside the root); "
+                        "refusing to read or write through it")
+    for name in ("output", "diagnostics"):
+        child = root / name
+        if child.exists() and child.resolve() != child:
+            raise RootError(f"{child} is a link that leads out of the artifact root; refusing to write through it")
+    return root
 
 
 def stable_digest(value: Any) -> str:

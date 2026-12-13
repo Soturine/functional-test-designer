@@ -1,0 +1,127 @@
+"""v2.8.0 H02/H06 (DF-03, DF-08, DF-17, DF-18): maintenance never strands coverage, and an
+inherited oracle index never points at another observation. Synthetic `saas-accounts` pack:
+TC-004 is the only active witness of CP-004 (REQ-002, an expired invitation cannot be accepted);
+its observing step is step 2."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import adr  # noqa: E402
+from common import StageError, file_digest  # noqa: E402
+from test_adr_maintenance import QA_FILE, QA_TEXT, MaintenanceCase, _maintenance  # noqa: E402
+
+REWORDED = ("The page shows \"Invitation expired\" and EMAIL_OLD is absent from the member list of the account.")
+
+
+class WitnessCase(MaintenanceCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.corpus({QA_FILE: QA_TEXT})
+
+    def correction(self, **extra) -> dict:
+        case = {"test": "TC-004", "action": "CORRECT", "impact": "DIRECT", "decisions": ["D1"],
+                "reason": "The review asks for a sharper refusal observation.",
+                "intent": "TEST_DEFINITION_CORRECTION", "defects": ["OVERLY_BROAD_ORACLE"], **extra}
+        return _maintenance(QA_FILE, "Add a positive control: accept a valid invitation first, then check the expired one.",
+                            "Status: Correction approved by the QA lead", "TC-004 is corrected.", [case])
+
+    def reworded(self) -> dict:
+        prior = self.prior_procedure("TC-004")
+        steps = [prior["steps"][0], {**prior["steps"][1], "expected_result": REWORDED}]
+        return {"procedures": [{"test": "TC-004", "patch": {"steps": steps, "oracle_step": 2}}]}
+
+    def point(self, document: dict, cid: str = "CP-004") -> dict:
+        return next(p for p in document["coverage_points"] if p["id"] == cid)
+
+    def finalize(self, analysis_payload: dict, procedures_payload: dict) -> str:
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, analysis_payload)
+        adr.submit_procedures(self.run.run_dir, adr_id, procedures_payload)
+        adr.finalize_adr(self.run.run_dir, adr_id)
+        return adr_id
+
+
+class WitnessTests(WitnessCase):
+    def test_dropping_the_last_witness_without_authority_is_refused_and_changes_nothing(self) -> None:
+        tree = {p: file_digest(p) for p in self.run.artifacts.rglob("*") if p.is_file() and "adr" not in p.parts}
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correction())
+        adr.submit_procedures(self.run.run_dir, adr_id, self.reworded())
+        with self.assertRaises(StageError) as raised:
+            adr.finalize_adr(self.run.run_dir, adr_id)
+        self.assertIn("CP-004 (REQ-002) loses its last active witness ['TC-004']", "\n".join(raised.exception.errors))
+        self.assertIsNone(adr.current_adr(self.run.run_dir))
+        self.assertEqual("PROCEDURES_READY", adr.status(self.run.run_dir, adr_id)["status"])
+        self.assertFalse((self.run.artifacts / "output" / "adr" / adr_id).exists())
+        self.assertEqual(tree, {p: file_digest(p) for p in self.run.artifacts.rglob("*")
+                                if p.is_file() and "adr" not in p.parts})
+
+    def test_an_explicit_revalidation_keeps_the_witness(self) -> None:
+        payload = self.correction(claim_exercises=[{"claim": "CLAIM-004", "disposition": "STILL_EXERCISED", "step": 2}])
+        document = self.effective(self.finalize(payload, self.reworded()))
+        self.assertEqual(["TC-004"], self.point(document)["target_refs"])
+        self.assertNotIn("uncovered", self.point(document))
+
+    def test_an_honest_question_keeps_the_point_visible_and_uncredited(self) -> None:
+        payload = self.correction(claim_exercises=[{"claim": "CLAIM-004", "disposition": "NO_LONGER_EXERCISED",
+                                                    "reason": "the reworded oracle no longer shows the refusal message"}])
+        payload["questions"] = [{"key": "Q1", "question": "Which observation proves that an expired invitation is refused?",
+                                 "reason": "The review rewords the oracle and the refusal observation is unclear.",
+                                 "impact": "EXPECTED_RESULT", "blocking": False, "decisions": ["D1"],
+                                 "statements": ["S1"], "requirements": ["REQ-002"], "tests": ["TC-004"]}]
+        document = self.effective(self.finalize(payload, self.reworded()))
+        point = self.point(document)
+        self.assertEqual([], point["target_refs"])
+        self.assertEqual("AWAITING_QUESTION", point["uncovered"]["reason"])
+        self.assertEqual(1, len(point["uncovered"]["question_refs"]))
+
+    def test_a_retired_duplicate_hands_its_coverage_to_the_survivor(self) -> None:
+        # end to end in ConsolidationTests; here the witness rule itself
+        base = {"case_states": {"A": {"state": "ACTIVE"}, "B": {"state": "ACTIVE"}},
+                "cases": [{"id": "A", "coverage_point_refs": ["CP-1"]}, {"id": "B", "coverage_point_refs": ["CP-1"]}]}
+        point = {"id": "CP-1", "target_refs": ["A"],
+                 "withdrawn_targets": [{"test_case": "B", "adr_run_id": "adr-001", "reason": "STALE_REMOVED"}]}
+        self.assertEqual({"A"}, adr.active_witnesses(base, point))
+        base["case_states"]["A"]["state"] = "CONSOLIDATED"
+        self.assertEqual(set(), adr.active_witnesses(base, point))
+
+
+class OracleIndexTests(WitnessCase):
+    def test_a_prepended_step_moves_the_inherited_oracle_and_claim_with_it(self) -> None:
+        prior = self.prior_procedure("TC-004")
+        control = {"action": "Accept the valid invitation received by EMAIL_VALID.",
+                   "expected_result": "EMAIL_VALID is listed as a member of the account."}
+        data = [*prior["test_data"], {"name": "EMAIL_VALID", "description": "invited address with a valid invitation"}]
+        patch = {"procedures": [{"test": "TC-004", "patch": {"steps": [control, *prior["steps"]], "test_data": data}}]}
+        document = self.effective(self.finalize(self.correction(), patch))
+        case = self.case(document, "TC-004")
+        self.assertEqual([3], case["claim_exercise_map"][0]["step_refs"])
+        notes = document["case_history"]["TC-004"][-1]["traceability"]["claim_exercises"]
+        self.assertEqual("KEPT_STEP_MOVED", notes[0]["result"])
+
+    def test_a_reworded_observation_needs_an_explicit_oracle_step(self) -> None:
+        prior = self.prior_procedure("TC-004")
+        steps = [prior["steps"][0], {**prior["steps"][1], "expected_result": REWORDED}]
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correction())
+        with self.assertRaises(StageError) as raised:
+            adr.submit_procedures(self.run.run_dir, adr_id, {"procedures": [{"test": "TC-004", "patch": {"steps": steps}}]})
+        self.assertIn("previous oracle step 2 is no longer present unchanged", "\n".join(raised.exception.errors))
+
+    def test_an_out_of_range_oracle_step_is_refused(self) -> None:
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correction())
+        with self.assertRaises(StageError) as raised:
+            adr.submit_procedures(self.run.run_dir, adr_id, {"procedures": [{"test": "TC-004", "patch": {"oracle_step": 7}}]})
+        self.assertIn("oracle_step 7 is outside the procedure", "\n".join(raised.exception.errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

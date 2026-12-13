@@ -26,7 +26,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import text, StageError, file_digest, normalize_identifier, now, read_json, write_json
+from common import (text, StageError, artifact_root_of, file_digest, normalize_identifier, now, read_json,
+                    write_json, write_text_atomic)
 from design import check_locale, unknown_keys
 from procedures import (
     ABSTRACT_ACTION, ABSTRACT_OBSERVATION, ACTION_ECHO, ALTERNATIVE_OUTCOMES, AUTH_ONLY, ENVIRONMENT_CONTROL,
@@ -824,8 +825,7 @@ def publish_outputs(run_dir: Path, challenge_id: str, formats: list[str]) -> lis
     requested formats. The private challenge state stays under the run."""
     run_dir = Path(run_dir).resolve()
     challenge_dir = _challenge_dir(run_dir, challenge_id)
-    run = read_json(run_dir / "run.json")
-    destination = Path(run["artifact_root"]) / "output" / "chaos" / challenge_id
+    destination = artifact_root_of(run_dir) / "output" / "chaos" / challenge_id
     destination.mkdir(parents=True, exist_ok=True)
     selected = {str(value).upper() for value in formats}
     written: list[Path] = []
@@ -837,10 +837,10 @@ def publish_outputs(run_dir: Path, challenge_id: str, formats: list[str]) -> lis
         written += [destination / "chaos-cases.json", destination / "seed-dispositions.json"]
     plan = (challenge_dir / "challenge-plan.md").read_text(encoding="utf-8")
     if "MARKDOWN" in selected:
-        (destination / "chaos-plan.md").write_text(plan, encoding="utf-8")
+        write_text_atomic(destination / "chaos-plan.md", plan)
         written.append(destination / "chaos-plan.md")
     if "HTML" in selected:
-        (destination / "chaos-plan.html").write_text(plan_html(plan, f"Chaos plan — {challenge_id}"), encoding="utf-8")
+        write_text_atomic(destination / "chaos-plan.html", plan_html(plan, f"Chaos plan — {challenge_id}"))
         written.append(destination / "chaos-plan.html")
     return written
 

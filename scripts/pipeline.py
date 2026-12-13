@@ -37,8 +37,8 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from common import (  # noqa: E402
     provenance as runtime_provenance,
-    GENERATOR, StageError, content_tokens, file_digest, normalize_identifier, now, read_json, stable_digest,
-    write_json,
+    GENERATOR, RootError, StageError, artifact_root_of, content_tokens, copy_atomic, file_digest,
+    normalize_identifier, now, read_json, stable_digest, write_json, write_text_atomic,
 )
 import design as design_stage  # noqa: E402
 import expansion as expansion_stage  # noqa: E402
@@ -61,6 +61,19 @@ DEFAULT_FORMATS = ("HTML", "JSON", "MARKDOWN")
 
 class IntegrityError(ValueError):
     """The run cannot prove that the official pipeline produced its state."""
+
+
+def _owned_run(run_dir: Path, root: Path | None = None) -> Path:
+    """A run directory checked on its *unresolved* path (so a link inside the root is seen),
+    optionally against the artifact root the user named; then resolved."""
+    try:
+        owner = artifact_root_of(run_dir)
+    except RootError as exc:
+        raise IntegrityError(str(exc)) from exc
+    if root is not None and owner != Path(root).resolve():
+        raise IntegrityError(f"the run {Path(run_dir).name} belongs to the artifact root {owner}, not to the "
+                             f"requested {Path(root).resolve()}; pass one of them, not both")
+    return Path(run_dir).resolve()
 
 
 # --- run files ------------------------------------------------------------------------
@@ -147,7 +160,9 @@ def verify_manifest(path: Path, *, require_publication: bool = True) -> dict[str
         publication = manifest.get("publication")
         if not isinstance(publication, dict) or not publication.get("files"):
             raise IntegrityError("run manifest has no publication proof")
-        root = Path(publication["artifact_root"])
+        # The root the run lives in now, not the one recorded at publication: a copied root
+        # proves its own files, never the ones of the tree it was copied from.
+        root = artifact_root_of(run_dir)
         for item in publication["files"]:
             target = root / item["path"]
             if not target.is_file() or file_digest(target) != item["sha256"]:
@@ -502,7 +517,7 @@ def reconcile_reading(run_dir: Path) -> dict[str, Any]:
     state = _state(run_dir)
     if state.get("next_stage") != "reading":
         raise IntegrityError(f"reading is not the next stage (next: {state.get('next_stage')})")
-    result = _reconcile_and_bind(run_dir, Path(run["artifact_root"]))
+    result = _reconcile_and_bind(run_dir, artifact_root_of(run_dir))
     _save_state(run_dir, next_stage="design", stage_started_at=now())
     order = _work_order(run_dir)
     return {"reconciled": True, "next_stage": "design", "work_order": str(order),
@@ -1350,7 +1365,7 @@ def render_outputs(canonical_path: Path, artifact_root: Path, formats: Any = Non
     rendered, files = [], []
     if "JSON" in selected:
         for name in ("test-cases.json", "questions.json"):
-            shutil.copy2(work / name, output / name)
+            copy_atomic(work / name, output / name)
             files.append(output / name)
         if organization:
             # Placements reference cases; post-suite case content stays in its own run's files.
@@ -1360,26 +1375,26 @@ def render_outputs(canonical_path: Path, artifact_root: Path, formats: Any = Non
             files.append(output / "organization.json")
         for entry in canonical["index"]["test_cases"]:
             (output / "test-cases").mkdir(exist_ok=True)
-            shutil.copy2(work / entry["file"], output / entry["file"])
+            copy_atomic(work / entry["file"], output / entry["file"])
             files.append(output / entry["file"])
         rendered.append("JSON")
     if "MARKDOWN" in selected:
         if organization:
             plan = output / "execution-plan.md"
-            plan.write_text(render.render_execution_plan(organization, canonical["index"]), encoding="utf-8")
+            write_text_atomic(plan, render.render_execution_plan(organization, canonical["index"]))
             files.append(plan)
         (output / "test-cases-md").mkdir(exist_ok=True)
         for path in markdown:
-            shutil.copy2(path, output / "test-cases-md" / path.name)
+            copy_atomic(path, output / "test-cases-md" / path.name)
             files.append(output / "test-cases-md" / path.name)
         rendered.append("MARKDOWN")
     if "HTML" in selected:
-        shutil.copy2(report, output / "report.html")
+        copy_atomic(report, output / "report.html")
         files.append(output / "report.html")
         rendered.append("HTML")
     if "OPERATIONAL" in selected:
         target = output / "operational-scenarios.md"
-        target.write_text(render.render_expansion_catalog(canonical["index"], canonical["cases"]), encoding="utf-8")
+        write_text_atomic(target, render.render_expansion_catalog(canonical["index"], canonical["cases"]))
         files.append(target)
         rendered.append("OPERATIONAL")
     if "DIAGNOSTICS" in selected:
@@ -1389,7 +1404,7 @@ def render_outputs(canonical_path: Path, artifact_root: Path, formats: Any = Non
             files.append(diagnostics / f"{name.replace('_', '-')}.json")
         metrics = Path(canonical_path).parent / "run-metrics.json"
         if metrics.is_file():
-            shutil.copy2(metrics, diagnostics / "run-metrics.json")
+            copy_atomic(metrics, diagnostics / "run-metrics.json")
             files.append(diagnostics / "run-metrics.json")
         rendered.append("DIAGNOSTICS")
     return {"rendered_public_formats": sorted(rendered), "output_path": str(output),
@@ -1484,15 +1499,15 @@ def finalize_run(run_dir: Path, formats: Any = None, baseline: dict[str, Any] | 
                     "warnings": document["diagnostics"]["warnings"] + source_state.get("test_asset_warnings", [])})
     write_json(run_dir / "run-metrics.json", metrics)
     render_began = now()
-    rendered = render_outputs(canonical_path, Path(run["artifact_root"]), formats)
+    rendered = render_outputs(canonical_path, artifact_root_of(run_dir), formats)
     _record(run_dir, "RENDER", started_at=render_began, inputs=document["semantic_fingerprint"],
             outputs=rendered["rendered_public_formats"])
-    _publish(run_dir, Path(run["artifact_root"]), rendered["files"])
+    _publish(run_dir, artifact_root_of(run_dir), rendered["files"])
     _record(run_dir, "PUBLICATION", started_at=render_began, inputs=rendered["rendered_public_formats"],
             outputs=_manifest(run_dir)["publication"])
     verify_manifest(run_dir / "run-manifest.json")
     _save_state(run_dir, status="VALIDATED", next_stage=None)
-    _mark_current_run(run_dir, Path(run["artifact_root"]), document)
+    _mark_current_run(run_dir, artifact_root_of(run_dir), document)
     # A validated run is frozen: a newer publication never edits it. Supersession is an
     # explicit relation recorded by the newer run (run.json "supersedes"), nothing more.
     return {"run_dir": str(run_dir), "canonical_path": str(canonical_path), "render": rendered,
@@ -1517,8 +1532,8 @@ def render_run(run_dir: Path, formats: Any = None) -> dict[str, Any]:
     manifest = verify_manifest(run_dir / "run-manifest.json", require_publication=False)
     if manifest.get("canonical") is None or len(manifest["stages"]) != len(STAGES):
         raise IntegrityError("render requires a complete official run")
-    rendered = render_outputs(run_dir / "canonical-suite.json", Path(run["artifact_root"]), formats)
-    _publish(run_dir, Path(run["artifact_root"]), rendered["files"])
+    rendered = render_outputs(run_dir / "canonical-suite.json", artifact_root_of(run_dir), formats)
+    _publish(run_dir, artifact_root_of(run_dir), rendered["files"])
     verify_manifest(run_dir / "run-manifest.json")
     return rendered
 
@@ -1552,6 +1567,7 @@ def _mark_current_run(run_dir: Path, artifact_root: Path, canonical: dict[str, A
     target = Path(artifact_root).resolve() / ".ftd" / CURRENT_RUN_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{CURRENT_RUN_FILE}.{run_dir.name}.tmp")
+    # `run_dir` is informational (kept for older readers); resolution uses run_id under the root.
     write_json(temporary, {"run_id": run_dir.name, "run_dir": str(run_dir),
                            "canonical_digest": canonical.get("semantic_fingerprint"), "validated_at": now()})
     temporary.replace(target)
@@ -1562,14 +1578,16 @@ def resolve_run(run: Any = None, artifact_root: Any = None) -> Path:
     """explicit --run > <artifact-root>/.ftd/current-run.json > a clear error. Never the
     newest-looking directory. The pointer must still name a VALIDATED run with the same
     canonical digest; otherwise it is refused rather than trusted."""
-    root = Path(artifact_root).resolve() if artifact_root not in (None, "") else (Path.cwd() / "ftd-output").resolve()
+    explicit_root = artifact_root not in (None, "")
+    root = Path(artifact_root) if explicit_root else Path.cwd() / "ftd-output"
     if run not in (None, ""):
         # A run directory, or just a run id under the artifact root.
         if Path(run).is_dir():
-            return Path(run).resolve()
+            # an explicit run directory wins; everything it writes goes to its own root
+            return _owned_run(Path(run))
         by_id = root / ".ftd" / "runs" / str(run)
-        if (by_id / "run.json").is_file():
-            return by_id
+        if "/" not in str(run) and "\\" not in str(run) and (by_id / "run.json").is_file():
+            return _owned_run(by_id, root)
         raise IntegrityError(f"--run {run!r} is neither a run directory nor a run id under {root / '.ftd' / 'runs'}")
     pointer = root / ".ftd" / CURRENT_RUN_FILE
     if not pointer.is_file():
@@ -1577,7 +1595,15 @@ def resolve_run(run: Any = None, artifact_root: Any = None) -> Path:
                              "--run <run-dir>, or pass --output-dir <artifact-root>")
     try:
         current = read_json(pointer)
-        run_dir = Path(current["run_dir"])
+        # The run is looked up by id under *this* root: an absolute run_dir persisted by an older
+        # runtime (or left in a copied root) never sends a command to another tree.
+        run_id = str(current["run_id"])
+        if not run_id or any(part in run_id for part in ("/", "\\", "..")):
+            raise IntegrityError(f"unsafe run_id {run_id!r}")
+        run_dir = _owned_run(root / ".ftd" / "runs" / run_id, root)
+        recorded = Path(str(current.get("run_dir") or run_dir)).resolve()
+        if recorded != run_dir and recorded.parent == run_dir.parent:
+            raise IntegrityError(f"the pointer names run {run_id} but records {recorded.name}")
         if _state(run_dir).get("status") != "VALIDATED":
             raise IntegrityError("not a validated run")
         verify_manifest(run_dir / "run-manifest.json", require_publication=False)

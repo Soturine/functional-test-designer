@@ -33,7 +33,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import json  # noqa: E402
 
-from common import file_digest, read_json, stable_digest, write_json  # noqa: E402
+from common import artifact_root_of, detach_hard_link, file_digest, read_json, stable_digest, write_json  # noqa: E402
 import azure_export  # noqa: E402
 import pipeline  # noqa: E402
 from integrations.azure_devops import (  # noqa: E402
@@ -44,8 +44,7 @@ from integrations.azure_devops import (  # noqa: E402
 
 
 def _package_path(run_dir: Path) -> Path:
-    run = read_json(run_dir / "run.json")
-    return Path(run["artifact_root"]) / "output" / "azure" / "azure-export-package.json"
+    return artifact_root_of(run_dir) / "output" / "azure" / "azure-export-package.json"
 
 
 def receipts_path(run_dir: Path) -> Path:
@@ -78,6 +77,7 @@ def journal_for(run_dir: Path, plan_digest: str) -> Any:
         entry = {**event, "plan_digest": plan_digest, "at": _now(), "previous": state["previous"]}
         entry["digest"] = stable_digest(entry)
         path.parent.mkdir(parents=True, exist_ok=True)
+        detach_hard_link(path)
         with path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
             handle.flush()
