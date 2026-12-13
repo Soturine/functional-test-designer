@@ -410,6 +410,16 @@
         "REQUIRES_FIXTURE_RESET"
       ]
     },
+    "restoration": {
+      "description": "v2.8.0: typed restoration strategy; state_contract stays its two-value projection",
+      "enum": [
+        "READ_ONLY",
+        "SELF_CLEANING",
+        "REQUIRES_FIXTURE_RESET",
+        "ISOLATED_DATABASE",
+        "EXTERNAL_STATE"
+      ]
+    },
     "execution_variants": {
       "type": "array",
       "items": {

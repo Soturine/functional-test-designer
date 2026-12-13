@@ -85,6 +85,7 @@ def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[st
         "oracle_steps": _oracle_steps(case),
         "postconditions": list(case.get("postconditions", [])), "cleanup": list(case.get("cleanup", [])),
         "state_contract": case.get("state_contract"),
+        **({"restoration": case["restoration"]} if case.get("restoration") else {}),
         "request_contract": case.get("request_contract"),
         "execution_variants": list(case.get("execution_variants", [])),
         # configuration applicability is not modelled by FTD yet: an executor must not fan a case

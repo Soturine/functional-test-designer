@@ -42,7 +42,7 @@ PROCEDURE_KEYS = {"procedures"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
-    "request_contract",
+    "request_contract", "restoration",
 }
 # How a case can be executed beyond its default surface (e.g. the same flow through a real
 # device); used to place the one Test Case in more execution views, never to clone it.
@@ -54,6 +54,16 @@ TOOL_SYNTAX = re.compile(
     r"\b(?:curl\s+-|http\.(?:get|post|put|patch|delete)\s*\(|k6\s+run|jmeter\s+-|locust\s+-|"
     r"artillery\s+run|ab\s+-[nc]|wrk\s+-[tcd])", re.IGNORECASE)
 STATE_CONTRACTS = ("SELF_CLEANING", "REQUIRES_FIXTURE_RESET")
+# v2.8.0 (DF-06): who restores what, typed. A filled `cleanup` is not proof that the case owns its
+# restoration: "reset the shared seed database" is a harness reset. Optional and additive: the
+# legacy two-value state_contract is still emitted, derived from it.
+RESTORATIONS = {
+    "READ_ONLY": "SELF_CLEANING",                  # changes nothing; nothing to restore
+    "SELF_CLEANING": "SELF_CLEANING",              # the case's own cleanup undoes its own changes
+    "REQUIRES_FIXTURE_RESET": "REQUIRES_FIXTURE_RESET",  # a shared harness reset before the next case
+    "ISOLATED_DATABASE": "REQUIRES_FIXTURE_RESET",   # runs against a disposable database
+    "EXTERNAL_STATE": "REQUIRES_FIXTURE_RESET",      # state outside the system under test (device, partner)
+}
 # Words that talk about an outcome without saying what it is. An expected result made only of
 # these (plus function words) carries no oracle: "an observable result on the affected resource".
 _META_OUTCOME = {
@@ -116,10 +126,27 @@ REQUEST_LAYERS = {"API", "INTEGRATION"}
 NAMED_REQUEST = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\b|(?<![\w/])/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-{}.]*)*")
 
 
-def state_contract(cleanup: list[str]) -> str:
+def state_contract(cleanup: list[str], restoration: str | None = None) -> str:
     """Who restores state after the case: its own cleanup steps, or a harness that resets
-    the fixtures its test_data declares before the next case."""
+    the fixtures its test_data declares before the next case. A declared `restoration` decides;
+    without one (pre-2.8 procedures) the presence of cleanup steps does, as before."""
+    if restoration in RESTORATIONS:
+        return RESTORATIONS[restoration]
     return STATE_CONTRACTS[0] if cleanup else STATE_CONTRACTS[1]
+
+
+def check_restoration(raw: Any, cleanup: list[str], label: str, errors: list[str]) -> str | None:
+    restoration = _text(raw) or None
+    if restoration is None:
+        return None
+    if restoration not in RESTORATIONS:
+        errors.append(f"{label} restoration must be one of {sorted(RESTORATIONS)}")
+    elif restoration == "SELF_CLEANING" and not cleanup:
+        errors.append(f"{label} restoration SELF_CLEANING needs the cleanup steps that undo the case's own changes")
+    elif restoration == "READ_ONLY" and cleanup:
+        errors.append(f"{label} restoration READ_ONLY changes nothing, yet lists cleanup; say what the case changes "
+                      "and choose SELF_CLEANING, REQUIRES_FIXTURE_RESET, ISOLATED_DATABASE or EXTERNAL_STATE")
+    return restoration
 
 
 # Unknowns that honestly explain why a procedure cannot cite its execution path yet.
@@ -507,10 +534,12 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
         classification = classify(unknowns, suitability, test["basis"], blocking)
         for value in item.get("postconditions", []) or []:
             check_locale(f"{label}.postcondition", value, locale, errors)
+        cleanup = [_text(v) for v in item.get("cleanup", []) or [] if _text(v)]
+        restoration = check_restoration(item.get("restoration"), cleanup, label, errors)
         procedures[test["id"]] = {
             "preconditions": preconditions, "test_data": normalized_data, "steps": normalized_steps,
             "postconditions": [_text(v) for v in item.get("postconditions", []) or [] if _text(v)],
-            "cleanup": [_text(v) for v in item.get("cleanup", []) or [] if _text(v)],
+            "cleanup": cleanup, **({"restoration": restoration} if restoration else {}),
             "notes": [_text(v) for v in item.get("notes", []) or [] if _text(v)],
             "unknowns": unknowns, "oracle_step": oracle_step, "evidence_refs": evidence_refs,
             "single_step_reason": _text(item.get("single_step_reason")) or None,
@@ -631,6 +660,10 @@ def procedure_warnings(procedures: dict[str, dict[str, Any]]) -> list[str]:
         warnings.append(
             f"PROCEDURE_BOILERPLATE: {metrics['repeated_step_template_ratio']:.0%} of steps repeat another step's template"
         )
+    implicit = sorted(t for t, p in procedures.items() if p["cleanup"] and not p.get("restoration"))
+    if implicit:
+        warnings.append("RESTORATION_IMPLICIT: cleanup without a declared restoration is read as SELF_CLEANING for "
+                        f"{', '.join(implicit[:10])}; declare restoration when the cleanup is a shared reset")
     for test_id, procedure in procedures.items():
         for step in procedure["steps"]:
             if len(procedure["steps"]) > 1 and compressed_action(step["action"]):

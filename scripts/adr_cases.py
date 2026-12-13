@@ -26,10 +26,11 @@ SELECTOR = re.compile(r"\b(?:data-testid|data-test|aria-label|testid)\s*=\s*[\"'
 QUOTED = re.compile(r"\"([^\"]{2,})\"|“([^”]{2,})”")
 DEFINES = {"UPDATE", "CREATE", "CORRECT"}
 PATCHABLE = ("preconditions", "test_data", "steps", "postconditions", "cleanup", "notes", "unknowns", "evidence_refs",
-             "single_step_reason", "automation", "execution_variants", "request_contract", "oracle_step")
+             "single_step_reason", "automation", "execution_variants", "request_contract", "oracle_step",
+             "restoration")
 TRACE_FIELDS = ("requirement_refs", "source_identifiers", "tags", "question_refs", "finding_refs", "source_refs")
 DEFINITION_FIELDS = ("title", "objective", "status", "priority", "type", "requirement_refs", "preconditions",
-                     "test_data", "steps", "postconditions", "cleanup", "state_contract", "automation_suitability",
+                     "test_data", "steps", "postconditions", "cleanup", "state_contract", "restoration", "automation_suitability",
                      "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                      "execution_variants", "request_contract", "question_refs", "finding_refs", "failure_domain",
                      "test_basis", "primary_type", "tags", "notes", "source_identifiers", "claim_exercise_map",
@@ -332,7 +333,8 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         "requirement_refs": trace["requirement_refs"], "scenario_refs": scenario_refs, "coverage_point_refs": point_refs,
         "source_refs": source_refs, "preconditions": procedure["preconditions"], "test_data": procedure["test_data"],
         "steps": procedure["steps"], "postconditions": procedure["postconditions"], "cleanup": procedure["cleanup"],
-        "state_contract": procedure_stage.state_contract(procedure["cleanup"]), "tags": trace["tags"],
+        "state_contract": procedure_stage.state_contract(procedure["cleanup"], procedure.get("restoration")),
+        **({"restoration": procedure["restoration"]} if procedure.get("restoration") else {}), "tags": trace["tags"],
         "notes": procedure["notes"] + [f"{u['kind']}: {u['detail']}" for u in procedure["unknowns"]],
         "test_basis": design["basis"], "primary_type": design["primary_type"],
         "secondary_tags": list((previous or {}).get("secondary_tags", [])), "execution_status": procedure["status"],

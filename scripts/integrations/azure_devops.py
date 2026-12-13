@@ -73,6 +73,7 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         },
         "execution": {
             "state_contract": case.get("state_contract") or ("SELF_CLEANING" if case.get("cleanup") else "REQUIRES_FIXTURE_RESET"),
+            **({"restoration": case["restoration"]} if case.get("restoration") else {}),
             "required_resources": list(case.get("required_resources") or []),
             "environment_requirements": list(case.get("environment_requirements") or []),
             "variants": [dict(v) for v in case.get("execution_variants") or []],
@@ -482,7 +483,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
                                    for q in payload.get("question_details") or []]),
         section("Preconditions", payload.get("preconditions", [])), section("Test data", data),
         section("Postconditions", payload.get("postconditions", [])), section("Cleanup", payload.get("cleanup", [])),
-        section("State contract", [execution.get("state_contract")] if execution.get("state_contract") else []),
+        section("State contract", [execution.get("restoration") or execution.get("state_contract")]
+                if execution.get("state_contract") else []),
         section("Request contract", [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
                                      for k, v in contract.items() if v]),
         section("Execution variants", [f"{v.get('kind')}: {v.get('description')}" for v in execution.get("variants", [])]),

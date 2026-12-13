@@ -55,6 +55,9 @@ LABELS = {
         "rc_varies": "O que varia", "rc_measurements": "Medições",
         "SELF_CLEANING": "o próprio caso limpa (ver Limpeza)",
         "REQUIRES_FIXTURE_RESET": "o harness deve reiniciar as fixtures de Dados de teste antes do próximo caso",
+        "READ_ONLY": "somente leitura: o caso não altera estado",
+        "ISOLATED_DATABASE": "executa em banco de dados descartável e isolado",
+        "EXTERNAL_STATE": "depende de estado externo (dispositivo, parceiro) restaurado fora do sistema",
         "execution_plan": "Plano de execução", "plan_order": "Ordem", "plan_post_suite": "pós-suíte",
         "view_functional": "Por requisito", "view_all": "Todos", "view_families": "Famílias", "modal_page": "Visão", "notes": "Notas", "post_suite": "Pós-suíte", "post_suite_rationale": "Motivação",
         "post_suite_related": "Test Cases relacionados", "post_suite_lineage": "Origem (execução pós-suíte · run)",
@@ -118,6 +121,9 @@ LABELS = {
         "rc_varies": "What varies", "rc_measurements": "Measurements",
         "SELF_CLEANING": "the case cleans up itself (see Cleanup)",
         "REQUIRES_FIXTURE_RESET": "the harness must reset the Test Data fixtures before the next case",
+        "READ_ONLY": "read-only: the case changes no state",
+        "ISOLATED_DATABASE": "runs against a disposable, isolated database",
+        "EXTERNAL_STATE": "depends on external state (device, partner) restored outside the system",
         "execution_plan": "Execution plan", "plan_order": "Order", "plan_post_suite": "post-suite",
         "view_functional": "By requirement", "view_all": "All", "view_families": "Families", "modal_page": "View", "notes": "Notes", "post_suite": "Post-suite", "post_suite_rationale": "Rationale",
         "post_suite_related": "Related Test Cases", "post_suite_lineage": "Origin (post-suite run · run)",
@@ -820,7 +826,8 @@ def _execution_context_markdown(case: dict[str, Any], labels: dict[str, str]) ->
         sections.append(f"## {labels['execution_variants']}\n" + "\n".join(
             f"- **{v['kind']}:** {v['description']}" for v in case["execution_variants"]))
     if case.get("state_contract"):
-        sections.append(f"## {labels['state_contract']}\n{case['state_contract']} — {labels[case['state_contract']]}")
+        shown = case.get("restoration") or case["state_contract"]
+        sections.append(f"## {labels['state_contract']}\n{shown} — {labels[shown]}")
     return sections
 
 
@@ -835,7 +842,8 @@ def _execution_context_html(case: dict[str, Any], labels: dict[str, str]) -> str
             + "</ul></section>")
     if case.get("state_contract"):
         parts.append(f"<p class=\"muted\"><strong>{esc(labels['state_contract'])}:</strong> "
-                     f"{esc(case['state_contract'])} — {esc(labels[case['state_contract']])}</p>")
+                     f"{esc(case.get('restoration') or case['state_contract'])} — "
+                     f"{esc(labels[case.get('restoration') or case['state_contract']])}</p>")
     return "".join(parts)
 
 
