@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from common import text, StageError, normalize, similarity
+from common import text, StageError, content_tokens, jaccard, negated, normalize, similarity
 from design import check_locale, unknown_keys
 
 
@@ -152,6 +152,17 @@ def check_restoration(raw: Any, cleanup: list[str], label: str, errors: list[str
         errors.append(f"{label} restoration READ_ONLY changes nothing, yet lists cleanup; say what the case changes "
                       "and choose SELF_CLEANING, REQUIRES_FIXTURE_RESET, ISOLATED_DATABASE or EXTERNAL_STATE")
     return restoration
+
+
+OPPOSITE_WORDING_OVERLAP = 0.8  # as in expansion: near-identical wording, so polarity decides
+
+
+def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:
+    """An oracle_alignment is evidence only when it connects the two sides: it names something the
+    step shows and something the designed oracle requires. A generic sentence ("this step proves the
+    expected result") connects nothing; whether the connection is true is the reviewer's judgement."""
+    said = content_tokens(alignment)
+    return len(alignment.split()) >= 6 and bool(said & content_tokens(observed)) and bool(said & content_tokens(expected))
 
 
 def check_claim_steps(raw: Any, test: dict[str, Any], steps: int, label: str, errors: list[str]) -> dict[str, int]:
@@ -532,12 +543,21 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                 # Word overlap is only a first signal: a concrete observation may share no word with
                 # the designed oracle (an HTTP code, "exactly one reading"). The agent then states how
                 # the step proves the oracle; the runtime keeps and surfaces that statement.
-                if similarity(observed, test["expected"]) < 0.4 and len(alignment.split()) < 6:
+                overlap = similarity(observed, test["expected"])
+                if overlap < 0.4 and not grounded_alignment(alignment, observed, test["expected"]):
                     errors.append(
                         f"{label} step {oracle_step} does not observe the designed oracle {test['expected']!r}; "
                         "observe it, point oracle_step at the step that does, or state in oracle_alignment how this "
-                        "step's result proves it"
+                        "step's result proves it (naming what the step shows and what the oracle requires)"
                     )
+                # Same words, opposite polarity ("no membership is created" / "a membership is created")
+                # is a contradiction, not a paraphrase: no alignment can explain it away. Symmetric overlap,
+                # so a longer, differently worded observation ("EMAIL_OLD is absent from the member list")
+                # is never read as the same sentence negated.
+                if (jaccard(observed, test["expected"]) >= OPPOSITE_WORDING_OVERLAP
+                        and negated(observed) != negated(test["expected"])):
+                    errors.append(f"{label} step {oracle_step} states the opposite of the designed oracle "
+                                  f"{test['expected']!r}: {observed!r}")
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))
                         if not FIXTURE_SHAPE.search(value) and value not in observed and value.strip('"“”') not in observed]
                 if lost:

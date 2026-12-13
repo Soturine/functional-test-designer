@@ -98,6 +98,15 @@ class ProcedureStageTests(unittest.TestCase):
         result = run.submit("procedures")
         self.assertTrue(any(w.startswith("ORACLE_ALIGNED_BY_AGENT") and "TC-003" in w for w in result["warnings"]))
 
+    def test_an_oracle_step_with_the_same_words_and_opposite_meaning_is_refused(self) -> None:
+        def flip(pack):
+            procedure(pack, "T4")["steps"][-1]["expected_result"] = (
+                "The page shows \"Invitation expired\" and a membership is created for EMAIL_OLD.")
+            procedure(pack, "T4")["oracle_alignment"] = "the page shows Invitation expired so the membership is handled"
+        run = self.reach_procedures("saas-accounts", flip)
+        with self.assertRaisesRegex(StageError, "states the opposite of the designed oracle"):
+            run.submit("procedures")
+
     def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
         from procedures import malformed_prose
         self.assertFalse(malformed_prose("Values in the range [1, 10) are accepted."))

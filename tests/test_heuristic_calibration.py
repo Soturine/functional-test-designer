@@ -12,8 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from common import similarity  # noqa: E402
-from procedures import compressed_action, hidden_subtest, malformed_prose, semantically_empty  # noqa: E402
+from common import jaccard, negated, similarity  # noqa: E402
+from procedures import (OPPOSITE_WORDING_OVERLAP, compressed_action, grounded_alignment, hidden_subtest,  # noqa: E402
+                        malformed_prose, semantically_empty)
 
 VALID_ACTIONS = [
     "Open the invitation link as EMAIL_NEW and accept it.",
@@ -82,6 +83,53 @@ class HeuristicCalibrationTests(unittest.TestCase):
         below = [o for d, o, ok in ORACLES if ok and similarity(o, d) < 0.4]
         # measured in v2.8.0: 4 of 10 valid concrete observations; each needs an oracle_alignment
         self.assertLessEqual(len(below), 4)
+
+
+# Near-identical wording, opposite meaning: the overlap rule alone would accept every one.
+CONTRADICTIONS = [
+    ("The page shows \"Invitation expired\" and no membership is created.",
+     "The page shows \"Invitation expired\" and a membership is created."),
+    ("O pedido não é cancelado.", "O pedido é cancelado."),
+    ("El pago no queda registrado.", "El pago queda registrado."),
+]
+# Same meaning, different polarity words: not a contradiction, so never refused as one.
+AGREEMENTS = [
+    ("The page shows \"Invitation expired\" and no membership is created.",
+     "The page shows \"Invitation expired\" and EMAIL_OLD is absent from the member list of the account."),
+    ("Nenhuma cobrança é criada.", "A lista de cobranças do cliente continua vazia."),
+]
+# (alignment, observed, designed, grounded): whether the statement connects both sides. A grounded
+# but wrong statement still passes the runtime: it is surfaced for the reviewer, never approved.
+ALIGNMENTS = [
+    ("the collaborator badge on the team dashboard is shown only to users who joined with the Member role",
+     "EMAIL_NEW sees the team dashboard with its collaborator badge.", "The user joins the account with the Member role.", True),
+    ("an HTTP 422 with code REFUND_EXCEEDS_CAPTURE is the refusal of a refund above the captured amount",
+     "The API answers 422 with code REFUND_EXCEEDS_CAPTURE.", "The refund is rejected because it exceeds the captured amount.", True),
+    ("This step proves the expected result as the test requires.",
+     "The API answers 422 with code REFUND_EXCEEDS_CAPTURE.", "The refund is rejected because it exceeds the captured amount.", False),
+    ("ok", "The invitation page loads.", "The user joins the account with the Member role.", False),
+    # convincing but wrong: a loading page does not prove membership; grounded, so only the reviewer can refuse it
+    ("the invitation page loads only after the user joins the account with the Member role",
+     "The invitation page loads.", "The user joins the account with the Member role.", True),
+]
+
+
+class JustificationTests(unittest.TestCase):
+    def test_a_near_identical_opposite_observation_is_a_contradiction(self) -> None:
+        for designed, observed in CONTRADICTIONS:
+            with self.subTest(designed=designed):
+                self.assertGreaterEqual(jaccard(observed, designed), OPPOSITE_WORDING_OVERLAP)
+                self.assertNotEqual(negated(observed), negated(designed))
+
+    def test_a_differently_worded_agreement_is_not_a_contradiction(self) -> None:
+        for designed, observed in AGREEMENTS:
+            with self.subTest(designed=designed):
+                self.assertLess(jaccard(observed, designed), OPPOSITE_WORDING_OVERLAP)
+
+    def test_only_an_alignment_that_connects_both_sides_counts(self) -> None:
+        for alignment, observed, designed, grounded in ALIGNMENTS:
+            with self.subTest(alignment=alignment):
+                self.assertEqual(grounded, grounded_alignment(alignment, observed, designed))
 
 
 if __name__ == "__main__":
