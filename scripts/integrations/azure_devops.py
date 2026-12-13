@@ -507,9 +507,14 @@ def build_publication_plan(
     package: dict[str, Any], mapping: dict[str, Any], remote: Any, target: dict[str, Any], source: dict[str, Any],
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
     rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
-    uncertain_keys: tuple[str, ...] | list[str] = (),
+    uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped",
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
+
+    `layout` (v2.8.0, DF-13) is independent of what is selected: `grouped` (the compatible
+    default) creates or reuses one child suite per FTD group; `root-only` creates no suite and
+    places every selected case exactly once directly in the plan root, or in the explicit
+    `root_suite` when one is named.
 
     `emit` (FTD ADR only) produces the Work Item fields of a payload instead of `work_item_fields`;
     the synchronization hash then covers exactly those fields and each operation carries them for
@@ -525,6 +530,8 @@ def build_publication_plan(
       (state, assignee, a manual tag) is rebased instead of blocking;
     - suites keep a stable identity (FTD group id -> suite id) across label changes and reorders;
     - `link_requirements` adds missing Tests/Tested By links to mapped requirement Work Items."""
+    if layout not in LAYOUTS:
+        raise PublicationError("LAYOUT_UNSUPPORTED", f"layout must be one of {LAYOUTS}")
     remote = ReadOnlyRemote(remote)
     resolved = resolve_target(remote, target)
     project_id, plan_id = resolved["project"]["id"], resolved["plan"]["id"]
@@ -547,11 +554,11 @@ def build_publication_plan(
     for case in cases:
         key = case["export_key"]
         payload = map_test_case({**case, "id": key, "tags": case.get("execution_tags", [])})
-        if emit is None:
+        fields = emit(case, payload) if emit is not None else None
+        if fields is None:  # canonical representation (also an untouched case of an effective ADR suite)
             content_hash = publication_hash(payload, key)
             entry = {"export_key": key, "content_hash": content_hash, "payload": payload}
         else:
-            fields = emit(case, payload)
             content_hash = _hash({"contract_version": AZURE_WORK_ITEM_CONTRACT_VERSION, "fields": fields})
             entry = {"export_key": key, "content_hash": content_hash, "payload": payload, "fields": fields}
         prior = entries.get(key)
@@ -559,7 +566,7 @@ def build_publication_plan(
                                     include_blocked=include_blocked)
         if reason:
             operations.append({**entry, "action": "SKIPPED", "reason": reason, "status": case["status"]})
-        elif prior and prior.get("adr_run_id") and emit is None:
+        elif prior and prior.get("adr_run_id") and fields is None and emit is None:
             operations.append({**entry, "action": "CONFLICT", "reason": "MANAGED_BY_ADR_LINEAGE",
                                "work_item_id": prior.get("external_id"), "adr_run_id": prior["adr_run_id"]})
         elif prior and prior.get("project_id") not in (None, project_id):
@@ -612,7 +619,22 @@ def build_publication_plan(
     known_suites = mapping.get("suites", {}).get(str(plan_id), {}) if plan_id is not None else {}
     suites, placements = [], []
     publishable = {op["export_key"] for op in operations if op["action"] in {"CREATE", "UPDATE", "UNCHANGED"}}
-    for suite in package.get("suites", []):
+    operation_of = {op["export_key"]: op for op in operations}
+
+    def placed(key: str, present: set[int]) -> bool:
+        op = operation_of.get(key)
+        return bool(op and op.get("work_item_id") and int(op["work_item_id"]) in present)
+
+    if layout == "root-only":
+        name = (resolved["root_suite"] or {}).get("name") or resolved["plan"]["name"]
+        present = set(remote.list_suite_test_cases(project_id, plan_id, parent_id)) \
+            if plan_id is not None and parent_id is not None else set()
+        suites.append({"name": name, "identity": None, "action": "ROOT", "suite_id": parent_id})
+        ordered = [k for s in package.get("suites", []) for k in s["test_case_refs"]] + [c["export_key"] for c in cases]
+        for order, key in enumerate(dict.fromkeys(k for k in ordered if k in publishable), 1):
+            if not placed(key, present):
+                placements.append({"suite": name, "export_key": key, "order": order})
+    for suite in package.get("suites", []) if layout == "grouped" else []:
         identity = suite_identity(suite)
         mapped = [s for s in existing if str(s["id"]) == str(known_suites.get(identity))]
         same = mapped or [s for s in existing if s["name"] == suite["suite_name"]]
@@ -627,8 +649,7 @@ def build_publication_plan(
                        "suite_id": same[0]["id"] if same else None, "suite_type": suite.get("suite_type"),
                        **({"remote_name": mapped[0]["name"]} if renamed else {})})
         for order, key in enumerate(suite["test_case_refs"], 1):
-            op = next((o for o in operations if o["export_key"] == key), None)
-            if key in publishable and not (op and op.get("work_item_id") and int(op["work_item_id"]) in present):
+            if key in publishable and not placed(key, present):
                 placements.append({"suite": suite["suite_name"], "export_key": key, "order": order})
     summary = {
         "create_test_cases": sum(o["action"] == "CREATE" for o in operations),
@@ -640,6 +661,7 @@ def build_publication_plan(
         "reuse_suites": sum(s["action"] == "REUSE" for s in suites),
         "add_suite_placements": len(placements), "delete_operations": 0,
     }
+    resolved = {**resolved, "layout": layout}
     links = requirement_links(package, operations, remote, project_id, can_read_fields) if link_requirements else []
     reconciliation.update(links=len(links), create_plan=bool(resolved["plan"].get("create")),
                           rename_suites=sum(s["action"] == "RENAME" for s in suites))
@@ -649,6 +671,77 @@ def build_publication_plan(
         "operations": {"test_cases": operations, "suites": suites, "placements": placements, "links": links},
         "summary": summary, "reconciliation": reconciliation,
     }
+
+
+LAYOUTS = ("grouped", "root-only")
+
+
+def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any]) -> dict[str, Any]:
+    """READ-BACK (DF-15): compare every managed field of every published case of the plan with
+    the remote Work Item, and every planned placement with the suite's members. Reads only. A
+    matching Test Case is a synchronized definition, never an executed test."""
+    remote = ReadOnlyRemote(remote)
+    target = plan["target"]
+    project_id = target["project"]["id"]
+    plan_id, root_suite_id = target["plan"]["id"], target["plan"].get("root_suite_id")
+    if plan_id is None:  # the plan was created by apply: find it again by its exact name
+        named = [p for p in remote.list_test_plans(project_id) if p["name"] == target["plan"]["name"]]
+        if len(named) != 1:
+            raise PublicationError("TARGET_MISMATCH", f"{len(named)} Test Plans are named {target['plan']['name']!r}")
+        plan_id, root_suite_id = named[0]["id"], named[0]["root_suite_id"]
+    entries = mapping.get("test_cases", {})
+    cases, mismatched = [], 0
+    for op in plan["operations"]["test_cases"]:
+        key = op["export_key"]
+        if op["action"] not in {"CREATE", "UPDATE", "UNCHANGED"}:
+            cases.append({"export_key": key, "status": "NOT_PUBLISHED", "action": op["action"]})
+            continue
+        entry = entries.get(key)
+        if not entry:
+            cases.append({"export_key": key, "status": "MISSING", "reason": "no mapping entry after apply"})
+            mismatched += 1
+            continue
+        expected = op.get("fields") or work_item_fields(op["payload"], key)
+        detail = remote.get_work_item_detail(project_id, int(entry["external_id"]))
+        actual = detail.get("fields") or {}
+        differences = []
+        for name, value in expected.items():
+            if name == "System.Tags":
+                missing = sorted(set(split_tags(value)) - set(split_tags(actual.get(name))))
+                if missing:
+                    differences.append({"field": name, "missing_tags": missing})
+            elif actual.get(name) != value:
+                differences.append({"field": name})
+        mismatched += bool(differences)
+        cases.append({"export_key": key, "work_item_id": int(entry["external_id"]), "rev": detail.get("rev"),
+                      "status": "MISMATCH" if differences else "VERIFIED", "differences": differences})
+    work_item = {c["export_key"]: c.get("work_item_id") for c in cases}
+    suite_ids = {s["name"]: s.get("suite_id") for s in plan["operations"]["suites"]}
+    known = (mapping.get("suites") or {}).get(str(plan_id), {})
+    for suite in plan["operations"]["suites"]:
+        if suite.get("identity") in known:
+            suite_ids[suite["name"]] = known[suite["identity"]]
+    suite_ids.update({s["name"]: (target.get("root_suite") or {}).get("id") or root_suite_id
+                      for s in plan["operations"]["suites"] if s["action"] == "ROOT"})
+    members: dict[Any, list[int]] = {}
+    placements = []
+    for placement in plan["operations"]["placements"]:
+        suite_id = suite_ids.get(placement["suite"])
+        if suite_id not in members:
+            members[suite_id] = list(remote.list_suite_test_cases(project_id, plan_id, suite_id)) if suite_id else []
+        wanted = work_item.get(placement["export_key"])
+        count = members[suite_id].count(wanted) if wanted else 0
+        status = "VERIFIED" if count == 1 else ("DUPLICATED" if count > 1 else "MISSING")
+        mismatched += status != "VERIFIED"
+        placements.append({**placement, "suite_id": suite_id, "status": status})
+    statuses = [c["status"] for c in cases]
+    return {"status": "VERIFIED" if not mismatched else "MISMATCH", "remote_writes": 0,
+            "summary": {"verified": statuses.count("VERIFIED"), "mismatch": statuses.count("MISMATCH"),
+                        "missing": statuses.count("MISSING"), "not_published": statuses.count("NOT_PUBLISHED"),
+                        "placements_verified": sum(p["status"] == "VERIFIED" for p in placements),
+                        "placements_failed": sum(p["status"] != "VERIFIED" for p in placements)},
+            "test_cases": cases, "placements": placements,
+            "note": "read-back of the synchronized definitions; no Test Case was executed"}
 
 
 def suite_identity(suite: dict[str, Any]) -> str:
@@ -738,6 +831,7 @@ def publication_preview(plan: dict[str, Any]) -> str:
         f"Project: {t['project']['name']} ({t['project']['id']})",
         f"Test Plan: {t['plan']['name']} ({t['plan']['id']})",
         f"Root Suite: {root}",
+        f"Layout: {t.get('layout', 'grouped')}",
         f"Source: {plan['source'].get('run_id')} + {str(plan['source'].get('package_digest'))[:12]}",
         f"Canonical digest: {plan['source'].get('canonical_digest')}",
         "",
@@ -854,6 +948,8 @@ def apply_publication_plan(
             suite_of[suite["name"]] = int(remote.create_suite(project_id, plan_id, parent_id, suite["name"])["id"])
             writes += 1
             record({"event": "DONE", "kind": "create_suite", "name": suite["name"], "suite_id": suite_of[suite["name"]]})
+        elif suite["action"] == "ROOT":  # root-only layout: the plan root (known only now when created)
+            suite_of[suite["name"]] = int(parent_id)
         elif suite["action"] in {"REUSE", "RENAME"}:
             suite_of[suite["name"]] = int(suite["suite_id"])
             if suite["action"] == "RENAME":

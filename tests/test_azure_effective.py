@@ -1,0 +1,147 @@
+"""v2.8.0 H08 (DF-11, DF-13, DF-14, DF-15, DF-16, DF-20): first publication of the complete
+effective suite after several ADR rounds, root-only versus grouped layout, and a read-back of
+every managed field and placement. A fake Azure DevOps only; nothing connects anywhere.
+
+Rounds (synthetic `saas-accounts`): 1 updates TC-002 and creates TC-013; 2 updates TC-013 and
+creates TC-014; 3 supersedes TC-005 with TC-015. The effective suite is therefore the canonical
+cases minus TC-005, with TC-002 and TC-013 at their latest definitions, plus TC-014 and TC-015."""
+
+from __future__ import annotations
+
+import io
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import adr  # noqa: E402
+import adr_azure  # noqa: E402
+import adr_support as fx  # noqa: E402
+import azure_publish as pub  # noqa: E402
+from integrations import azure_devops as ado  # noqa: E402
+from test_azure_publish import ORG, TARGET, FakeAzure  # noqa: E402
+
+
+class EffectivePublicationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture = fx.AdrRun()
+        fx.write_corpus(cls.fixture.corpus)
+        cls.fixture.round()
+        (cls.fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
+        cls.fixture.round(fx.round2_analysis(), fx.round2_procedures())
+        (cls.fixture.corpus / fx.ROUND3_FILE).write_text(fx.ROUND3_TEXT, encoding="utf-8")
+        cls.last = cls.fixture.round(fx.round3_analysis(), fx.round3_procedures())["adr_run_id"]
+        cls.document = adr.load_effective(cls.fixture.run_dir, cls.last)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.fixture.close()
+
+    def setUp(self) -> None:
+        state = self.fixture.run_dir / "integration-state"
+        if state.exists():
+            shutil.rmtree(state)
+        self.azure = FakeAzure()
+
+    def prepare(self, layout: str = "root-only", selection: str = "effective", target=None) -> dict:
+        return pub.prepare(self.fixture.run_dir, target or TARGET, self.azure, adr=self.last, selection=selection,
+                           layout=layout)
+
+    def plan_path(self) -> Path:
+        return Path(self.prepare_result["plan"])
+
+    def publish(self, layout: str = "root-only") -> dict:
+        self.prepare_result = self.prepare(layout)
+        return pub.apply(self.plan_path(), self.azure, approved=True)
+
+    def test_the_effective_package_is_every_active_case_at_its_current_definition(self) -> None:
+        package = adr_azure.build_effective_package(self.fixture.run_dir, self.document)
+        states = self.document["case_states"]
+        active = [c for c in self.document["cases"] if states[c["id"]]["state"] == "ACTIVE"]
+        self.assertEqual([states[c["id"]]["export_key"] for c in active], [r["export_key"] for r in package["test_cases"]])
+        by_key = {r["export_key"]: r for r in package["test_cases"]}
+        self.assertNotIn("canonical:TC-005", by_key)
+        self.assertEqual(["canonical:TC-005"], [r["export_key"] for r in package["retired"]])
+        self.assertEqual("adr-001", by_key["canonical:TC-002"]["adr"]["adr_run_id"])  # not the latest round
+        self.assertEqual("adr-002", by_key["adr:TC-013"]["adr"]["adr_run_id"])
+        self.assertNotIn("adr", by_key["canonical:TC-001"])  # untouched: canonical representation
+        tc002 = next(c for c in self.document["cases"] if c["id"] == "TC-002")
+        self.assertEqual(tc002["steps"][-1]["expected_result"],
+                         by_key["canonical:TC-002"]["steps"][-1]["expected_result"])
+
+    def test_a_first_root_only_publication_creates_every_active_case_once_and_no_suite(self) -> None:
+        result = self.publish("root-only")
+        self.assertEqual("APPLIED", result["status"])
+        active = sum(s["state"] == "ACTIVE" for s in self.document["case_states"].values())
+        self.assertEqual(active, self.azure.calls.count("create_test_case"))
+        self.assertEqual(0, self.azure.calls.count("create_suite"))
+        self.assertEqual(active, len(self.azure.members[100]))
+        self.assertEqual(len(set(self.azure.members[100])), len(self.azure.members[100]))
+        report = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual("VERIFIED", report["status"])
+        self.assertEqual((active, 0, active), (report["summary"]["verified"], report["summary"]["mismatch"],
+                                               report["summary"]["placements_verified"]))
+        # repeated: no write at all
+        again = self.prepare("root-only")
+        self.assertEqual((0, 0, active, 0), (again["summary"]["create_test_cases"], again["summary"]["update_test_cases"],
+                                             again["summary"]["unchanged"], again["summary"]["add_suite_placements"]))
+
+    def test_grouped_layout_keeps_one_suite_per_group(self) -> None:
+        self.publish("grouped")
+        self.assertGreater(self.azure.calls.count("create_suite"), 0)
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+
+    def test_read_back_reports_a_field_that_differs_remotely(self) -> None:
+        self.publish("root-only")
+        mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+        self.azure.edit(int(mapping["canonical:TC-001"]["external_id"]), **{"System.Title": "edited by hand"})
+        report = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual("MISMATCH", report["status"])
+        wrong = [c for c in report["test_cases"] if c["status"] == "MISMATCH"]
+        self.assertEqual(["canonical:TC-001"], [c["export_key"] for c in wrong])
+        self.assertEqual([{"field": "System.Title"}], wrong[0]["differences"])
+        self.assertEqual(0, len(self.azure.writes()) - self.azure.writes().count("create_test_case")
+                         - self.azure.writes().count("add_test_cases_to_suite"))
+
+    def test_a_created_plan_and_root_placement_are_read_back(self) -> None:
+        self.prepare_result = self.prepare("root-only", target={**TARGET, "plan": "Fresh", "create_plan": True})
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+
+    def test_the_lineage_metadata_names_the_round_that_defined_each_case(self) -> None:
+        self.publish("root-only")
+        mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+        self.assertEqual("adr-001", mapping["canonical:TC-002"]["adr_run_id"])
+        self.assertNotIn("adr_run_id", mapping["canonical:TC-001"])
+        described = self.azure.items[int(mapping["adr:TC-013"]["external_id"])]["fields"]["System.Description"]
+        self.assertEqual("adr-002", adr_azure.read_adr_metadata(described)["adr_run_id"])
+
+    def test_a_plan_applies_the_root_it_lives_in(self) -> None:
+        self.prepare_result = self.prepare("root-only")
+        with tempfile.TemporaryDirectory() as temporary:
+            copy = Path(temporary) / "copy"
+            shutil.copytree(self.fixture.artifacts, copy)
+            plan = copy / self.plan_path().relative_to(self.fixture.artifacts)
+            self.assertEqual(copy.resolve() / ".ftd" / "runs" / self.fixture.run_dir.name,
+                             pub.run_of_plan(plan, self.fixture.run_dir.name))
+
+    def test_an_unsupported_combination_is_refused_before_any_credential(self) -> None:
+        with mock.patch.object(pub, "remote_for", side_effect=AssertionError("credential requested")):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = pub.main(["--prepare", "--run", str(self.fixture.run_dir), "--organization", ORG, "--project", "Shop",
+                                 "--plan", "Release", "--selection", "effective"])
+        self.assertEqual(1, code)
+        self.assertIn("--selection effective publishes a finalized ADR round", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

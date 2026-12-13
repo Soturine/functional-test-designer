@@ -23,7 +23,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import file_digest, read_json, stable_digest, write_json
+from common import artifact_root_of, file_digest, read_json, stable_digest, write_json
 import azure_export
 import pipeline
 from integrations import azure_devops as ado
@@ -124,6 +124,52 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
     }
 
 
+def build_effective_package(run_dir: Path, document: dict[str, Any]) -> dict[str, Any]:
+    """DF-14: the complete effective suite after a finalized round, for a first publication after
+    several rounds (canonical A,B,C; round 1 changes A and adds D; round 2 changes B -> A', B', C, D).
+    Every ACTIVE case travels at its current definition under its stable export key. A case no
+    round touched keeps its canonical payload (no ADR block, the canonical synchronization hash);
+    a changed or created case carries the ADR block of the round that last changed it — never of
+    the latest round (DF-16). Retired cases are listed, not published and never deleted."""
+    states, history = document["case_states"], document["case_history"]
+    decisions = {d["id"]: d for d in document["decisions"]}
+    records = []
+    for case in document["cases"]:
+        cid = case["id"]
+        if states[cid]["state"] != "ACTIVE":
+            continue
+        record = azure_export._export_canonical_case(case)
+        record["export_key"] = states[cid]["export_key"]
+        changes = [h for h in history.get(cid, []) if h["action"] in {*PUBLISHED_ACTIONS, "ABSORB"}]
+        if changes:
+            last = changes[-1]
+            record["adr"] = {
+                "adr_run_id": last["adr_run_id"], "action": last["action"], "impact": last["impact"],
+                "decision_refs": last["decisions"], "previous_definition_digest": last["previous_definition_digest"],
+                "effective_definition_digest": last["effective_definition_digest"],
+                "supersedes": states[cid].get("supersedes"), "changed_fields": last["changed_fields"],
+                "maintenance": lineage({"id": cid, "action": last["action"]}, states),
+                "semantic_change": any(h["action"] != "CREATE" and set(h["changed_fields"]) & SEMANTIC_FIELDS
+                                       for h in changes),
+                "source_refs": [{"source": p["source"], "reference": p["reference"]}
+                                for d in last["decisions"] if d in decisions for p in decisions[d].get("provenance", [])],
+            }
+        records.append(record)
+    retired = [{"export_key": state["export_key"], "local_id": cid, "state": state["state"],
+                "remote_action": "NONE_KEEP_HISTORY"} for cid, state in states.items() if state["state"] != "ACTIVE"]
+    return {
+        "schema_version": "adr-1", "kind": "FTD_ADR_AZURE_EFFECTIVE",
+        "source_run": {"run_id": Path(run_dir).name, "canonical_digest": document["parent"]["canonical_digest"]},
+        "adr": {"adr_run_id": document["adr_run_id"], "effective_digest": document["effective_digest"],
+                "previous_adr_id": document["previous_adr_id"], "lineage": document["lineage"]},
+        "test_cases": records, "suites": effective_suites(run_dir, document), "supersede_proposals": [],
+        "consolidation_proposals": [], "retired": retired,
+        "diagnostics": {"active": len(records), "changed_by_rounds": sum("adr" in r for r in records),
+                        "unchanged_canonical": sum("adr" not in r for r in records), "retired_not_published": len(retired),
+                        "untouched": 0, "delete_operations": 0, "live_azure_calls": 0},
+    }
+
+
 def lineage(entry: dict[str, Any], states: dict[str, Any]) -> dict[str, Any]:
     """The lineage an executor needs to keep results attributable (FTE `plan-reexecution`):
     what kind of change this is, which export keys it supersedes or absorbed. Empty lists are
@@ -194,7 +240,8 @@ def _package(run_dir: Path, adr_id: str) -> tuple[Path, dict[str, Any], dict[str
     import adr
     document = adr.load_effective(Path(run_dir), adr_id)
     manifest = adr.verify_round_manifest(adr._round_dir(Path(run_dir), adr_id))
-    path = Path(manifest["outputs"]["azure/azure-adr-export-package.json"]["path"])
+    # the package of the root the run lives in now, not the absolute path recorded at finalize
+    path = artifact_root_of(run_dir) / "output" / "adr" / adr_id / "azure" / "azure-adr-export-package.json"
     if not path.is_file() or file_digest(path) != manifest["outputs"]["azure/azure-adr-export-package.json"]["digest"]:
         raise ado.PublicationError("PACKAGE_CHANGED", "the ADR delta package changed since finalize; finalize a new ADR round")
     package = read_json(path)
@@ -203,25 +250,45 @@ def _package(run_dir: Path, adr_id: str) -> tuple[Path, dict[str, Any], dict[str
     return path, package, document
 
 
-def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any, *,
-                review_decisions: dict[str, str] | None = None) -> dict[str, Any]:
-    """Read-only: plan the ADR delta against the explicit target. Zero remote writes."""
-    run_dir = Path(run_dir).resolve()
+def _selected(run_dir: Path, adr_id: str, selection: str) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
+    """The verified package of a selection and its digest: the finalized delta file, or the
+    effective package rebuilt from the verified effective state (never read from a file)."""
     path, package, document = _package(run_dir, adr_id)
+    if selection == "delta":
+        return path, package, document, file_digest(path)
+    if selection == "effective":
+        effective = build_effective_package(run_dir, document)
+        return path, effective, document, stable_digest(effective)
+    raise ado.PublicationError("SELECTION_UNSUPPORTED", f"selection must be delta or effective, not {selection!r}")
+
+
+def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any, *,
+                review_decisions: dict[str, str] | None = None, selection: str = "delta",
+                layout: str = "grouped") -> dict[str, Any]:
+    """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
+    Zero remote writes."""
+    run_dir = Path(run_dir).resolve()
+    path, package, document, digest = _selected(run_dir, adr_id, selection)
     review_decisions = review_decisions or {}
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
     by_key = {r["export_key"]: r for r in package["test_cases"]}
-    source = {"run_id": run_dir.name, "run_dir": str(run_dir), "adr_run_id": adr_id, "package_path": str(path),
-              "package_digest": file_digest(path), "canonical_digest": package["source_run"]["canonical_digest"],
+    source = {"run_id": run_dir.name, "run_dir": str(run_dir), "adr_run_id": adr_id, "selection": selection,
+              "package_path": str(path) if selection == "delta" else None,
+              "package_digest": digest, "canonical_digest": package["source_run"]["canonical_digest"],
               "effective_digest": document["effective_digest"]}
-    plan = ado.build_publication_plan(package, mapping, remote, target, source,
-                                      emit=lambda case, payload: adr_fields(by_key[case["export_key"]], payload))
+
+    def emit(case: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+        record = by_key[case["export_key"]]
+        return adr_fields(record, payload) if "adr" in record else None
+    plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout)
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
     updates = [op for op in plan["operations"]["test_cases"] if op["action"] == "UPDATE"]
     current = reader.get_work_items(project_id, [int(op["work_item_id"]) for op in updates]) if updates else {}
     for op in updates:
         record = by_key[op["export_key"]]
+        if "adr" not in record:  # an untouched canonical case: the canonical rules apply
+            continue
         work_item = int(op["work_item_id"])
         tags = [t.strip() for t in str(current.get(work_item, {}).get("tags", "")).split(";")]
         if f"ftd-key:{op['export_key']}" not in tags:
@@ -249,6 +316,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
         unchanged=actions.count("UNCHANGED"), review_required=actions.count("REVIEW_REQUIRED"),
         conflicts=actions.count("CONFLICT") + sum(s["action"] == "CONFLICT" for s in plan["operations"]["suites"]),
         supersede_proposals=len(package["supersede_proposals"]), untouched=package["diagnostics"]["untouched"],
+        retired_not_published=len(package.get("retired", [])),
         add_suite_placements=len(plan["operations"]["placements"]), delete_operations=0,
         execution_evidence_writes=0, execution_evidence_deletes=0)
     plan["operation"] = "ADR_PUBLICATION_PLAN"
@@ -260,12 +328,14 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
 
 def preview(plan: dict[str, Any]) -> str:
     s = plan["summary"]
-    lines = ado.publication_preview(plan).splitlines()[:6] + [
+    selection = plan["source"].get("selection", "delta")
+    lines = ado.publication_preview(plan).splitlines()[:7] + [
         f"ADR round: {plan['source']['adr_run_id']} (effective {plan['source']['effective_digest'][:12]})", "",
-        "ADR delta", f"CREATE                    {s['create_test_cases']}", f"UPDATE                    {s['update_test_cases']}",
+        "ADR delta" if selection == "delta" else "Complete effective suite (every active case, current definitions)", f"CREATE                    {s['create_test_cases']}", f"UPDATE                    {s['update_test_cases']}",
         f"UNCHANGED                 {s['unchanged']}", f"REVIEW_REQUIRED           {s['review_required']}",
         f"CONFLICT                  {s['conflicts']}", f"SUPERSEDE_PROPOSAL        {s['supersede_proposals']}",
-        f"DELETE                    {s['delete_operations']}", f"UNTOUCHED                 {s['untouched']}", "",
+        f"DELETE                    {s['delete_operations']}", f"UNTOUCHED                 {s['untouched']}",
+        *([f"RETIRED (kept remotely)   {s['retired_not_published']}"] if s.get("retired_not_published") else []), "",
         f"Execution evidence writes {s['execution_evidence_writes']}",
         f"Execution evidence deletes {s['execution_evidence_deletes']}"]
     return "\n".join(lines)
@@ -276,11 +346,12 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
     target and remote revisions, and only with explicit approval. REVIEW_REQUIRED and supersede
     proposals are never written."""
     import adr
+    import azure_publish
     plan = read_json(Path(plan_path))
     source = plan["source"]
-    run_dir = Path(source["run_dir"])
-    path, package, document = _package(run_dir, source["adr_run_id"])
-    if file_digest(path) != source["package_digest"]:
+    run_dir = azure_publish.run_of_plan(plan_path, source["run_id"])
+    _, package, document, digest = _selected(run_dir, source["adr_run_id"], source.get("selection", "delta"))
+    if digest != source["package_digest"]:
         raise ado.PublicationError("PACKAGE_CHANGED", "the ADR delta changed since prepare; prepare again")
     if document["effective_digest"] != source["effective_digest"] or \
             adr.verify_canonical(run_dir)["semantic_fingerprint"] != source["canonical_digest"]:
@@ -289,8 +360,9 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
     result = ado.apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved)
     if result["status"] == "APPLIED":
         written = {op["export_key"] for op in plan["operations"]["test_cases"] if op["action"] in {"CREATE", "UPDATE"}}
-        for key in written:
-            result["mapping"]["test_cases"][key].update(adr_run_id=source["adr_run_id"],
+        rounds = {r["export_key"]: r["adr"]["adr_run_id"] for r in package["test_cases"] if "adr" in r}
+        for key in written & set(rounds):  # the round that last defined the case (DF-16)
+            result["mapping"]["test_cases"][key].update(adr_run_id=rounds[key],
                                                          effective_digest=source["effective_digest"])
         ado.persist_integration_state(run_dir, result.pop("mapping"))
     record = {k: v for k, v in result.items() if k != "mapping"}
