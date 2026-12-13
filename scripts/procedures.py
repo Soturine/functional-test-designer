@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from common import text, StageError, grounded_alignment, jaccard, negated, normalize, similarity
+from common import text, StageError, grounded_alignment, jaccard, locale_language, negated, normalize, similarity
 from design import check_locale, unknown_keys
 
 
@@ -547,7 +547,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                 # so a longer, differently worded observation ("EMAIL_OLD is absent from the member list")
                 # is never read as the same sentence negated.
                 if (jaccard(observed, test["expected"]) >= OPPOSITE_WORDING_OVERLAP
-                        and negated(observed) != negated(test["expected"])):
+                        and negated(observed, locale_language(locale)) != negated(test["expected"], locale_language(locale))):
                     errors.append(f"{label} step {oracle_step} states the opposite of the designed oracle "
                                   f"{test['expected']!r}: {observed!r}")
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))

@@ -232,9 +232,13 @@ NEGATIONS = {
 _NEGATION_WORDS = set().union(*NEGATIONS.values())
 
 
-def negated(text: Any) -> bool:
-    """True when the text carries an odd number of negation markers (a double negative cancels)."""
-    return sum(word in _NEGATION_WORDS for word in normalize(text).split()) % 2 == 1
+def negated(text: Any, language: str | None = None) -> bool:
+    """True when the text carries an odd number of negation markers (a double negative cancels).
+    The markers are those of the text's language (the run's, else a clearly detected one):
+    Portuguese "no" is "em + o" ("criada no novo horario"), not a negation as in English or Spanish.
+    Unknown language: every marker counts, as before."""
+    markers = NEGATIONS.get(language or detect_language(text) or "", _NEGATION_WORDS)
+    return sum(word in markers for word in normalize(text).split()) % 2 == 1
 
 
 def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:

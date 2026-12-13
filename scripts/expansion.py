@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from common import (text, StageError, grounded_alignment, jaccard, negated, normalize, normalize_identifier,
-                    similarity)
+                    locale_language, similarity)
 from design import (
     check_locale, mechanical_templates, traceability, unknown_keys, validate_questions_and_findings,
     validate_test_intent,
@@ -87,7 +87,7 @@ GUIDANCE_DISPOSITIONS = {"MATERIALIZED", "ALREADY_COVERED", "USED_FOR_ORDERING",
 _text = text  # one shared helper (common.text)
 
 
-def intent_alignment(intent: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+def intent_alignment(intent: dict[str, Any], target: dict[str, Any], language: str | None = None) -> dict[str, Any]:
     """Compare trigger, actor/context, state, failure domain and expected outcome.
 
     ALREADY_COVERED is a semantic claim: a generic Test Case that merely shares a target
@@ -104,7 +104,7 @@ def intent_alignment(intent: dict[str, Any], target: dict[str, Any]) -> dict[str
     # one not ("is created" / "is not created"), are opposite observations. Negation words are
     # stopwords, so the overlap score alone calls them equal. Differently worded outcomes are left
     # to the overlap thresholds ("only one exists" and "no second exists" can agree).
-    polarity_match = negated(intent.get("expected")) == negated(target.get("expected"))
+    polarity_match = negated(intent.get("expected"), language) == negated(target.get("expected"), language)
     if not polarity_match and scores["expected"] >= OPPOSITE_WORDING_OVERLAP:
         misaligned.append("expected_polarity")
     return {"scores": scores, "aligned": not misaligned, "misaligned_fields": misaligned,
@@ -442,7 +442,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
         if any(not _text(intent.get(field)) for field in INTENT_FIELDS):
             errors.append(f"{label} ALREADY_COVERED requires the candidate intent ({', '.join(INTENT_FIELDS)})")
             continue
-        results = [intent_alignment(intent, target) for target in targets]
+        results = [intent_alignment(intent, target, locale_language(locale)) for target in targets]
         best = max(results, key=lambda value: sum(value["scores"].values()))
         entry["alignment"] = best
         if not any(result["aligned"] for result in results):

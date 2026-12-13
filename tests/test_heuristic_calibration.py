@@ -132,6 +132,28 @@ class CompoundClaimTests(unittest.TestCase):
                 self.assertEqual([], compound_signals(text))
 
 
+# (text, run language, negated): the markers of the run's language, else of a clearly detected
+# one. Portuguese "no" is "em + o"; with no language at all every marker counts, as before.
+POLARITY = [
+    ("Uma nova consulta é criada no novo horário com o mesmo médico.", "pt", False),
+    ("Uma nova consulta é criada no novo horário com o mesmo médico.", None, False),  # detected
+    ("O item fica no carrinho do cliente.", "pt", False),
+    ("O item não fica no carrinho do cliente.", "pt", True),
+    ("No membership is created.", "en", True),
+    ("El pago no queda registrado.", "es", True),
+    ("A pending invitation can't be created for the email.", "en", True),
+    ("A pending invitation is never not created for the email.", "en", False),
+    ("No membership is created.", None, True),
+]
+
+
+class PolarityTests(unittest.TestCase):
+    def test_negation_is_read_in_the_text_language(self) -> None:
+        for text, language, expected in POLARITY:
+            with self.subTest(text=text, language=language):
+                self.assertEqual(expected, negated(text, language))
+
+
 class JustificationTests(unittest.TestCase):
     def test_a_near_identical_opposite_observation_is_a_contradiction(self) -> None:
         for designed, observed in CONTRADICTIONS:
