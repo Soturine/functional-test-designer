@@ -34,7 +34,7 @@ States: `IMPLEMENTED` (with a regression that fails on v2.7.0 unless noted), `PA
 
 | Gate | v2.7.0 (`ca67230`) | Candidate |
 | --- | --- | --- |
-| `python -X utf8 -m unittest discover -s tests` | 711 OK (414 s) | 737 OK at `4dfb031`. Final run: see the PR |
+| `python -X utf8 -m unittest discover -s tests` | 711 OK (414 s) | 742 OK at `e297c90` (489 s) |
 | `python -X utf8 scripts/benchmark.py packs` | PASS | PASS |
 | v2.4.2 firewall | PASS | PASS (default representation unchanged) |
 | v2.6.0 baseline | PASS | PASS. The only difference from v2.7.0 is the intended `uncovered` disposition on CP-002 (its loss is authorized by ADR-007 SUPERSEDES) |
