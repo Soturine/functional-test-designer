@@ -449,6 +449,25 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
             if record["disposition"] == "NO_LONGER_EXERCISED" and len((record["reason"] or "").split()) < 3:
                 errors.append(f"{label} claim_exercises {record['claim']} NO_LONGER_EXERCISED requires a reason")
             claim_exercises.append(record)
+        stage_reviews = []
+        stages = [m.get("atomic_test_ref") for m in (previous_case or {}).get("e2e_stage_map", []) or []]
+        for decl in item.get("stage_reviews", []) or []:
+            decl = decl if isinstance(decl, dict) else {}
+            review = {"component": _text(decl.get("component")), "journey_step": decl.get("journey_step"),
+                      "reason": _text(decl.get("reason"))}
+            where = f"{label} stage_reviews {review['component'] or '?'}"
+            if action not in {"REVIEW_ONLY", "AFFECTED_NO_CHANGE"}:
+                errors.append(f"{label} {action} rewrites the journey; stage_reviews belong to REVIEW_ONLY / "
+                              "AFFECTED_NO_CHANGE")
+            if review["component"] not in stages:
+                errors.append(f"{where} is not a stage of the journey (stages {stages})")
+            steps = len((previous_case or {}).get("steps", []))
+            if not (isinstance(review["journey_step"], int) and 1 <= review["journey_step"] <= steps):
+                errors.append(f"{where} names journey_step {review['journey_step']!r}: the journey step (1-{steps}) "
+                              "whose trigger and observation still hold for the changed component")
+            if len(review["reason"].split()) < 3:
+                errors.append(f"{where} requires the reason the stage still holds")
+            stage_reviews.append(review)
         survivor = _text(item.get("survivor")) or None
         if action == "CONSOLIDATE":
             if not survivor or survivor not in active:
@@ -477,7 +496,7 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
                  "supersedes": _text(item.get("supersedes")) or None,
                  "superseded_by": _text(item.get("superseded_by")) or None,
                  "requirements": requirements, "remove_requirements": removals,
-                 "claim_exercises": claim_exercises, "composes": composes,
+                 "claim_exercises": claim_exercises, "composes": composes, "stage_reviews": stage_reviews,
                  "intent": intent, "defects": defects, "authority_refs": authority_refs,
                  "survivor": survivor, "equivalence": _text(item.get("equivalence")) or None}
         refs[ref] = entry

@@ -150,15 +150,36 @@ class JourneyTests(WitnessCase):
         self.assertIn("E2E journey TC-012 composes ['TC-003'], whose procedure this round changes",
                       "\n".join(raised.exception.errors))
 
+    REVIEW = {"test": "TC-012", "action": "REVIEW_ONLY", "impact": "INDIRECT", "decisions": ["D1"],
+              "reason": "Its stage on TC-003 still observes the member joining with the Member role."}
+
+    def test_a_bare_review_only_does_not_prove_the_stages(self) -> None:
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        adr.submit_analysis(self.run.run_dir, adr_id, self.correct_tc003(dict(self.REVIEW)))
+        adr.submit_procedures(self.run.run_dir, adr_id, self.sharper())
+        with self.assertRaises(StageError) as raised:
+            adr.finalize_adr(self.run.run_dir, adr_id)
+        self.assertIn("TC-012 is kept unchanged without reviewing the stages of ['TC-003']",
+                      "\n".join(raised.exception.errors))
+
+    def test_a_stage_review_outside_the_journey_is_refused(self) -> None:
+        review = {**self.REVIEW, "stage_reviews": [{"component": "TC-004", "journey_step": 9, "reason": "x"}]}
+        adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
+        with self.assertRaises(StageError) as raised:
+            adr.submit_analysis(self.run.run_dir, adr_id, self.correct_tc003(review))
+        errors = "\n".join(raised.exception.errors)
+        self.assertIn("stage_reviews TC-004 is not a stage of the journey", errors)
+        self.assertIn("names journey_step 9", errors)
+        self.assertIn("requires the reason the stage still holds", errors)
+
     def test_an_explicit_review_of_the_journey_is_accepted_and_recorded(self) -> None:
-        review = {"test": "TC-012", "action": "REVIEW_ONLY", "impact": "INDIRECT", "decisions": ["D1"],
-                  "reason": "Its stage on TC-003 still observes the member joining with the Member role."}
+        stage = {"component": "TC-003", "journey_step": 2,
+                 "reason": "accepting the invitation still makes the user a Member, as step 2 observes"}
+        review = {**self.REVIEW, "stage_reviews": [stage]}
         document = self.effective(self.finalize(self.correct_tc003(review), self.sharper()))
-        self.assertEqual("REVIEW_ONLY", document["case_history"]["TC-012"][-1]["action"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        entry = document["case_history"]["TC-012"][-1]
+        self.assertEqual("REVIEW_ONLY", entry["action"])
+        self.assertEqual([stage], entry["stage_reviews"])
 
 
 ANSWER_FILE = "qa-answer-tc-004.md"
@@ -215,3 +236,7 @@ class RestorationOfCoverageTests(WitnessCase):
         self.assertEqual("AWAITING_QUESTION", point["uncovered_history"][-1]["reason"])
         self.assertIn("restored_in", point["uncovered_history"][-1])
         self.assertEqual([2], self.case(document, "TC-004")["claim_exercise_map"][0]["step_refs"])
+
+
+if __name__ == "__main__":
+    unittest.main()

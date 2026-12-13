@@ -761,7 +761,8 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "reason": entry["reason"], "previous_definition_digest": case_digest(before) if before else None,
             "effective_definition_digest": case_digest(after), "supersedes": document["case_states"][cid].get("supersedes"),
             "superseded_by": entry["superseded_by"], "changed_fields": built["changes"].get(cid, {}).get("changed", []),
-            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence") if entry.get(k)},
+            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence", "stage_reviews")
+               if entry.get(k)},
             **({"traceability": built["traceability"][cid]} if built.get("traceability", {}).get(cid) else {})})
     survivors: dict[str, list[str]] = {}
     for entry in analysis["test_cases"]:
@@ -1007,18 +1008,21 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
             errors.append(f"{cid} changed its export key")
     errors += lost_witnesses(base, document)
     errors += answered_without_witness(document, analysis)
-    errors += stale_journeys(document, affected, built)
+    errors += stale_journeys(document, affected, built, analysis["test_cases"])
     return errors
 
 
 PROCEDURE_FIELDS = {"steps", "preconditions", "test_data", "postconditions", "cleanup"}
 
 
-def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: dict[str, Any]) -> list[str]:
+def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: dict[str, Any],
+                   entries: list[dict[str, Any]] = ()) -> list[str]:
     """DF-04: an active E2E journey may not keep a stage on a retired case, and a journey whose
     component procedure changed in this round must itself be listed in the round (UPDATE,
     CORRECT, REVIEW_ONLY or AFFECTED_NO_CHANGE with its reason) instead of silently keeping
-    stage triggers and observations that may now be stale."""
+    stage triggers and observations that may now be stale. A journey kept unchanged proves the
+    review: one stage_review per changed component, naming the journey step that still holds."""
+    reviewed = {e["id"]: {r["component"] for r in e.get("stage_reviews", [])} for e in entries}
     states = document["case_states"]
     changed = {cid for cid, change in (built.get("changes") or {}).items()
                if PROCEDURE_FIELDS & set(change.get("changed", []))}
@@ -1035,6 +1039,11 @@ def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: di
             errors.append(f"E2E journey {case['id']} composes {moved}, whose procedure this round changes; list "
                           f"{case['id']} in test_cases (UPDATE / CORRECT, or REVIEW_ONLY / AFFECTED_NO_CHANGE "
                           "with the reason its stages still hold)")
+        elif moved and affected[case["id"]] in {"REVIEW_ONLY", "AFFECTED_NO_CHANGE"}:
+            unreviewed = sorted(set(moved) - reviewed.get(case["id"], set()))
+            if unreviewed:
+                errors.append(f"E2E journey {case['id']} is kept unchanged without reviewing the stages of {unreviewed}: "
+                              "give stage_reviews (component, journey_step that still holds, reason) or update the journey")
     return errors
 
 
