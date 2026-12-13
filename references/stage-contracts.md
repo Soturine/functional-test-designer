@@ -1,6 +1,6 @@
 # Stage contracts
 
-Each model stage is one JSON object submitted with `python scripts/pipeline.py submit --run <run> --stage <stage> --file <payload.json>`. Unknown top-level or procedure fields are rejected: status, ids, gates, coverage dispositions and readiness are runtime-owned. Keys (`key`) are yours; the runtime assigns `REQ-`, `CLAIM-`, `CP-`, `TC-`, `SCN-`, `Q-`, `FND-` ids. Tests may be referenced by key or, after design, by their `TC-` id.
+Each model stage is one JSON object submitted with `python scripts/pipeline.py submit --run <run> --stage <stage> --file <payload.json>`. Add `--check` to preflight a batch: the same validation runs, every problem is listed (exit 1), and nothing is recorded — no stage file, no rejection count, no advance. Unknown top-level or procedure fields are rejected: status, ids, gates, coverage dispositions and readiness are runtime-owned. Keys (`key`) are yours; the runtime assigns `REQ-`, `CLAIM-`, `CP-`, `TC-`, `SCN-`, `Q-`, `FND-` ids. Tests may be referenced by key or, after design, by their `TC-` id.
 
 Complete worked payloads for six domains live in `benchmarks/domains/*.json` (`stages.design`, `stages.expansion`, `stages.procedures`).
 

@@ -541,8 +541,10 @@ def _all_tests(run_dir: Path) -> list[dict[str, Any]]:
     return tests
 
 
-def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate one model stage against runtime-owned facts and record it."""
+def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool = False) -> dict[str, Any]:
+    """Validate one model stage against runtime-owned facts and record it. With `check` (DF-09
+    preflight) the same validation runs and nothing is recorded: no stage file, no rejection
+    count, no advance, so a batch can be checked before it is submitted."""
     run_dir = Path(run_dir).resolve()
     run, source_state = _load(run_dir)
     state = _state(run_dir)
@@ -555,7 +557,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any]) -> dict[str
     verify_manifest(run_dir / "run-manifest.json", require_publication=False)
     _check_official_stage_files(run_dir)
     _check_sources_unchanged(run, source_state["records"])
-    _save_state(run_dir, integrity_checks=state.get("integrity_checks", 0) + 1)
+    if not check:
+        _save_state(run_dir, integrity_checks=state.get("integrity_checks", 0) + 1)
     records = source_state["records"]
     workspace = Path(run["workspace"])
     texts = {}
@@ -612,11 +615,15 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any]) -> dict[str
         if ref_errors:
             raise StageError(stage, ref_errors)
     except StageError:
+        if check:
+            raise
         rejections = state.get("rejections", {})
         rejections[stage] = rejections.get(stage, 0) + 1
         _save_state(run_dir, rejections=rejections)
         raise
     result["evidence_references_checked"] = checked
+    if check:
+        return {"stage": stage, "recorded": False, "valid": True, "warnings": result.get("warnings", [])}
     stages_dir = run_dir / "stages"
     payload_path, result_path = stages_dir / f"{stage}.payload.json", stages_dir / f"{stage}.result.json"
     write_json(payload_path, payload)
@@ -1875,6 +1882,8 @@ def main(argv: list[str] | None = None) -> int:
     submit = commands.add_parser("submit", help="submit one model stage payload")
     submit.add_argument("--run", required=True, type=Path)
     submit.add_argument("--stage", required=True, choices=sorted(MODEL_STAGES))
+    submit.add_argument("--check", action="store_true",
+                        help="preflight: run the same validation and record nothing (exit 1 with every problem)")
     submit.add_argument("--file", required=True, type=Path, action="append",
                         help="stage payload; repeat to merge batch files (e.g. one per Scenario Family)")
     final = commands.add_parser("finalize", help="validate, persist canonical state and publish")
@@ -1905,7 +1914,8 @@ def main(argv: list[str] | None = None) -> int:
                         "concurrency": args.reading_concurrency}, supersedes=args.supersedes,
             )
         elif args.command == "submit":
-            result = submit_stage(args.run, args.stage, merge_payloads([read_json(path) for path in args.file]))
+            result = submit_stage(args.run, args.stage, merge_payloads([read_json(path) for path in args.file]),
+                                  check=args.check)
         elif args.command == "finalize":
             result = finalize_run(args.run, args.formats, read_json(args.baseline) if args.baseline else None)
             result.pop("metrics", None)

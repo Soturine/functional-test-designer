@@ -628,5 +628,28 @@ class ClaimStepTests(unittest.TestCase):
         self.assertIn("claim_steps CLAIM-004 names step 7, outside the procedure (1-2)", errors)
 
 
+class PreflightTests(unittest.TestCase):
+    """DF-09: `submit --check` runs the stage's own validation and records nothing."""
+
+    def test_a_checked_batch_leaves_the_run_untouched(self) -> None:
+        import copy
+        import pipeline
+        from common import StageError
+        run = PackRun("saas-accounts")
+        self.addCleanup(run.close)
+        run.through("expansion")
+        tree = lambda: {p: p.read_bytes() for p in run.run_dir.rglob("*") if p.is_file()}  # noqa: E731
+        before = tree()
+        bad = copy.deepcopy(run.pack["stages"]["procedures"])
+        procedure({"stages": {"procedures": bad}}, "T5")["steps"][-1]["expected_result"] = "The page reloads."
+        with self.assertRaisesRegex(StageError, "does not observe the designed oracle"):
+            pipeline.submit_stage(run.run_dir, "procedures", bad, check=True)
+        self.assertEqual(before, tree(), "a rejected preflight changed the run")
+        result = pipeline.submit_stage(run.run_dir, "procedures", run.pack["stages"]["procedures"], check=True)
+        self.assertEqual((False, True), (result["recorded"], result["valid"]))
+        self.assertEqual(before, tree(), "a valid preflight changed the run")
+        self.assertEqual("finalize", run.submit("procedures")["next_stage"])
+
+
 if __name__ == "__main__":
     unittest.main()
