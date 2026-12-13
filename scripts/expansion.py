@@ -13,8 +13,8 @@ import json
 import re
 from typing import Any
 
-from common import (text, StageError, grounded_alignment, jaccard, negated, normalize, normalize_identifier,
-                    locale_language, similarity)
+from common import (OPPOSITE_WORDING_OVERLAP, text, StageError, grounded_alignment, jaccard, normalize,
+                    normalize_identifier, locale_language, polarity_match, similarity)
 from design import (
     check_locale, mechanical_templates, traceability, unknown_keys, validate_questions_and_findings,
     validate_test_intent,
@@ -76,7 +76,6 @@ ALIGNMENT_THRESHOLDS = {
     "actor": 0.34, "state": 0.34, "trigger": 0.34, "failure_domain": 0.4, "expected": 0.34,
 }
 STRICT_FIELDS = {"failure_domain", "expected"}
-OPPOSITE_WORDING_OVERLAP = 0.8
 EXPANSION_KEYS = {"dimensions", "test_assets", "questions", "findings", "guidance_dispositions"}
 # How each instructions guidance/seed item ended. Guidance is never authority and never
 # forces a Test Case; it must simply not disappear without an answer.
@@ -104,11 +103,11 @@ def intent_alignment(intent: dict[str, Any], target: dict[str, Any], language: s
     # one not ("is created" / "is not created"), are opposite observations. Negation words are
     # stopwords, so the overlap score alone calls them equal. Differently worded outcomes are left
     # to the overlap thresholds ("only one exists" and "no second exists" can agree).
-    polarity_match = negated(intent.get("expected"), language) == negated(target.get("expected"), language)
-    if not polarity_match and scores["expected"] >= OPPOSITE_WORDING_OVERLAP:
+    same_polarity = polarity_match(intent.get("expected"), target.get("expected"), language)
+    if not same_polarity and scores["expected"] >= OPPOSITE_WORDING_OVERLAP:
         misaligned.append("expected_polarity")
     return {"scores": scores, "aligned": not misaligned, "misaligned_fields": misaligned,
-            "expected_polarity_match": polarity_match}
+            "expected_polarity_match": same_polarity}
 
 
 # Words that name the testing act itself, not the behavior a test exercises.
@@ -452,7 +451,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
             # left to the reviewer. Opposite polarity is never excused.
             justified = _text(raw.get("coverage_alignment"))
             grounded = justified and any(
-                "expected_polarity" not in result["misaligned_fields"]
+                result["misaligned_fields"] == ["expected"]
                 and grounded_alignment(justified, intent.get("expected"), target.get("expected"))
                 for result, target in zip(results, targets)
             )
@@ -465,8 +464,8 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
                 errors.append(
                     f"{label} is not semantically covered by {covered}: "
                     f"misaligned {best['misaligned_fields']} (scores {best['scores']}); if the covering test "
-                    "does observe it in other words, state in coverage_alignment how its expected result "
-                    "observes the candidate's (naming both)"
+                    "matches the candidate's scenario and only the expected wording differs, state in "
+                    "coverage_alignment how its expected result observes the candidate's (naming both)"
                 )
         if any(_copied(intent, target) for target in targets):
             errors.append(

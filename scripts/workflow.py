@@ -307,18 +307,26 @@ def dispatch(intent: str, **request: Any) -> Any:
         # Never reached implicitly: the host dispatches it only on an explicit publication request.
         phase = request.get("phase")
         if phase == "prepare":
-            target = {key: request.get(key) for key in ("organization", "project", "plan", "root_suite")}
+            target = {key: request.get(key) for key in ("organization", "project", "plan", "root_suite", "create_plan")}
+            adr_id = request.get("adr")
+            selection = request.get("selection") or "delta"
+            case_context = bool(request.get("case_context"))
+            question_details = bool(request.get("question_details"))
+            if not adr_id and (selection != "delta" or case_context or question_details):
+                raise ValueError("effective selection and publication context flags require a finalized ADR")
             remote = request.get("remote") or azure_publish.remote_for(str(target["organization"] or ""), request.get("auth", ""))
-            if request.get("adr"):
-                return azure_publish.prepare(_run_dir(request), target, remote, adr=request["adr"],
-                                             review=request.get("review"))
-            return azure_publish.prepare(_run_dir(request), target, remote)
-        if phase == "apply":
-            plan = read_json(Path(request["plan_file"]))
+            return azure_publish.prepare(_run_dir(request), target, remote, adr=adr_id, review=request.get("review"),
+                                         selection=selection, layout=request.get("layout") or "grouped",
+                                         case_context=case_context, question_details=question_details)
+        if phase in {"apply", "verify"}:
+            path = Path(request["plan_file"])
+            plan = read_json(path)
             remote = request.get("remote") or azure_publish.remote_for(plan["target"]["organization"]["url"], request.get("auth", ""))
-            return azure_publish.apply(Path(request["plan_file"]), remote, confirmation=request.get("confirmation"),
+            if phase == "verify":
+                return azure_publish.verify(path, remote)
+            return azure_publish.apply(path, remote, confirmation=request.get("confirmation"),
                                        approved=bool(request.get("approved")))
-        raise ValueError("ftd-azure-publish needs phase 'prepare' or 'apply'; /ftd-azure alone never publishes")
+        raise ValueError("ftd-azure-publish needs phase 'prepare', 'apply' or 'verify'; /ftd-azure alone never publishes")
     return azure_export.convert_run(
         _run_dir(request), chaos_ids=request.get("chaos_ids"), output=request.get("output", "json"),
         requirement_mapping=request.get("requirement_mapping"),

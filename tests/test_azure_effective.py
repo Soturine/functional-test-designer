@@ -26,6 +26,7 @@ import adr_azure  # noqa: E402
 import adr_support as fx  # noqa: E402
 import azure_export as az  # noqa: E402
 import azure_publish as pub  # noqa: E402
+import workflow  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
 from test_azure_publish import ORG, TARGET, FakeAzure  # noqa: E402
 
@@ -52,9 +53,9 @@ class EffectivePublicationTests(unittest.TestCase):
             shutil.rmtree(state)
         self.azure = FakeAzure()
 
-    def prepare(self, layout: str = "root-only", selection: str = "effective", target=None) -> dict:
+    def prepare(self, layout: str = "root-only", selection: str = "effective", target=None, **options) -> dict:
         return pub.prepare(self.fixture.run_dir, target or TARGET, self.azure, adr=self.last, selection=selection,
-                           layout=layout)
+                           layout=layout, **options)
 
     def plan_path(self) -> Path:
         return Path(self.prepare_result["plan"])
@@ -99,6 +100,66 @@ class EffectivePublicationTests(unittest.TestCase):
         self.publish("grouped")
         self.assertGreater(self.azure.calls.count("create_suite"), 0)
         self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+
+    def test_effective_publication_adds_current_context_to_existing_items(self) -> None:
+        self.publish()
+        before = {wid: dict(item["fields"]) for wid, item in self.azure.items.items()}
+        with mock.patch.object(self.azure, "test_case_history", return_value={"executed": True}, create=True):
+            self.prepare_result = workflow.dispatch(
+                "ftd-azure-publish", phase="prepare", run_dir=str(self.fixture.run_dir), remote=self.azure,
+                adr=self.last, selection="effective", layout="root-only", case_context=True, question_details=True,
+                **TARGET)
+            self.assertEqual(0, self.prepare_result["summary"]["create_test_cases"])
+            self.assertEqual(0, self.prepare_result["summary"]["review_required"])
+            self.assertGreater(self.prepare_result["summary"]["update_test_cases"], 0)
+            self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        verified = workflow.dispatch("ftd-azure-publish", phase="verify", plan_file=self.plan_path(), remote=self.azure)
+        self.assertEqual("VERIFIED", verified["status"])
+        mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+        descriptions = {}
+        for key, entry in mapping.items():
+            wid = int(entry["external_id"])
+            after = dict(self.azure.items[wid]["fields"])
+            descriptions[key] = after.pop("System.Description")
+            before[wid].pop("System.Description")
+            self.assertEqual(before[wid], after)
+        changed = descriptions["canonical:TC-002"]
+        self.assertIn("<h3>Priority</h3>", changed)
+        self.assertIn("<h3>Evidence</h3>", changed)
+        self.assertIn("Two expiry windows coexist", changed)
+        for q in self.document["questions"]:
+            if q["id"] == "Q-003":
+                self.assertTrue(all(q["question"] not in text for text in descriptions.values()))
+        self.assertTrue(any("<h3>Open questions</h3>" in text for text in descriptions.values()))
+        self.assertEqual(0, self.prepare(case_context=True, question_details=True)["summary"]["update_test_cases"])
+
+    def test_interrupted_create_requires_reprepare_and_adopts_the_remote_item(self) -> None:
+        self.prepare_result = self.prepare()
+        create = self.azure.create_test_case
+
+        def lose_response(*args):
+            create(*args)
+            raise OSError("synthetic lost response")
+
+        with mock.patch.object(self.azure, "create_test_case", side_effect=lose_response):
+            with self.assertRaisesRegex(OSError, "synthetic lost response"):
+                pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertEqual(1, len(self.azure.items))
+        with self.assertRaisesRegex(ado.PublicationError, "prepare again"):
+            pub.apply(self.plan_path(), self.azure, approved=True)
+        self.prepare_result = self.prepare()
+        self.assertEqual(1, self.prepare_result["summary"]["update_test_cases"])
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual(self.prepare_result["summary"]["create_test_cases"] + 1, len(self.azure.items))
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+
+    def test_an_older_effective_round_cannot_replace_a_published_newer_definition(self) -> None:
+        old = pub.prepare(self.fixture.run_dir, TARGET, self.azure, adr="adr-001", selection="effective")
+        self.publish()
+        with self.assertRaisesRegex(ado.PublicationError, "already published ADR definitions for adr:TC-013"):
+            pub.prepare(self.fixture.run_dir, TARGET, self.azure, adr="adr-001", selection="effective")
+        with self.assertRaisesRegex(ado.PublicationError, "already published ADR definitions for adr:TC-013"):
+            pub.apply(Path(old["plan"]), self.azure, approved=True)
 
     def test_read_back_reports_a_field_that_differs_remotely(self) -> None:
         self.publish("root-only")

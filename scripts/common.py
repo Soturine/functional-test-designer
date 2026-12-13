@@ -225,20 +225,34 @@ def content_tokens(text: Any) -> set[str]:
 # similarity, so "is created" and "is not created" share every content token: polarity is
 # compared separately, never inferred from overlap.
 NEGATIONS = {
-    "en": {"not", "no", "never", "without", "cannot", "none", "nothing", "nobody", "neither", "nor", "t"},
+    "en": {"not", "no", "never", "without", "cannot", "none", "nothing", "nobody", "neither", "nor"},
     "pt": {"nao", "nunca", "sem", "nenhum", "nenhuma", "nada", "jamais", "nem", "ninguem"},
     "es": {"no", "nunca", "sin", "ningun", "ninguna", "nada", "jamas", "ni", "nadie"},
 }
 _NEGATION_WORDS = set().union(*NEGATIONS.values())
 
 
-def negated(text: Any, language: str | None = None) -> bool:
-    """True when the text carries an odd number of negation markers (a double negative cancels).
-    The markers are those of the text's language (the run's, else a clearly detected one):
-    Portuguese "no" is "em + o" ("criada no novo horario"), not a negation as in English or Spanish.
-    Unknown language: every marker counts, as before."""
+def negated(text: Any, language: str | None = None) -> bool | None:
+    """Detect a single negation outside quoted literals. Multiple markers have ambiguous scope."""
     markers = NEGATIONS.get(language or detect_language(text) or "", _NEGATION_WORDS)
-    return sum(word in markers for word in normalize(text).split()) % 2 == 1
+    prose = re.sub(r'"[^"\n]*"|“[^”\n]*”|\x60[^\x60\n]*\x60', " ", str(text or ""))
+    if markers is NEGATIONS["en"] or markers is _NEGATION_WORDS:
+        prose = re.sub(r"\b\w+n['’]t\b", " not ", prose, flags=re.IGNORECASE)
+    count = sum(word in markers for word in normalize(prose).split())
+    return bool(count) if count <= 1 else None
+
+
+OPPOSITE_WORDING_OVERLAP = 0.8
+
+
+def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
+    """Treat ambiguous marker counts as insufficient evidence of a polarity mismatch."""
+    before, after = negated(left, language), negated(right, language)
+    return before is None or after is None or before == after
+
+
+def opposite_wording(left: Any, right: Any, language: str | None = None) -> bool:
+    return jaccard(left, right) >= OPPOSITE_WORDING_OVERLAP and not polarity_match(left, right, language)
 
 
 def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:

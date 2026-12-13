@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from common import text, StageError, grounded_alignment, jaccard, locale_language, negated, normalize, similarity
+from common import text, StageError, grounded_alignment, locale_language, normalize, opposite_wording, similarity
 from design import check_locale, unknown_keys
 
 
@@ -154,10 +154,8 @@ def check_restoration(raw: Any, cleanup: list[str], label: str, errors: list[str
     return restoration
 
 
-OPPOSITE_WORDING_OVERLAP = 0.8  # as in expansion: near-identical wording, so polarity decides
-
-
-def check_claim_steps(raw: Any, test: dict[str, Any], steps: int, label: str, errors: list[str]) -> dict[str, int]:
+def check_claim_steps(raw: Any, test: dict[str, Any], steps: list[dict[str, Any]],
+                      label: str, errors: list[str]) -> dict[str, int]:
     """Optional `{claim: step}`: the step that actually observes each claim of a multi-claim case
     (by default every claim is credited to the oracle step). The agent decides which step observes
     what; the runtime checks the claim is the case's and the step exists."""
@@ -172,8 +170,10 @@ def check_claim_steps(raw: Any, test: dict[str, Any], steps: int, label: str, er
         claim = ids.get(claim, claim)
         if claim not in test.get("claims", []):
             errors.append(f"{label} claim_steps names {claim!r}, which is not a claim of the case {test.get('claims', [])}")
-        elif not (isinstance(step, int) and 1 <= step <= steps):
-            errors.append(f"{label} claim_steps {claim} names step {step!r}, outside the procedure (1-{steps})")
+        elif not (type(step) is int and 1 <= step <= len(steps)):
+            errors.append(f"{label} claim_steps {claim} names step {step!r}, outside the procedure (1-{len(steps)})")
+        elif not steps[step - 1].get("expected_result"):
+            errors.append(f"{label} claim_steps {claim} names step {step}, which has no expected result")
         else:
             result[claim] = step
     return result
@@ -546,8 +546,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                 # is a contradiction, not a paraphrase: no alignment can explain it away. Symmetric overlap,
                 # so a longer, differently worded observation ("EMAIL_OLD is absent from the member list")
                 # is never read as the same sentence negated.
-                if (jaccard(observed, test["expected"]) >= OPPOSITE_WORDING_OVERLAP
-                        and negated(observed, locale_language(locale)) != negated(test["expected"], locale_language(locale))):
+                if opposite_wording(observed, test["expected"], locale_language(locale)):
                     errors.append(f"{label} step {oracle_step} states the opposite of the designed oracle "
                                   f"{test['expected']!r}: {observed!r}")
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))
@@ -557,7 +556,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                         f"{label} step {oracle_step} drops what the designed oracle states exactly {lost}; keep the "
                         "message, number or code the Test Case is judged by")
                 oracle_texts.setdefault(normalize(observed), set()).add(normalize(str(test["expected"])))
-        claim_steps = check_claim_steps(item.get("claim_steps"), test, len(normalized_steps), label, errors)
+        claim_steps = check_claim_steps(item.get("claim_steps"), test, normalized_steps, label, errors)
         automation = item.get("automation") if isinstance(item.get("automation"), dict) else {}
         suitability = str(automation.get("suitability", ""))
         layer = str(automation.get("layer", ""))

@@ -3,6 +3,7 @@
 ```text
 /ftd-azure-publish [--run <run-id>] --prepare --organization <url> --project <id|name> --plan <id|name> [--root-suite <id|name>] --auth <azure-cli|interactive|env:VARIABLE>
                    [--layout grouped|root-only] [--adr <adr-id> [--selection delta|effective]]
+                   [--case-context] [--question-details] (with --prepare --adr)
                    [--create-plan] [--link-requirements] [--rename-suites] [--rebase-unmanaged]
 /ftd-azure-publish --apply "<output>/azure/publication-plan.json" --auth <...> [--approved]
 /ftd-azure-publish --verify "<output>/azure/publication-plan.json" --auth <...>
@@ -29,6 +30,7 @@ Intent: publish a finalized run's local `/ftd-azure` package to Azure DevOps Tes
   - Selection: no `--adr` publishes the canonical suite; `--adr <id>` publishes that finalized round's delta (default `--selection delta`, for a suite already published); `--adr <id> --selection effective` publishes the **complete effective suite** after that round — every ACTIVE case at its current definition under its stable export key, including cases created or corrected by earlier rounds. Use it for the first publication after several rounds; never publish intermediate versions to build the final state. A case no round touched keeps its canonical representation (republishing it is a no-op); a changed case carries the ADR metadata of the round that last defined it. Retired cases are listed (`RETIRED (kept remotely)`), never published and never deleted.
   - Layout: `--layout grouped` (default, unchanged) creates or reuses one child suite per FTD group; `--layout root-only` creates no suite and places each selected case exactly once directly in the plan root, or in `--root-suite` when named. `--root-suite` alone is a destination, not a flat layout.
   - An unsupported combination (for example `--selection effective` without `--adr`) is refused before any credential is requested.
+- **Opt-in ADR context:** with `--prepare --adr`, `--case-context` adds priority rationale, readiness, Findings and source evidence from the finalized effective suite. `--question-details` adds the text and blocking state of Questions still open or partly answered in that round. Resolved Questions stay in the effective suite history. Pass the flags on prepare for either selection. For canonical publication, pass them to `/ftd-azure`.
 - **Read-back:** `--verify <plan>` (after apply) reads every published Test Case and compares every field FTD manages (title, ordered steps, priority, description with its metadata blocks, FTD tags) and every planned placement (present exactly once). It writes `publication-verification.json`, performs no remote write, and reports `VERIFIED` or `MISMATCH` per case. A verified definition is synchronized, not executed.
 - **Location-bound plans:** apply and verify resolve the run from where the plan file is (`<root>/output/...`), never from the absolute paths recorded in it.
 - **One work item per case:** a case in several suites is one Test Case with several placements, never a clone.

@@ -118,7 +118,8 @@ def run_of_plan(plan_path: Path, run_id: str) -> Path:
 
 def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs_review: bool = True,
             include_blocked: bool = True, adr: str | None = None, review: dict[str, str] | None = None,
-            selection: str = "delta", layout: str = "grouped", **reconcile: Any) -> dict[str, Any]:
+            selection: str = "delta", layout: str = "grouped", case_context: bool = False,
+            question_details: bool = False, **reconcile: Any) -> dict[str, Any]:
     """Read-only: resolve the explicit target and write the local publication plan. With `adr`,
     the plan covers that finalized ADR round's delta, or with `selection="effective"` the complete
     effective suite after it (first publication after several rounds). `layout` is `grouped` or
@@ -127,7 +128,10 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     if adr:
         import adr_azure
         return adr_azure.prepare_adr(run_dir, adr, target, remote, review_decisions=review, selection=selection,
-                                     layout=layout)
+                                     layout=layout, case_context=case_context, question_details=question_details)
+    if case_context or question_details:
+        raise PublicationError("OPTIONS_REQUIRE_ADR", "without --adr, set --case-context and --question-details "
+                               "in /ftd-azure before preparing publication")
     if selection != "delta":
         raise PublicationError("SELECTION_UNSUPPORTED", "--selection effective needs --adr <finalized round>; the "
                                                         "canonical suite is published without --adr")
@@ -222,6 +226,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--layout", choices=("grouped", "root-only"), default="grouped",
                         help="grouped: one suite per FTD group (default); root-only: no suites, every case once in "
                              "the plan root or --root-suite")
+    parser.add_argument("--case-context", action="store_true",
+                        help="with --prepare and --adr: publish priority rationale, readiness, Findings and evidence")
+    parser.add_argument("--question-details", action="store_true",
+                        help="with --prepare and --adr: publish current open Question text and blocking state")
     parser.add_argument("--review", action="append", default=[], metavar="TC=UPDATE_SAME_TEST_CASE",
                         help="with --adr: the human decision for an executed Test Case (repeatable)")
     parser.add_argument("--create-plan", action="store_true", help="with --prepare: create --plan if no plan has that name")
@@ -232,6 +240,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
     args = parser.parse_args(argv)
     try:
+        if (args.case_context or args.question_details) and not (args.prepare and args.adr):
+            raise PublicationError("OPTIONS_REQUIRE_ADR", "publication flags --case-context and --question-details "
+                                   "need --prepare and --adr; for canonical cases, set them in /ftd-azure")
         if args.prepare:
             missing = [flag for flag, value in (("--organization", args.organization), ("--project", args.project),
                                                 ("--plan", args.plan)) if not value]
@@ -250,7 +261,8 @@ def main(argv: list[str] | None = None) -> int:
             result = prepare(run_dir, {"organization": args.organization, "project": args.project, "plan": args.plan,
                                        "root_suite": args.root_suite, "create_plan": args.create_plan},
                              remote_for(args.organization, args.auth), adr=args.adr, review=review,
-                             selection=args.selection, layout=args.layout,
+                             selection=args.selection, layout=args.layout, case_context=args.case_context,
+                             question_details=args.question_details,
                              **({} if args.adr else {"link_requirements": args.link_requirements,
                                                      "rename_suites": args.rename_suites,
                                                      "rebase_unmanaged": args.rebase_unmanaged}))

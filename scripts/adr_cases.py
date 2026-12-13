@@ -170,9 +170,14 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
     for entry in writes:
         for decl in entry.get("claim_exercises", []):
             steps = validated[entry["id"]]["steps"]
-            if decl["disposition"] == "STILL_EXERCISED" and not 1 <= decl["step"] <= len(steps):
+            if decl["disposition"] != "STILL_EXERCISED":
+                continue
+            if not 1 <= decl["step"] <= len(steps):
                 errors.append(f"{entry['id']} claim_exercises {decl['claim']} names step {decl['step']}, which the "
                               f"resulting procedure ({len(steps)} steps) does not have")
+            elif not steps[decl["step"] - 1].get("expected_result"):
+                errors.append(f"{entry['id']} claim_exercises {decl['claim']} names step {decl['step']}, "
+                              "which has no expected result")
     if errors:
         return {"errors": errors, "cases": cases, "changes": changes}
     allocations = _new_structures(writes, analysis, base)
@@ -264,9 +269,7 @@ def claim_exercises(previous: dict[str, Any] | None, entry: dict[str, Any], step
             record.append({"claim": item["claim_id"], "result": "REVALIDATED", "step": decl["step"]})
         elif decl:
             record.append({"claim": item["claim_id"], "result": "NO_LONGER_EXERCISED", "reason": decl["reason"]})
-        elif all(isinstance(n, int) and 1 <= n <= min(len(steps), len(old_steps)) and
-                 _squash(steps[n - 1].get("expected_result")) == _squash(old_steps[n - 1].get("expected_result"))
-                 for n in item.get("step_refs", [])):
+        elif old_steps == steps and item.get("step_refs"):
             kept.append(copy.deepcopy(item))
             record.append({"claim": item["claim_id"], "result": "KEPT_ORACLE_UNCHANGED"})
         elif item.get("step_refs") and all(moved_step(old_steps, steps, n) for n in item["step_refs"]):

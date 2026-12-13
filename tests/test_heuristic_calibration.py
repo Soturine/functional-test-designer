@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from common import jaccard, negated, similarity  # noqa: E402
-from procedures import (OPPOSITE_WORDING_OVERLAP, compressed_action, grounded_alignment, hidden_subtest,  # noqa: E402
+from common import OPPOSITE_WORDING_OVERLAP, jaccard, negated, opposite_wording, similarity  # noqa: E402
+from procedures import (compressed_action, grounded_alignment, hidden_subtest,  # noqa: E402
                         malformed_prose, semantically_empty)
 
 VALID_ACTIONS = [
@@ -142,7 +142,9 @@ POLARITY = [
     ("No membership is created.", "en", True),
     ("El pago no queda registrado.", "es", True),
     ("A pending invitation can't be created for the email.", "en", True),
-    ("A pending invitation is never not created for the email.", "en", False),
+    ("A pending invitation is never not created for the email.", "en", None),
+    ('The page displays "No pending invitations".', "en", False),
+    ("The member T is created.", "en", False),
     ("No membership is created.", None, True),
 ]
 
@@ -152,6 +154,16 @@ class PolarityTests(unittest.TestCase):
         for text, language, expected in POLARITY:
             with self.subTest(text=text, language=language):
                 self.assertEqual(expected, negated(text, language))
+
+    def test_negative_concord_does_not_trigger_a_contradiction(self) -> None:
+        for designed, observed, language in (
+            ("Nenhum convite é criado.", "Não é criado nenhum convite.", "pt"),
+            ("Ningún pago queda registrado.", "No queda registrado ningún pago.", "es"),
+        ):
+            with self.subTest(language=language):
+                self.assertGreaterEqual(jaccard(designed, observed), OPPOSITE_WORDING_OVERLAP)
+                self.assertFalse(opposite_wording(designed, observed, language))
+                self.assertFalse(opposite_wording(designed, observed, language=None))
 
 
 class JustificationTests(unittest.TestCase):

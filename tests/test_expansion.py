@@ -307,7 +307,7 @@ class OppositeOutcomeCoverageTests(unittest.TestCase):
     def test_same_polarity_and_differently_worded_equivalents_still_align(self) -> None:
         self.assertTrue(self.alignment()["aligned"])
         double = self.alignment(expected="A pending invitation is never not created for the email.")
-        self.assertTrue(double["expected_polarity_match"])  # an even count of negations cancels
+        self.assertTrue(double["expected_polarity_match"])  # multiple markers do not establish a contradiction
         import expansion as stage
         # The frozen api-refunds case: "only one refund exists" and "no second refund exists" agree.
         refund = {"actor": "API client operator", "state": "refund already created", "trigger": "the client repeats the request",
@@ -335,10 +335,11 @@ class CoverageAlignmentTests(unittest.TestCase):
 
     REWORDED = "EMAIL_NEW appears in the people list of the account labelled Member"
 
-    def submit(self, expected, alignment=None):
+    def submit(self, expected, alignment=None, **intent):
         def change(pack):
             entry = candidate(pack, "STATE_TRANSITION", "S1")
             entry["intent"]["expected"] = expected
+            entry["intent"].update(intent)
             if alignment is not None:
                 entry["coverage_alignment"] = alignment
         run = PackRun("saas-accounts", change)
@@ -349,6 +350,11 @@ class CoverageAlignmentTests(unittest.TestCase):
     def test_a_different_wording_alone_is_refused_with_the_way_out(self) -> None:
         with self.assertRaisesRegex(StageError, r"S1 is not semantically covered .*coverage_alignment"):
             self.submit(self.REWORDED).submit("expansion")
+
+    def test_an_oracle_alignment_cannot_replace_an_incompatible_trigger(self) -> None:
+        statement = "joining the account with the Member role is what puts EMAIL_NEW in its people list as Member"
+        with self.assertRaisesRegex(StageError, r"S1 is not semantically covered .*trigger"):
+            self.submit(self.REWORDED, statement, trigger="Archive an old invoice").submit("expansion")
 
     def test_a_grounded_statement_credits_the_coverage_and_is_surfaced(self) -> None:
         statement = "joining the account with the Member role is what puts EMAIL_NEW in its people list as Member"

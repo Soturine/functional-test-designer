@@ -125,14 +125,23 @@ def _export_chaos_case(chaos_run_id: str, case: dict[str, Any]) -> dict[str, Any
     }
 
 
-def attach_question_details(package: dict[str, Any], questions: list[dict[str, Any]]) -> dict[str, Any]:
+def attach_question_details(package: dict[str, Any], questions: list[dict[str, Any]], *,
+                            include_case_links: bool = False) -> dict[str, Any]:
     """Opt-in (FTD-I06): each record carries the full text of the Questions it references, so a
     tester in Azure sees what is open and whether it blocks. Off by default, so published content
     hashes do not change for users who did not ask for it; FTD_METADATA_V1 is unchanged."""
     by_id = {q["id"]: q for q in questions}
+    by_case: dict[str, list[str]] = {}
+    if include_case_links:
+        for q in questions:
+            for case_id in q.get("related_test_cases", []):
+                by_case.setdefault(case_id, []).append(q["id"])
     for record in package["test_cases"]:
+        refs = list(dict.fromkeys([*record.get("question_refs", []), *by_case.get(record["local_id"], [])]))
+        if include_case_links:
+            record["question_refs"] = [ref for ref in refs if ref in by_id]
         details = [{"id": ref, "question": by_id[ref].get("question"), "blocking": bool(by_id[ref].get("blocking")),
-                    "impact": by_id[ref].get("impact")} for ref in record.get("question_refs", []) if ref in by_id]
+                    "impact": by_id[ref].get("impact")} for ref in refs if ref in by_id]
         if details:
             record["question_details"] = details
             blocking = [q["id"] for q in details if q["blocking"]]

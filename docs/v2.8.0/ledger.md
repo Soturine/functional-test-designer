@@ -1,6 +1,6 @@
 # v2.8.0 candidate — disposition ledger and qualification
 
-**Status: READY_FOR_REVIEW (candidate).** Three rounds have run:
+**Status: APPROVED WITH LIMITATIONS (candidate).** The independent final review follows the three engineering rounds:
 - implementation (round 1);
 - audit, dogfood with holdout and qualification (round 2);
 - final engineering and qualification (round 3: semantic quality, published case context, a named firewall allowance, performance).
@@ -42,7 +42,7 @@ States:
 | DF-13 | IMPLEMENTED | `--layout root-only`. |
 | DF-15 | IMPLEMENTED | `--verify` checks every managed field and the full expected membership, flags stale FTD tags and duplicate `ftd-key` holders, and reports INCOMPLETE for unpublished cases. The journal and lost-response adoption have been ALREADY_MET since v2.7.0. |
 | DF-21, DF-22, DF-24 | CONSOLIDATED into `--case-context` + one named allowance | Opt-in `--case-context` now carries: priority rationale, what is missing before execution (blocks execution or only automation), the Findings that name the case, and its source evidence. `--question-details` carries Question bodies and blocking state. Together the Azure case can be understood without the HTML (§7). Defaults stay byte-identical. The pt-BR "Coverage points" label is localized under a named v2.4.2 allowance (see below). Still English: the Azure description headings, because localizing them would re-UPDATE every published pt-BR case. That stays DEFERRED until a user asks, and can then be tied to an opt-in. |
-| Question disposition in Azure (§7) | DEFERRED | Questions answered by an ADR round are tracked in the effective suite (`RESOLVED_BY_ADR`, …). The effective publication does not attach question details yet, so "Open questions" is only published for a canonical export, where every Question is open. |
+| Question disposition in Azure (§7) | IMPLEMENTED for current open Questions | Both ADR selections support opt-in `--question-details`. Publication uses the selected effective state, follows both case references and the Question's own links, and excludes resolved Questions from the open list and blocking refs. Partly answered Questions stay open. Published history and a suite-level register remain deferred under DF-24. |
 | DF-12, DF-20 | DEFERRED | Resumable semantic review needs a review-state contract. It was not built without a consumer. |
 | FTD-API-01/02/03/05/07/08 (PR #6) | IMPLEMENTED as guidance | "API and event surfaces" in `references/method.md`. `request_contract` is unchanged. The responsibilities stay split: PBD (product authority), FTD (design), FTE (execution), Assertiva and Derivanta (not touched). |
 | FTD-API-04/06 | DEFERRED | The proposal asks for the sidecar and tool exports only on demonstrated demand with a proven lossless subset. |
@@ -106,7 +106,7 @@ Seeded controls on the dev domain, final code. NC = must be refused or flagged; 
 
 ## Qualification
 
-Final code `7d4ed52`, Windows 10, Python 3.12.6. Exit codes were captured from each command itself, never through a pipe.
+Round 3 code `7d4ed52`, Windows 10, Python 3.12.6. Exit codes were captured from each command itself, never through a pipe. The independent review evidence appears below.
 
 | Gate | v2.7.0 (`ca67230`) | Candidate |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ Final code `7d4ed52`, Windows 10, Python 3.12.6. Exit codes were captured from e
 | Seeded controls and holdout dogfood | — | as tabled above |
 | CI on PR #7 (Ubuntu and Windows, Python 3.12, with pypdf) | — | PASS on `7d4ed52` |
 | Other Python versions, macOS | — | NOT_RUN |
-| Independent semantic review | — | NOT_RUN (no independent reviewer available; the same-model dogfood is not presented as one) |
+| Independent semantic review | — | NOT_RUN in round 3. See the independent final review below. |
 | Real Azure | NOT_RUN | NOT_RUN (not authorized) |
 
 The first no-pypdf attempt in round 3 is invalid: 3 failures and 5 errors, exit 1. It blocked pypdf with a stub package that raised on import. `find_spec` still found that stub, so the pypdf-only tests ran instead of skipping. Blocking it as above, which is the same method as round 2, gives the result in the table.
@@ -147,9 +147,25 @@ No algorithmic hotspot remains. Runtime cost is unchanged within noise, so the c
 - one lexical coverage refusal, now recoverable with `coverage_alignment`;
 - one false contradiction, fixed in r3.
 
-## Next actions (for review)
+## Independent final review
 
-1. Independent semantic review of the dogfood procedures by another reviewer.
-2. Model fixture availability (DF-07) with FTE.
-3. Decide whether to localize Azure description headings behind an opt-in, and whether the effective publication should carry Question dispositions.
-4. After review: version bump, release notes, tag. Then, separately authorized, a real-Azure smoke test of `--selection effective` and `--verify`.
+Reviewed PR [#7](https://github.com/Soturine/functional-test-designer/pull/7) at `42a1b06` against `v2.7.0` (`ca67230`), [#5](https://github.com/Soturine/functional-test-designer/pull/5) and [#6](https://github.com/Soturine/functional-test-designer/pull/6). Confirmed the earlier Ubuntu and Windows CI results against the runtime commit `7d4ed52`. The PR #6 contract remains guidance in `references/method.md`, including the boundaries for tool exports and execution.
+
+| Existing item | Independent finding and disposition |
+| --- | --- |
+| Lexical heuristics (§6.6) | Fixed false contradictions from negative concord in pt-BR and Spanish, and counted negation outside quoted text. Multiple markers now leave polarity undetermined. `coverage_alignment` can bridge differing expected wording only when actor, state, trigger and failure domain already align. Controls cover equivalent negative concord, direct contradictions and an incompatible trigger. The heuristic can still miss contradictions involving scope, reordered clauses, paraphrases or changed literals. Shared tokens alone can also support an incorrect alignment. Review the action, the actual observation and its authority. |
+| DF-03/08/17/18 | A claim used to retain credit when the action changed but its expected text was copied. ADR inheritance now requires the same procedure steps or a uniquely matching action and expected result. Explicit `claim_steps` and ADR revalidation require a step with an expected result. These structural controls still need source-based review of the actual action and assertion. ADR decision-level coverage groups can contain several claims and require semantic review of the individual claim dispositions. |
+| DF-11/14/15/16 | ADR publication now reuses the canonical write journal and checkpoints lineage with each synchronized case. The effective-suite test loses a CREATE response, rejects reapplying the old plan, adopts the same remote item on reprepare and reads back the complete suite. A selected older round cannot overwrite a mapped case whose published round lies outside its lineage. Read-back verifies expected memberships and reports unpublished cases; additional unrelated memberships remain permitted by the non-destructive contract. |
+| DF-21/22/24 | Both ADR selections now accept `--case-context` and `--question-details` during prepare through the CLI and host dispatcher. The plan binds those options to the package digest. The effective-suite regression applies the change to already published cases, compares fields and identities, reads back the updated descriptions and checks that another prepare is a no-op. The synchronized definition keeps its execution-history protection for later semantic changes. Azure heading localization and publishing resolved Question history remain deferred. |
+| DF-01/02/19 | The qualified relocation and link checks cover the normal CLI/dispatcher paths and linked top-level artifact folders. Direct Python callers must pass a run path already resolved by `pipeline.resolve_run`. This is a local artifact layout contract, not containment for arbitrary linked descendants or concurrent untrusted writers. |
+
+### Independent semantic reading of the synthetic scenarios
+
+Reopened the source and authored payloads for both domains and read each canonical and ADR procedure against them. Replayed the existing synthetic fixtures. Library and the corrected clinic holdout each reached `VERIFIED` for 7 cases and 7 placements on the fake Azure. The original clinic round was refused for the stale 24-hour statements in TC-002 and TC-003.
+
+- **Library.** The limit test seeds five active non-overdue loans so the sixth attempt reaches the intended rule. The neighboring positive control and overdue case cover separate reasons. Several procedures assert facts that their named screen does not establish, such as copy availability while looking only at the member's active loans. The return can restore availability and still leave a loan-history entry. Fixture reset or an explicit observation would make the procedure repeatable and auditable when those states matter.
+- **Clinic.** The ADR covers acceptance at 13 hours, rejection at 10 and the unchanged 3-day path. It leaves the exact 12-hour boundary unobserved. The 13-hour case checks the cancellation state, while the assertion that the slot became free requires a further calendar observation. The rescheduling journey's cleanup cancels the replacement but does not restore its original appointment. Treat these as limits of the synthetic procedure evidence under DF-05/06/07/23, and review clock control, persistence and restoration before execution.
+
+The synthetic results qualify artifact generation, ADR maintenance and publication, with the semantic limits above. Real Azure, macOS and Python versions other than 3.12 remain outside the evidence. Fixture availability, localized Azure headings and a published suite-level register keep their existing dispositions.
+
+The final review reran all six domain packs and the two frozen regression baselines (10 tests). Candidate-specific cases are in `test_adr_hardening`, `test_azure_effective`, `test_azure_publish`, `test_expansion` and `test_heuristic_calibration`. The [PR checks](https://github.com/Soturine/functional-test-designer/pull/7/checks) record CI against the reviewed head.

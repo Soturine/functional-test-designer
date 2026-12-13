@@ -250,25 +250,51 @@ def _package(run_dir: Path, adr_id: str) -> tuple[Path, dict[str, Any], dict[str
     return path, package, document
 
 
-def _selected(run_dir: Path, adr_id: str, selection: str) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
+def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool = False,
+              question_details: bool = False) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
     """The verified package of a selection and its digest: the finalized delta file, or the
     effective package rebuilt from the verified effective state (never read from a file)."""
     path, package, document = _package(run_dir, adr_id)
-    if selection == "delta":
-        return path, package, document, file_digest(path)
     if selection == "effective":
-        effective = build_effective_package(run_dir, document)
-        return path, effective, document, stable_digest(effective)
-    raise ado.PublicationError("SELECTION_UNSUPPORTED", f"selection must be delta or effective, not {selection!r}")
+        package = build_effective_package(run_dir, document)
+    elif selection != "delta":
+        raise ado.PublicationError("SELECTION_UNSUPPORTED", f"selection must be delta or effective, not {selection!r}")
+    if case_context:
+        azure_export.attach_case_context(package, document["cases"], document["findings"])
+    if question_details:
+        dispositions = document["question_dispositions"]
+        open_questions = [q for q in document["questions"]
+                          if not dispositions.get(q["id"])
+                          or dispositions[q["id"]][-1]["disposition"] != "RESOLVED_BY_ADR"]
+        azure_export.attach_question_details(package, open_questions, include_case_links=True)
+    digest = stable_digest(package) if selection == "effective" or package.get("options") else file_digest(path)
+    return path, package, document, digest
+
+
+def _check_published_lineage(package: dict[str, Any], mapping: dict[str, Any], project_id: str) -> None:
+    rounds = set(package["adr"]["lineage"])
+    entries = mapping["test_cases"]
+    newer = []
+    for record in package["test_cases"]:
+        key = record["export_key"]
+        prior = entries.get(key, {})
+        previous_round = prior.get("adr_run_id")
+        if previous_round and previous_round not in rounds and prior.get("project_id") in (None, project_id):
+            newer.append(key)
+    if newer:
+        raise ado.PublicationError("PUBLISHED_LINEAGE_MISMATCH", "use a finalized round that includes the already "
+                                  f"published ADR definitions for {', '.join(newer)}")
 
 
 def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any, *,
                 review_decisions: dict[str, str] | None = None, selection: str = "delta",
-                layout: str = "grouped") -> dict[str, Any]:
+                layout: str = "grouped", case_context: bool = False, question_details: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
     Zero remote writes."""
+    import azure_publish
     run_dir = Path(run_dir).resolve()
-    path, package, document, digest = _selected(run_dir, adr_id, selection)
+    path, package, document, digest = _selected(run_dir, adr_id, selection, case_context=case_context,
+                                                question_details=question_details)
     review_decisions = review_decisions or {}
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
     by_key = {r["export_key"]: r for r in package["test_cases"]}
@@ -276,13 +302,17 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
               "package_path": str(path) if selection == "delta" else None,
               "package_digest": digest, "canonical_digest": package["source_run"]["canonical_digest"],
               "effective_digest": document["effective_digest"]}
+    if case_context or question_details:
+        source["options"] = package["options"]
 
     def emit(case: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
         record = by_key[case["export_key"]]
         return adr_fields(record, payload) if "adr" in record else None
-    plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout)
+    plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout,
+                                      uncertain_keys=azure_publish.uncertain_creates(run_dir))
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
+    _check_published_lineage(package, mapping, project_id)
     updates = [op for op in plan["operations"]["test_cases"] if op["action"] == "UPDATE"]
     current = reader.get_work_items(project_id, [int(op["work_item_id"]) for op in updates]) if updates else {}
     for op in updates:
@@ -294,6 +324,12 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
         if f"ftd-key:{op['export_key']}" not in tags:
             op.update(action="CONFLICT", reason="FTD_KEY_OWNERSHIP_MISMATCH")
             continue
+        prior = mapping["test_cases"].get(op["export_key"], {})
+        if prior.get("adr_run_id") == record["adr"]["adr_run_id"] and (
+            prior.get("effective_definition_digest") == record["adr"]["effective_definition_digest"]
+            or prior.get("effective_digest") == document["effective_digest"]
+        ):
+            continue  # The definition was already synchronized; only the publication representation changed.
         try:
             history = reader.test_case_history(project_id, plan_id, work_item)
             executed = "EXECUTED" if history.get("executed") else "NOT_EXECUTED"
@@ -350,20 +386,36 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
     plan = read_json(Path(plan_path))
     source = plan["source"]
     run_dir = azure_publish.run_of_plan(plan_path, source["run_id"])
-    _, package, document, digest = _selected(run_dir, source["adr_run_id"], source.get("selection", "delta"))
+    _, package, document, digest = _selected(run_dir, source["adr_run_id"], source.get("selection", "delta"),
+                                             **source.get("options", {}))
     if digest != source["package_digest"]:
         raise ado.PublicationError("PACKAGE_CHANGED", "the ADR delta changed since prepare; prepare again")
     if document["effective_digest"] != source["effective_digest"] or \
             adr.verify_canonical(run_dir)["semantic_fingerprint"] != source["canonical_digest"]:
         raise ado.PublicationError("STATE_CHANGED", "the ADR effective state or canonical suite changed since prepare")
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
-    result = ado.apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved)
+    _check_published_lineage(package, mapping, plan["target"]["project"]["id"])
+    operations = plan["operations"]["test_cases"]
+    attempted = mapping["test_cases"].keys() | set(azure_publish.uncertain_creates(run_dir))
+    if any(op["action"] == "CREATE" and op["export_key"] in attempted
+           for op in operations):
+        raise ado.PublicationError("REPREPARE_REQUIRED", "this ADR plan has a CREATE that was already attempted; "
+                                  "prepare again to reconcile it by export key")
+    definitions = {r["export_key"]: r["adr"] for r in package["test_cases"] if "adr" in r}
+    written = {op["export_key"]: op["content_hash"] for op in operations if op["action"] in {"CREATE", "UPDATE"}}
+
+    def checkpoint(state: dict[str, Any]) -> None:
+        for key, entry in state["test_cases"].items():
+            if key in definitions and key in written and entry.get("content_hash") == written[key]:
+                definition = definitions[key]
+                entry.update(adr_run_id=definition["adr_run_id"], effective_digest=source["effective_digest"],
+                             effective_definition_digest=definition["effective_definition_digest"])
+        ado.persist_integration_state(run_dir, state)
+
+    result = ado.apply_publication_plan(
+        plan, remote, mapping, confirmation=confirmation, approved=approved,
+        journal=azure_publish.journal_for(run_dir, file_digest(plan_path)), checkpoint=checkpoint)
     if result["status"] == "APPLIED":
-        written = {op["export_key"] for op in plan["operations"]["test_cases"] if op["action"] in {"CREATE", "UPDATE"}}
-        rounds = {r["export_key"]: r["adr"]["adr_run_id"] for r in package["test_cases"] if "adr" in r}
-        for key in written & set(rounds):  # the round that last defined the case (DF-16)
-            result["mapping"]["test_cases"][key].update(adr_run_id=rounds[key],
-                                                         effective_digest=source["effective_digest"])
         ado.persist_integration_state(run_dir, result.pop("mapping"))
     record = {k: v for k, v in result.items() if k != "mapping"}
     write_json(Path(plan_path).with_name("publication-result.json"), {**record, "target": plan["target"]})

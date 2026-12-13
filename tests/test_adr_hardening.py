@@ -78,6 +78,14 @@ class WitnessTests(WitnessCase):
         self.assertEqual(["TC-004"], self.point(document)["target_refs"])
         self.assertNotIn("uncovered", self.point(document))
 
+    def test_changing_the_trigger_drops_the_witness_even_if_the_expected_result_is_identical(self) -> None:
+        steps = self.prior_procedure("TC-004")["steps"]
+        steps[1]["action"] = "Refresh the expired invitation page."
+        procedures = {"procedures": [{"test": "TC-004", "patch": {"steps": steps, "oracle_step": 2}}]}
+        with self.assertRaises(StageError) as raised:
+            self.finalize(self.correction(), procedures)
+        self.assertIn("loses its last active witness", "\n".join(raised.exception.errors))
+
     def test_an_honest_question_keeps_the_point_visible_and_uncredited(self) -> None:
         payload = self.correction(claim_exercises=[{"claim": "CLAIM-004", "disposition": "NO_LONGER_EXERCISED",
                                                     "reason": "the reworded oracle no longer shows the refusal message"}])

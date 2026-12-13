@@ -407,7 +407,7 @@ class SafetyContractTests(PublisherTestCase):
 
     def test_the_dispatcher_never_publishes_without_an_explicit_phase(self) -> None:
         import workflow
-        with self.assertRaisesRegex(ValueError, "phase 'prepare' or 'apply'"):
+        with self.assertRaisesRegex(ValueError, "phase 'prepare', 'apply' or 'verify'"):
             workflow.dispatch("ftd-azure-publish", run_dir=str(self.run.run_dir), remote=self.azure)
         result = workflow.dispatch("ftd-azure", run_dir=str(self.run.run_dir))
         self.assertEqual(0, result["live_azure_calls"])
