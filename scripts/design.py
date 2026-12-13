@@ -331,7 +331,8 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
         if signals and len(indivisible.split()) < 3:
             errors.append(
                 f"{label} looks compound ({', '.join(signals)}); split it into independently "
-                "diagnosable claims or explain the indivisible_contract"
+                "diagnosable claims or explain the claim's own indivisible_contract (a field of this claim, "
+                "at least three words)"
             )
         identifiers = [_text(value) for value in item.get("identifiers", []) or [] if _text(value)]
         if requirement["source_identifier"]:
