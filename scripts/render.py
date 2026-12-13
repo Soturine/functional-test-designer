@@ -33,7 +33,7 @@ LABELS = {
         "type": "Tipo", "basis": "Base do teste", "primary_type": "Tipo primário",
         "suitability": "Adequação à automação", "automation_readiness": "Prontidão para automação",
         "layer": "Camada", "blockers": "Pendências", "family": "Família de cenários",
-        "requirements": "Requisitos", "coverage_points": "Coverage points", "sources": "Fontes",
+        "requirements": "Requisitos", "coverage_points": "Pontos de cobertura", "sources": "Fontes",
         "composes": "Compõe", "findings": "Findings", "questions": "Perguntas",
         "summary": "Resumo", "test_cases": "Test Cases", "merge": "Merge Candidates",
         "coverage": "Cobertura", "expansion": "Expansão", "gates": "Quality gates",

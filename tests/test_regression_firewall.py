@@ -64,5 +64,34 @@ class RegressionFirewallTests(unittest.TestCase):
             self.assertEqual(sample["parsed"], read_ftd_metadata(sample["description"]))
 
 
+class IntendedRenderChangeTests(unittest.TestCase):
+    """Each named render allowance is real, exact and excuses nothing else."""
+
+    def test_the_pt_br_coverage_points_label_is_localized_where_the_allowance_says(self) -> None:
+        from support import PackRun
+        run = PackRun("logistics-storage")
+        self.addCleanup(run.close)
+        run.finalize()
+        output = run.artifacts / "output"
+        markdown = next((output / "test-cases-md").glob("TC-001*.md")).read_text(encoding="utf-8")
+        html = (output / "report.html").read_text(encoding="utf-8")
+        self.assertIn("- Pontos de cobertura: ", markdown)
+        self.assertIn("<dt>Pontos de cobertura</dt>", html)
+        self.assertNotIn("Coverage points", markdown + html)
+
+    def test_english_keeps_the_frozen_label(self) -> None:
+        import render
+        self.assertEqual("Coverage points", render.LABELS["en"]["coverage_points"])
+
+    def test_the_allowance_reverts_only_its_exact_forms(self) -> None:
+        self.assertEqual("- Coverage points: CP-001", rs.baseline_form("- Pontos de cobertura: CP-001"))
+        for untouched in ("Pontos de cobertura: CP-001", "<dd>Pontos de cobertura</dd>", "- Fontes: a.md",
+                          "- Pontos de Cobertura: CP-001"):
+            with self.subTest(text=untouched):
+                self.assertEqual(untouched, rs.baseline_form(untouched))
+        for change in rs.INTENDED_RENDER_CHANGES:
+            self.assertTrue(change["since"] and change["reason"] and change["forms"])
+
+
 if __name__ == "__main__":
     unittest.main()

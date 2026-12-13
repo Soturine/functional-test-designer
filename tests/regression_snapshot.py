@@ -75,10 +75,30 @@ def digest(value: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+# Intended changes to rendered bytes since the frozen baseline, each named, justified and exact.
+# Before digesting a rendered Markdown/HTML file, each new form is put back to the frozen one, so
+# the firewall still proves every other byte unchanged; nothing else is excused, and no JSON,
+# Azure field or package digest is touched. Every entry has its own regression test.
+INTENDED_RENDER_CHANGES = (
+    # v2.8.0: the pt-BR case label "Coverage points" was the one trace label left in English.
+    {"since": "v2.8.0", "reason": "pt-BR coverage points label localized",
+     "forms": (("- Pontos de cobertura: ", "- Coverage points: "), ("<dt>Pontos de cobertura</dt>", "<dt>Coverage points</dt>"))},
+)
+
+
+def baseline_form(text: str) -> str:
+    for change in INTENDED_RENDER_CHANGES:
+        for new, old in change["forms"]:
+            text = text.replace(new, old)
+    return text
+
+
 def _files(folder: Path, norm: Normalizer) -> dict[str, str]:
     def content(path: Path) -> str:
         text = path.read_text(encoding="utf-8")
-        return digest(norm.value(json.loads(text))) if path.suffix == ".json" else digest(norm.text(text))
+        if path.suffix == ".json":
+            return digest(norm.value(json.loads(text)))
+        return digest(norm.text(baseline_form(text) if path.suffix in {".md", ".html"} else text))
     return {p.relative_to(folder).as_posix(): content(p)
             for p in sorted(folder.rglob("*")) if p.is_file() and p.suffix in {".json", ".md", ".html", ".csv"}}
 
