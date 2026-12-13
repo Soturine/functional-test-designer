@@ -125,6 +125,32 @@ class AnchoredCaseTests(unittest.TestCase):
                                                                 "adr_decision": "ADR-DEC-001"}))
 
 
+class StaleWordingTests(unittest.TestCase):
+    """Holdout dogfood v2.8.0: after 24 h became 12 h, the kept refusal case still said "less than 24 hours"."""
+    BASE = {"case_states": {"TC-1": {"state": "ACTIVE"}, "TC-2": {"state": "ACTIVE"}},
+            "cases": [{"id": "TC-1", "requirement_refs": ["REQ-1"], "title": "Late cancellation is refused",
+                       "objective": "Verify that cancelling less than 24 hours ahead is refused.",
+                       "steps": [{"expected_result": "The portal shows \"Too late\"."}]},
+                      {"id": "TC-2", "requirement_refs": ["REQ-9"], "title": "Report lists 24 rows", "objective": "x",
+                       "steps": []}]}
+    DECISION = {"key": "D1", "status": "APPROVED", "relationship": "CHANGES",
+                "statement": "A patient can cancel at least 12 hours ahead.",
+                "previous_authority": {"requirements": ["REQ-1"], "statement": "A patient can cancel at least 24 hours ahead."}}
+
+    def test_a_kept_case_repeating_the_old_value_is_refused(self) -> None:
+        from adr_contract import stale_literals
+        errors = stale_literals(self.BASE, [self.DECISION], [{"test": "TC-1", "action": "AFFECTED_NO_CHANGE"}])
+        self.assertEqual(1, len(errors))
+        self.assertTrue(errors[0].startswith("TC-1 still states ['24']"))  # TC-2 is on another requirement
+
+    def test_a_rewritten_or_justified_case_passes(self) -> None:
+        from adr_contract import stale_literals
+        self.assertEqual([], stale_literals(self.BASE, [self.DECISION], [{"test": "TC-1", "action": "UPDATE"}]))
+        kept = [{"test": "TC-1", "action": "AFFECTED_NO_CHANGE",
+                 "keeps_literals": [{"literal": "24", "reason": "24 hours ahead is still inside the new window"}]}]
+        self.assertEqual([], stale_literals(self.BASE, [self.DECISION], kept))
+
+
 class OracleIndexTests(WitnessCase):
     def test_a_prepended_step_moves_the_inherited_oracle_and_claim_with_it(self) -> None:
         prior = self.prior_procedure("TC-004")

@@ -498,7 +498,9 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
                  "requirements": requirements, "remove_requirements": removals,
                  "claim_exercises": claim_exercises, "composes": composes, "stage_reviews": stage_reviews,
                  "intent": intent, "defects": defects, "authority_refs": authority_refs,
-                 "survivor": survivor, "equivalence": _text(item.get("equivalence")) or None}
+                 "survivor": survivor, "equivalence": _text(item.get("equivalence")) or None,
+                 "keeps_literals": [{"literal": _text(k.get("literal")), "reason": _text(k.get("reason"))}
+                                    for k in item.get("keeps_literals") or [] if isinstance(k, dict)]}
         refs[ref] = entry
         entries.append(entry)
     creates = {e["key"]: e for e in entries if e["action"] == "CREATE"}
@@ -698,10 +700,48 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
                 entry["ref"] in claim["cases"] for d in entry["decisions"] if d in by_key for claim in by_key[d]["claims"]):
             errors.append(f"test case {entry['ref']} {entry['action']} is not traced to a claim of its decisions "
                           "(COVERED_BY_UPDATE / NEW_TEST)")
+    errors += stale_literals(base, decisions, entries)
     return {"errors": errors, "classification": classification, "statements": list(statements.values()),
             "decisions": decisions, "test_cases": entries,
             "dimension_reviews": reviews, "questions": questions, "findings": findings,
             "question_dispositions": question_dispositions, "finding_dispositions": finding_dispositions}
+
+
+CHANGING = {"CHANGES", "SUPERSEDES"}
+REWRITING = {"UPDATE", "CREATE", "CORRECT", "SUPERSEDE", "CONSOLIDATE"}
+WORDING_FIELDS = ("title", "objective", "expected_result")
+
+
+def stale_literals(base: dict[str, Any], decisions: list[dict[str, Any]], entries: list[dict[str, Any]]) -> list[str]:
+    """A kept case may still be right after a rule changes, yet repeat a value of the old rule in its
+    title, objective or expected results ("cancel with less than 24 hours" after 24 h became 12 h).
+    A literal (number, quoted message, code) of the previous rule that the new rule no longer states
+    is checked in every active case on the changed requirements that the round does not rewrite.
+    The agent rewrites the case, or keeps the value with keeps_literals and the reason it still holds."""
+    from procedures import ORACLE_LITERAL
+    active = {cid for cid, s in base["case_states"].items() if s["state"] == "ACTIVE"}
+    rewritten = {e["test"] for e in entries if e["action"] in REWRITING}
+    kept = {(e["test"], k["literal"]) for e in entries for k in e.get("keeps_literals", []) if len(k["reason"].split()) >= 3}
+    errors = []
+    for decision in decisions:
+        old = decision["previous_authority"].get("statement") or ""
+        if decision["status"] != "APPROVED" or decision["relationship"] not in CHANGING or not old:
+            continue
+        gone = {v.strip('"“”') for v in ORACLE_LITERAL.findall(old)} - \
+               {v.strip('"“”') for v in ORACLE_LITERAL.findall(decision["statement"])}
+        requirements = set(decision["previous_authority"]["requirements"])
+        for case in base["cases"]:
+            if case["id"] not in active or case["id"] in rewritten or not requirements & set(case.get("requirement_refs", [])):
+                continue
+            text = " ".join([str(case.get("title", "")), str(case.get("objective", "")),
+                             *(str(step.get("expected_result", "")) for step in case.get("steps", []))])
+            stale = sorted(v for v in gone if re.search(rf"(?<![\w.]){re.escape(v)}(?![\w])", text)
+                           and (case["id"], v) not in kept)
+            if stale:
+                errors.append(f"{case['id']} still states {stale} from the rule {decision['key']} changes "
+                              f"({old!r}); UPDATE its design, or list it with keeps_literals "
+                              "[{literal, reason}] saying why the value still holds")
+    return errors
 
 
 def _validate_design(design: dict[str, Any], label: str, locale: str, errors: list[str],
