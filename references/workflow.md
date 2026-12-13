@@ -183,7 +183,11 @@ python scripts/challenge.py verify --run <run> --challenge-id <id>
 
 - `/ftd --adr <file|folder>` (alias `/ftd-adr`, intent `ftd-adr`) runs `scripts/workflow.py adr start --scope <path>` over the current validated run (`--run` wins) and the latest finalized ADR round of that run (`.ftd/current-adr.json`); then `submit-analysis`, `submit-procedures` and `finalize` with the returned `--adr-id`.
 - It never regenerates the suite, never rereads the original sources (bounded `lookup` only), never modifies the parent run, and never contacts Azure. Contract: [entrypoints/adr.md](../entrypoints/adr.md).
-- Publishing the delta is a separate, explicit `/ftd-azure-publish --prepare --adr <adr-id>` and an approved `--apply`.
+- Publishing the delta (or, for a first publication, the complete effective suite with `--selection effective`) is a separate, explicit `/ftd-azure-publish --prepare --adr <adr-id>` and an approved `--apply`.
+- Finalize refuses, with a repair message, (v2.8.0):
+  - a coverage point left without an active witness. Keep the claim with `claim_exercises` STILL_EXERCISED and the observing step, cover it with another case, raise a Question naming the requirement and the case, or cite the APPROVED decision that removes the rule;
+  - an E2E journey whose component procedure changed when the journey is not listed in the round (give it UPDATE / CORRECT, or REVIEW_ONLY / AFFECTED_NO_CHANGE with the reason its stages still hold).
+- A procedure `patch` may set `oracle_step` and `restoration`. When it replaces `steps`, give `oracle_step` unless the previous observing step is kept word for word.
 
 ## Output selection
 

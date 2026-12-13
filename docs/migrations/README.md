@@ -10,5 +10,6 @@ Historical compatibility and migration notes, one per release. They describe how
 | [v2.3.0](v2.3.0.md) | Migrating from v2.2.2 to v2.3.0 |
 | [v2.6.0](v2.6.0.md) | Migrating from v2.5.0 to v2.6.0 (native-first reading) |
 | [v2.7.0](v2.7.0.md) | Migrating from v2.6.0 to v2.7.0 (maintenance, reconciliation, handoff) |
+| [v2.8.0](v2.8.0.md) | Candidate: root isolation, coverage integrity, effective publication |
 
 Background on earlier design decisions is kept in [docs/history/](../history/v2.3-simplification-report.md).

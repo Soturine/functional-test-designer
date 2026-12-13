@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — v2.8.0 candidate
+
+Not released: the generation dogfood and the holdout are still pending. See [docs/v2.8.0/ledger.md](docs/v2.8.0/ledger.md).
+
+- **Root isolation (DF-01/02/19):** writers derive the artifact root from where the run is, never from persisted absolute paths. A copied, moved or hard-linked root writes only into itself. A link that leads out of the root is refused before any write.
+- **Coverage integrity (DF-03/17):** an ADR round cannot leave a coverage point without an active witness unless an approved decision removes the rule or a Question names it. An allowed loss is recorded as `uncovered` and never credited. A consolidation survivor inherits the coverage.
+- **Oracle index (DF-08/18):** `oracle_step` is patchable. An inherited oracle or claim step follows its observation only when the observation is unchanged; otherwise it must be given.
+- **E2E journeys (DF-04):** a journey with a stage on a retired case, or whose component changed without the journey being reviewed in the round, is refused.
+- **Restoration (DF-06):** an optional typed `restoration`, validated against `cleanup`. `state_contract` is its projection.
+- **Publication (DF-11/13/14/15/16/20):** `--adr <id> --selection effective` publishes the complete effective suite, `--layout root-only` creates no suites, and `--verify` reads back every managed field and placement. Unsupported combinations are refused before authentication. Planning is linear in suite size.
+- **Case context (DF-21/22):** opt-in `/ftd-azure --case-context` adds the priority rationale and the procedure's declared unknowns to the Azure description.
+- The PR #5, PR #6 and adaptive-research documents were incorporated with their authorship.
+
 ## 2.7.0 - 2026-12-07
 
 Maintenance integrity, real activation, protected Azure reconciliation and an execution handoff. The eight gates, the 17 expansion dimensions, every command, the public schema (`2.2`) and the frozen v2.4.2 regression baseline are unchanged. `FTD_METADATA_V1` keeps its schema name and every existing key; it only gains optional keys.
