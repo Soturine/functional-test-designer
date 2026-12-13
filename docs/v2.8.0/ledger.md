@@ -1,6 +1,6 @@
 # v2.8.0 candidate — disposition ledger and qualification
 
-**Status: READY_FOR_REVIEW (candidate).** The runtime corrections, their regressions, a native generation dogfood with a holdout, seeded controls and the full offline qualification on Windows are done. `VERSION` stays `2.7.0`: the version bump, tag and release wait for review. Linux runs in CI on the pull request. No real Azure call was made (not authorized, not required).
+**Status: READY_FOR_REVIEW (candidate).** The runtime corrections, their regressions, a native generation dogfood with a holdout, seeded controls and the full offline qualification on Windows are done. `VERSION` stays `2.7.0`: the version bump, tag and release wait for review. CI passes on Ubuntu and Windows. No real Azure call was made (not authorized, not required).
 
 - Baseline: `v2.7.0` = `main` = `develop` = `ca67230`. Branch: `feat/v2.8.0-adaptive-design-maintenance`.
 - Sources reconciled: [ADR dogfood findings](../history/adr-maintenance-dogfood-findings.md), [hardening plan](../history/adr-maintenance-hardening-plan.md), [publication follow-up](../history/adr-maintenance-publication-followup.md) (PR #5); [API proposal](../history/api-test-design-proposal-20261211.md) (PR #6); [adaptive assurance research](../ADAPTIVE_ASSURANCE_RESEARCH_20261207.md). They were cherry-picked here with their authorship.
@@ -83,7 +83,7 @@ Seeded controls on the dev domain. NC = must be refused or flagged; PC = must be
 | v2.4.2 firewall (packs, Azure fields, rendered outputs) | PASS | PASS (default representation unchanged) |
 | v2.6.0 baseline | PASS | PASS. The intended differences are named: the `uncovered` disposition on CP-002 (authorized by ADR-007) and the additive `effective_*` metrics |
 | Skill activation and FTE/PBD handoff contracts (`test_activation`, `test_handoff`, `test_native_first`) | PASS | PASS (inside the suite) |
-| Linux | — | Runs in CI on the pull request; not run locally |
+| CI on PR #7 (Ubuntu and Windows, Python 3.12, with pypdf) | — | PASS (the first Windows run exposed a test-only 8.3 short-path comparison, fixed in `9096e06`) |
 | Other Python versions | — | NOT_RUN |
 | Real Azure | NOT_RUN | NOT_RUN (not authorized) |
 
