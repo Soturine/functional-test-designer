@@ -142,11 +142,13 @@ def attach_question_details(package: dict[str, Any], questions: list[dict[str, A
     return package
 
 
-def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any]:
-    """Opt-in (v2.8.0, DF-21/DF-22): each record carries its priority rationale and what is
-    missing before it can be executed, so a tester in Azure understands a non-READY case without
-    the local report. Off by default, like question details: published hashes do not change for
-    users who did not ask for it; FTD_METADATA_V1 is unchanged."""
+def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]],
+                        findings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Opt-in (v2.8.0, DF-21/DF-22): each record carries its priority rationale, what is missing
+    before it can be executed, the Findings that concern it and the source evidence it was
+    designed from, so a tester in Azure understands the case without the local report. Off by
+    default, like question details: published hashes do not change for users who did not ask for
+    it; FTD_METADATA_V1 is unchanged."""
     by_id = {c["id"]: c for c in cases}
     for record in package["test_cases"]:
         case = by_id.get(record.get("local_id"))
@@ -157,6 +159,14 @@ def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]]) ->
         reasons = readiness_reasons(case)
         if reasons:
             record["readiness_reasons"] = reasons
+        related = [f for f in findings or []
+                   if f["id"] in case.get("finding_refs", []) or case["id"] in f.get("related_test_cases", [])]
+        if related:
+            record["finding_details"] = [{"id": f["id"], "type": f.get("type"), "statement": f.get("statement")}
+                                         for f in related]
+        evidence = list(dict.fromkeys(f"{ref['source']} ({ref['reference']})" for ref in case.get("source_refs", [])))
+        if evidence:
+            record["evidence"] = evidence
     package.setdefault("options", {})["case_context"] = True
     return package
 
@@ -324,7 +334,8 @@ def preview_export(
                "state_contract", "requirement_refs", "related_test_cases", "question_refs", "blocking_question_refs", "maintenance", "source_kind", "automation_suitability",
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
-               "request_contract", "question_details", "restoration", "priority_reason", "readiness_reasons")
+               "request_contract", "question_details", "restoration", "priority_reason", "readiness_reasons",
+               "finding_details", "evidence")
     azure_cases = [{"id": case["export_key"], "tags": case["execution_tags"], "coverage_point_refs": [],
                     **{field: case.get(field) for field in carried}} for case in package["test_cases"]]
     return build_preview(
@@ -354,7 +365,8 @@ def convert_run(
     if question_details:
         attach_question_details(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["questions"]["questions"])
     if case_context:
-        attach_case_context(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["cases"])
+        canonical = pipeline.read_canonical(run_dir / "canonical-suite.json")
+        attach_case_context(package, canonical["cases"], canonical["index"].get("findings", []))
     import_plan = None
     if manual_import is not None:  # decided before anything is written
         options = manual.import_options(**{k: manual_import.get(k) for k in ("area_path", "assigned_to", "state")})

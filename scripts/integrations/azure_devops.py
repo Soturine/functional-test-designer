@@ -64,6 +64,8 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         "source_kind": case.get("source_kind", "CANONICAL"),
         "question_refs": list(case.get("question_refs") or []),
         **({"question_details": [dict(q) for q in case["question_details"]]} if case.get("question_details") else {}),
+        **({"finding_details": [dict(f) for f in case["finding_details"]]} if case.get("finding_details") else {}),
+        **({"evidence": list(case["evidence"])} if case.get("evidence") else {}),
         **({"blocking_question_refs": list(case["blocking_question_refs"])} if case.get("blocking_question_refs") else {}),
         **({"maintenance": dict(case["maintenance"])} if case.get("maintenance") else {}),
         "automation": {
@@ -488,6 +490,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
                              f"{payload['priority_reason']}"] if payload.get("priority_reason") else []),
         section("Open questions", [f"{q.get('id')}{' (blocking)' if q.get('blocking') else ''}: {q.get('question')}"
                                    for q in payload.get("question_details") or []]),
+        section("Findings", [f"{f.get('id')} ({f.get('type')}): {f.get('statement')}" for f in payload.get("finding_details") or []]),
+        section("Evidence", payload.get("evidence") or []),
         section("Preconditions", payload.get("preconditions", [])), section("Test data", data),
         section("Postconditions", payload.get("postconditions", [])), section("Cleanup", payload.get("cleanup", [])),
         section("State contract", [execution.get("restoration") or execution.get("state_contract")]

@@ -59,5 +59,20 @@ class CaseContextTests(unittest.TestCase):
         self.assertNotIn("What is missing before execution", self.description(self.preview(case_context=True), "TC-001"))
 
 
+    def test_a_case_shows_the_findings_that_concern_it_and_its_evidence(self) -> None:
+        import pipeline
+        index = pipeline.read_canonical(self.pack.run_dir / "canonical-suite.json")["index"]
+        finding = next(f for f in index["findings"] if "TC-005" in f["related_test_cases"])
+        default = self.description(self.preview(), "TC-005")
+        self.assertNotIn("<h3>Findings</h3>", default)
+        self.assertNotIn("<h3>Evidence</h3>", default)
+        text = self.description(self.preview(case_context=True), "TC-005")
+        self.assertIn(f"{finding['id']} ({finding['type']}): ", text)
+        case = self.pack.output("test-cases/TC-005.json")
+        ref = case["source_refs"][0]
+        self.assertIn("<h3>Evidence</h3>", text)
+        self.assertIn(f"{ref['source']} ({ref['reference']})", text)
+        self.assertNotIn("<h3>Findings</h3>", self.description(self.preview(case_context=True), "TC-001"))
+
 if __name__ == "__main__":
     unittest.main()
