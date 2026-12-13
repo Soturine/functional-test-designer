@@ -83,6 +83,20 @@ def _export_canonical_case(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def readiness_reasons(case: dict[str, Any]) -> list[dict[str, str]]:
+    """DF-21: what is missing, in the procedure's own words — the structured unknowns it declared
+    (`KIND: detail` notes), never an invented blocker. Free-text notes are not exported."""
+    from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS
+    kinds = {*MATERIAL_UNKNOWNS, *AUTOMATION_UNKNOWNS}
+    reasons = []
+    for note in case.get("notes", []) or []:
+        kind, _, detail = str(note).partition(": ")
+        if kind in kinds and detail.strip():
+            reasons.append({"kind": kind, "detail": detail.strip(),
+                            "affects": "AUTOMATION_ONLY" if kind in AUTOMATION_UNKNOWNS else "EXECUTION"})
+    return reasons
+
+
 def chaos_question_refs(case: dict[str, Any]) -> list[str]:
     """The Questions a CH case points at: its related_questions, then those its unknowns link."""
     refs = [*case.get("related_questions", []), *(u.get("question") for u in case.get("unknowns", []))]
@@ -125,6 +139,25 @@ def attach_question_details(package: dict[str, Any], questions: list[dict[str, A
             if blocking:
                 record["blocking_question_refs"] = blocking
     package.setdefault("options", {})["question_details"] = True
+    return package
+
+
+def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Opt-in (v2.8.0, DF-21/DF-22): each record carries its priority rationale and what is
+    missing before it can be executed, so a tester in Azure understands a non-READY case without
+    the local report. Off by default, like question details: published hashes do not change for
+    users who did not ask for it; FTD_METADATA_V1 is unchanged."""
+    by_id = {c["id"]: c for c in cases}
+    for record in package["test_cases"]:
+        case = by_id.get(record.get("local_id"))
+        if not case or record.get("source_kind", "CANONICAL") != "CANONICAL":
+            continue
+        if case.get("priority_reason"):
+            record["priority_reason"] = case["priority_reason"]
+        reasons = readiness_reasons(case)
+        if reasons:
+            record["readiness_reasons"] = reasons
+    package.setdefault("options", {})["case_context"] = True
     return package
 
 
@@ -291,7 +324,7 @@ def preview_export(
                "state_contract", "requirement_refs", "related_test_cases", "question_refs", "blocking_question_refs", "maintenance", "source_kind", "automation_suitability",
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
-               "request_contract", "question_details")
+               "request_contract", "question_details", "restoration", "priority_reason", "readiness_reasons")
     azure_cases = [{"id": case["export_key"], "tags": case["execution_tags"], "coverage_point_refs": [],
                     **{field: case.get(field) for field in carried}} for case in package["test_cases"]]
     return build_preview(
@@ -304,7 +337,7 @@ def preview_export(
 def convert_run(
     run_dir: Path, *, chaos_ids: list[str] | None = None, output: Any = "json",
     requirement_mapping: dict[str, Any] | None = None, target: dict[str, str | None] | None = None,
-    manual_import: dict[str, Any] | None = None, question_details: bool = False,
+    manual_import: dict[str, Any] | None = None, question_details: bool = False, case_context: bool = False,
 ) -> dict[str, Any]:
     """/ftd-azure: validated FTD state -> local Azure DevOps input JSON. Writes
     `<artifact_root>/output/azure/azure-export-package.json` (requirement-grouped input) and
@@ -320,6 +353,8 @@ def convert_run(
     package = build_export_package(run_dir, chaos_ids=chaos_ids, requirement_mapping=requirement_mapping)
     if question_details:
         attach_question_details(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["questions"]["questions"])
+    if case_context:
+        attach_case_context(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["cases"])
     import_plan = None
     if manual_import is not None:  # decided before anything is written
         options = manual.import_options(**{k: manual_import.get(k) for k in ("area_path", "assigned_to", "state")})
@@ -391,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite")
     parser.add_argument("--question-details", action="store_true",
                         help="carry the full text of each case's Questions into the Azure description")
+    parser.add_argument("--case-context", action="store_true",
+                        help="carry each case's priority rationale and what is missing before execution "
+                             "into the Azure description")
     add_manual_import_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -399,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             requirement_mapping=read_json(args.requirement_mapping) if args.requirement_mapping else None,
             target={"project": args.project, "plan": args.plan, "suite": args.suite},
             manual_import=manual_import_request(args), question_details=args.question_details,
+            case_context=args.case_context,
         )
     except (ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))

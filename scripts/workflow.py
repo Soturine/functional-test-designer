@@ -324,6 +324,7 @@ def dispatch(intent: str, **request: Any) -> Any:
         requirement_mapping=request.get("requirement_mapping"),
         target={key: request.get(key) for key in ("project", "plan", "suite")},
         manual_import=request.get("manual_import"), question_details=bool(request.get("question_details")),
+        case_context=bool(request.get("case_context")),
     )
 
 

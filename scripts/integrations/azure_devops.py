@@ -59,6 +59,8 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
             "related_test_cases": list(case.get("related_test_cases") or []),
         },
         "status": case["status"],
+        **({"priority_reason": case["priority_reason"]} if case.get("priority_reason") else {}),
+        **({"readiness_reasons": [dict(r) for r in case["readiness_reasons"]]} if case.get("readiness_reasons") else {}),
         "source_kind": case.get("source_kind", "CANONICAL"),
         "question_refs": list(case.get("question_refs") or []),
         **({"question_details": [dict(q) for q in case["question_details"]]} if case.get("question_details") else {}),
@@ -479,6 +481,11 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
     contract = execution.get("request_contract") or {}
     description = "".join([
         section("FTD execution status", execution_status_lines(payload)),
+        section("What is missing before execution", [
+            f"{r['kind']} ({'automation only; a tester can run the case' if r.get('affects') == 'AUTOMATION_ONLY' else 'blocks execution or judgment'}): {r['detail']}"
+            for r in payload.get("readiness_reasons") or []]),
+        section("Priority", [f"{payload.get('priority')} (Azure priority {PRIORITY_NUMBER.get(str(payload.get('priority')), 3)}): "
+                             f"{payload['priority_reason']}"] if payload.get("priority_reason") else []),
         section("Open questions", [f"{q.get('id')}{' (blocking)' if q.get('blocking') else ''}: {q.get('question')}"
                                    for q in payload.get("question_details") or []]),
         section("Preconditions", payload.get("preconditions", [])), section("Test data", data),
