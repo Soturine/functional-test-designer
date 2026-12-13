@@ -42,7 +42,7 @@ PROCEDURE_KEYS = {"procedures"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
-    "request_contract", "restoration",
+    "request_contract", "restoration", "claim_steps",
 }
 # How a case can be executed beyond its default surface (e.g. the same flow through a real
 # device); used to place the one Test Case in more execution views, never to clone it.
@@ -147,6 +147,28 @@ def check_restoration(raw: Any, cleanup: list[str], label: str, errors: list[str
         errors.append(f"{label} restoration READ_ONLY changes nothing, yet lists cleanup; say what the case changes "
                       "and choose SELF_CLEANING, REQUIRES_FIXTURE_RESET, ISOLATED_DATABASE or EXTERNAL_STATE")
     return restoration
+
+
+def check_claim_steps(raw: Any, test: dict[str, Any], steps: int, label: str, errors: list[str]) -> dict[str, int]:
+    """Optional `{claim: step}`: the step that actually observes each claim of a multi-claim case
+    (by default every claim is credited to the oracle step). The agent decides which step observes
+    what; the runtime checks the claim is the case's and the step exists."""
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        errors.append(f"{label} claim_steps maps each claim id to the step that observes it")
+        return {}
+    result = {}
+    ids = dict(zip(test.get("claim_keys") or [], test.get("claims", [])))  # the agent writes its own keys
+    for claim, step in raw.items():
+        claim = ids.get(claim, claim)
+        if claim not in test.get("claims", []):
+            errors.append(f"{label} claim_steps names {claim!r}, which is not a claim of the case {test.get('claims', [])}")
+        elif not (isinstance(step, int) and 1 <= step <= steps):
+            errors.append(f"{label} claim_steps {claim} names step {step!r}, outside the procedure (1-{steps})")
+        else:
+            result[claim] = step
+    return result
 
 
 # Unknowns that honestly explain why a procedure cannot cite its execution path yet.
@@ -512,6 +534,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                         f"{label} step {oracle_step} drops what the designed oracle states exactly {lost}; keep the "
                         "message, number or code the Test Case is judged by")
                 oracle_texts.setdefault(normalize(observed), set()).add(normalize(str(test["expected"])))
+        claim_steps = check_claim_steps(item.get("claim_steps"), test, len(normalized_steps), label, errors)
         automation = item.get("automation") if isinstance(item.get("automation"), dict) else {}
         suitability = str(automation.get("suitability", ""))
         layer = str(automation.get("layer", ""))
@@ -546,6 +569,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             "automation_suitability": suitability, "automation_layer": layer,
             "automation_tool_hint": hint, **classification,
             "execution_variants": variants, "request_contract": contract,
+            **({"claim_steps": claim_steps} if claim_steps else {}),
         }
         if missing_oracle and not any(u["question"] for u in unknowns if u["kind"] == "MISSING_ORACLE"):
             errors.append(f"{label} MISSING_ORACLE requires the Question that asks for the oracle")

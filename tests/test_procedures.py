@@ -568,5 +568,43 @@ class ProcedureBoilerplateTests(unittest.TestCase):
         self.assertEqual(designed, len(run.output("test-cases.json")["test_cases"]))
 
 
+class ClaimStepTests(unittest.TestCase):
+    """v2.8.0: each claim is credited to the step that observes it, not all to the oracle step."""
+
+    def run_with(self, mutate):
+        run = PackRun("saas-accounts", mutate)
+        self.addCleanup(run.close)
+        return run
+
+    def test_a_claim_is_mapped_to_the_step_the_agent_names(self) -> None:
+        def mutate(pack):
+            item = procedure(pack, "T4")
+            item["steps"] = [*item["steps"], {"action": "Open the member list of the account.",
+                                              "expected_result": "EMAIL_OLD is not listed as a member."}]
+            item["oracle_step"] = 2
+            item["claim_steps"] = {"C4": 3}
+        run = self.run_with(mutate)
+        run.finalize(("JSON",))
+        self.assertEqual([3], run.output("test-cases/TC-004.json")["claim_exercise_map"][0]["step_refs"])
+
+    def test_without_claim_steps_the_oracle_step_observes_every_claim(self) -> None:
+        run = self.run_with(None)
+        run.finalize(("JSON",))
+        case = run.output("test-cases/TC-004.json")
+        self.assertNotIn("claim_steps", case)
+        self.assertEqual([2], case["claim_exercise_map"][0]["step_refs"])
+
+    def test_unknown_claims_and_steps_are_refused(self) -> None:
+        def mutate(pack):
+            procedure(pack, "T4")["claim_steps"] = {"C1": 1, "C4": 7}
+        run = self.run_with(mutate)
+        run.through("expansion")
+        with self.assertRaises(Exception) as raised:
+            run.submit("procedures")
+        errors = "\n".join(getattr(raised.exception, "errors", [str(raised.exception)]))
+        self.assertIn("claim_steps names 'C1', which is not a claim of the case", errors)
+        self.assertIn("claim_steps CLAIM-004 names step 7, outside the procedure (1-2)", errors)
+
+
 if __name__ == "__main__":
     unittest.main()

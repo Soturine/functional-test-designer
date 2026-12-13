@@ -838,7 +838,8 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
                 }
             case["claim_exercise_map"] = [{
                 "claim_id": claim_id, "coverage_point_id": cp_of_claim[claim_id], "test_case_id": test["id"],
-                "step_refs": [procedure["oracle_step"]], "assertion_refs": ["expected"],
+                "step_refs": [procedure.get("claim_steps", {}).get(claim_id, procedure["oracle_step"])],
+                "assertion_refs": ["expected"],
                 "primary_type": test["primary_type"],
             } for claim_id in test["claims"]]
         if test["basis"] == "E2E":
