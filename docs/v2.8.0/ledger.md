@@ -169,3 +169,20 @@ Reopened the source and authored payloads for both domains and read each canonic
 The synthetic results qualify artifact generation, ADR maintenance and publication, with the semantic limits above. Real Azure, macOS and Python versions other than 3.12 remain outside the evidence. Fixture availability, localized Azure headings and a published suite-level register keep their existing dispositions.
 
 The final review reran all six domain packs and the two frozen regression baselines (10 tests). Candidate-specific cases are in `test_adr_hardening`, `test_azure_effective`, `test_azure_publish`, `test_expansion` and `test_heuristic_calibration`. The [PR checks](https://github.com/Soturine/functional-test-designer/pull/7/checks) record CI against the reviewed head.
+
+## Final release
+
+The independent review closed the version. No further development, audit or refactoring was done: the release round only bumped `VERSION` to 2.8.0, finalized the changelog, the READMEs and the migration guide, and added the [release notes](release-notes.md). This ledger, the evidence and the historical baselines are otherwise unchanged.
+
+| Gate | Result on `f7474ea` (runtime identical to the reviewed `aed2c6c`; only version and documentation differ) |
+| --- | --- |
+| `unittest discover -s tests` with pypdf 6.15.0 | **787 OK**, exit 0 (449 s) |
+| Same suite with pypdf absent | **787 OK**, 4 pypdf-only tests skipped, exit 0 (408 s) |
+| `scripts/benchmark.py packs` | 6/6 PASS, exit 0 |
+| v2.4.2 firewall and v2.6.0 baseline | PASS, run again after the version bump (the generator stamp does not enter either baseline) |
+| CI (Ubuntu and Windows, Python 3.12) | PASS on `f7474ea` |
+| Version consistency | `common.VERSION` and the generator stamp read `2.8.0`; remaining `2.7.0` mentions are historical statements ("added in v2.7.0") and the v2.7.0 records |
+
+The tag `v2.8.0` and the GitHub release point at the final commit of the branch, which adds this section. The commit hash, the tag and the release URL are recorded on PR #7 and in the release itself, because a commit cannot contain its own hash.
+
+Known limitations are those of the independent final review above, and the *Known limits* of the release notes: heuristic signals are not proofs; structural coverage checks need source-based review; root isolation is a local layout contract; real Azure, macOS and Python versions other than 3.12 are outside the evidence. Deferred: DF-07, localized Azure headings, a published suite-level register and Question history (DF-24), DF-12/20, FTD-API-04/06.

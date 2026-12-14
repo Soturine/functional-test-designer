@@ -19,7 +19,12 @@ These are unchanged: the eight gates, the 17 expansion dimensions, every command
 
 ### Qualification
 
-QUALIFICATION
+Release candidate `f7474ea`, Windows 10, Python 3.12.6, exit codes captured from each command:
+
+- `unittest discover -s tests`: **787 OK** with pypdf, and **787 OK** with pypdf absent (4 skipped).
+- Six domain packs: **6/6 PASS**. The v2.4.2 firewall (with its one named allowance) and the v2.6.0 baseline pass.
+- CI on Ubuntu and Windows (Python 3.12): pass.
+- Independent final review of PR #7 (reviewed head `aed2c6c`): **approved with limitations**, recorded in the ledger.
 
 ### Upgrade
 
@@ -53,7 +58,12 @@ Continuam iguais: os oito gates, as 17 dimensões de expansão, todos os comando
 
 ### Qualificação
 
-QUALIFICACAO
+Candidata `f7474ea`, Windows 10, Python 3.12.6, códigos de saída capturados de cada comando:
+
+- `unittest discover -s tests`: **787 OK** com pypdf, e **787 OK** sem pypdf (4 ignorados).
+- Seis packs de domínio: **6/6 PASS**. O firewall v2.4.2 (com sua única exceção nomeada) e a baseline v2.6.0 passam.
+- CI no Ubuntu e no Windows (Python 3.12): passou.
+- Revisão final independente da PR #7 (cabeça revisada `aed2c6c`): **aprovada com limitações**, registrada no ledger.
 
 ### Atualização
 
