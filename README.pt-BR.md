@@ -15,7 +15,7 @@ Agent Skill que projeta **Test Cases funcionais rastreáveis e executáveis** a 
 
 O modelo faz o raciocínio de QA; o runtime protege escopo, rastreabilidade, validação e publicação. Nada é inventado: o que as fontes não dizem vira Question ou pendência.
 
-> Versão publicada: 2.7.0.
+> Versão publicada: 2.8.0.
 
 ## Instalação
 
@@ -23,7 +23,7 @@ A FTD é uma Agent Skill com oito comandos `/ftd-*`. No Claude Code:
 
 ~~~bash
 # para um projeto (na raiz do projeto); use ~/.claude/ no lugar de .claude/ para instalar em todos os projetos
-git clone --depth 1 --branch v2.7.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+git clone --depth 1 --branch v2.8.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
 python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.10+; pypdf é opcional
 ~~~

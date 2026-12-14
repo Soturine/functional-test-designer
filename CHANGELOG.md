@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased — v2.8.0 candidate
+## 2.8.0 - 2026-12-13
 
-Not released: no version bump, tag or release. The qualification, including the dogfood and holdout, is in [docs/v2.8.0/ledger.md](docs/v2.8.0/ledger.md).
+Adaptive design and maintenance: ADR rounds cannot silently lose coverage, effective suites publish and read back completely, and procedures are checked for contradictions as well as missing words. The eight gates, the 17 expansion dimensions, every command, the public schema (`2.2`) and the frozen v2.4.2 baseline are unchanged. Every new field is optional, and default publications are byte-identical. The one intended rendering change is the pt-BR "Pontos de cobertura" label, under a named firewall allowance.
+
+Qualification, the independent final review (approved with limitations) and the known limitations are in [docs/v2.8.0/ledger.md](docs/v2.8.0/ledger.md); the release notes are in [docs/v2.8.0/release-notes.md](docs/v2.8.0/release-notes.md).
 
 - **Root isolation (DF-01/02/19):** writers derive the artifact root from where the run is, never from persisted absolute paths. A copied, moved or hard-linked root writes only into itself. A link that leads out of the root is refused before any write.
 - **Coverage integrity (DF-03/17):** an ADR round cannot leave a coverage point without an active witness unless an approved decision removes the rule or a Question names it. An allowed loss is recorded as `uncovered` and never credited. A consolidation survivor inherits the coverage.
