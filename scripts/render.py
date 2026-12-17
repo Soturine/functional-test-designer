@@ -526,9 +526,10 @@ def _flow_svg(source: str, flow_id: str) -> str:
         fill, stroke, color = palette[kind]
         radius = item["h"] / 2 if kind == "terminal" else 8
         first = item["y"] + item["h"] / 2 - (len(item["lines"]) - 1) * 10
+        title_class = ' class="node-label-title"'  # outside the f-string: Python < 3.12 (PEP 701)
         spans = "".join(
             f'<tspan x="{width / 2:g}" dy="{0 if position == 0 else 20}"'
-            f'{" class=\"node-label-title\"" if position == 0 and len(item["lines"]) > 1 else ""}>{esc(line)}</tspan>'
+            f'{title_class if position == 0 and len(item["lines"]) > 1 else ""}>{esc(line)}</tspan>'
             for position, line in enumerate(item["lines"])
         )
         dash = ' stroke-dasharray="4 3"' if kind == "clarification" else ""

@@ -979,8 +979,9 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
     if any(e.get("disposition") not in SOURCE_DISPOSITIONS for e in entries) or \
             not set(base["sources"]) <= accounted:
         errors.append("ADR source accounting is incomplete")
+    from adr_contract import RELATIONSHIPS
     for decision in analysis["decisions"]:
-        if decision["relationship"] not in __import__("adr_contract").RELATIONSHIPS:
+        if decision["relationship"] not in RELATIONSHIPS:
             errors.append(f"decision {decision['id']} has no relationship disposition")
     decisions = {d["id"] for d in document["decisions"]}
     affected = {}

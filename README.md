@@ -25,7 +25,7 @@ FTD is an Agent Skill plus eight `/ftd-*` command wrappers. In Claude Code:
 # for one project (run in the project root); use ~/.claude/ instead of .claude/ to install it for every project
 git clone --depth 1 --branch v2.8.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
-python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.10+; pypdf is optional
+python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.11+ (tested 3.11 and 3.12; 3.10 not qualified); pypdf is optional
 ~~~
 
 Start a new session: the skill is listed as `functional-test-designer`, and `/ftd-gen`, `/ftd-check` and the other commands appear in the command list. Plain requests such as “generate the test cases for this PRD” also select it. To update, run `git -C .claude/skills/functional-test-designer pull` (or clone the new tag) and copy the command files again.
