@@ -39,8 +39,26 @@ import pipeline  # noqa: E402
 from integrations.azure_devops import (  # noqa: E402
     AzureCliCredential, EnvironmentCredential, InteractiveCredential, PublicationError, RestAzureRemote,
     apply_publication_plan, approval_phrase, build_publication_plan, load_integration_state,
-    persist_integration_state, publication_preview, verify_publication,
+    persist_integration_state, publication_preview, record_verification, verify_publication,
 )
+
+# --strict (PM-31): a stable exit status per outcome for automation. Without it the documented
+# legacy behavior stays: 0 whenever the command itself completed, 1 for an error.
+EXIT_OK, EXIT_ERROR, EXIT_NEEDS_DECISION, EXIT_NOT_APPLIED, EXIT_MISMATCH, EXIT_INCOMPLETE = 0, 1, 3, 4, 5, 6
+
+
+def outcome_exit_code(phase: str, result: dict[str, Any]) -> int:
+    """The strict exit status of a completed phase. A zero proves only what the phase checks:
+    prepare = no conflict or pending review in the plan; apply = every write done; verify = every
+    managed field and membership read back equal. A non-zero apply may still have written."""
+    if phase == "prepare":
+        summary = result.get("summary", {})
+        return EXIT_NEEDS_DECISION if summary.get("conflicts") or summary.get("review_required") else EXIT_OK
+    if phase == "apply":
+        status = result.get("status")
+        return EXIT_OK if status == "APPLIED" else (EXIT_NEEDS_DECISION if status == "CONFLICTS" else EXIT_NOT_APPLIED)
+    status = result.get("status")
+    return {"VERIFIED": EXIT_OK, "INCOMPLETE": EXIT_INCOMPLETE}.get(status, EXIT_MISMATCH)
 
 
 def _package_path(run_dir: Path) -> Path:
@@ -128,7 +146,8 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     if adr:
         import adr_azure
         return adr_azure.prepare_adr(run_dir, adr, target, remote, review_decisions=review, selection=selection,
-                                     layout=layout, case_context=case_context, question_details=question_details)
+                                     layout=layout, case_context=case_context, question_details=question_details,
+                                     **reconcile)
     if case_context or question_details:
         raise PublicationError("OPTIONS_REQUIRE_ADR", "without --adr, set --case-context and --question-details "
                                "in /ftd-azure before preparing publication")
@@ -183,8 +202,11 @@ def verify(plan_path: Path, remote: Any) -> dict[str, Any]:
     Writes `publication-verification.json` next to the plan; performs no remote write."""
     plan = read_json(Path(plan_path))
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
-    report = verify_publication(plan, remote, azure_export.migrate_integration_state(load_integration_state(run_dir)))
+    mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
+    report = verify_publication(plan, remote, mapping)
     write_json(Path(plan_path).with_name("publication-verification.json"), {**report, "target": plan["target"]})
+    # local only: the next Prepare must see an unresolved read-back failure (PM-31)
+    persist_integration_state(run_dir, record_verification(mapping, report, plan, file_digest(Path(plan_path))))
     return report
 
 
@@ -238,11 +260,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rename-suites", action="store_true", help="with --prepare: rename a suite whose FTD label changed")
     parser.add_argument("--rebase-unmanaged", action="store_true",
                         help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
+    parser.add_argument("--strict", action="store_true",
+                        help="exit non-zero unless the phase fully succeeded: 3 conflict/review, 4 not applied, "
+                             "5 read-back mismatch, 6 incomplete (1 stays an error)")
     args = parser.parse_args(argv)
     try:
         if (args.case_context or args.question_details) and not (args.prepare and args.adr):
             raise PublicationError("OPTIONS_REQUIRE_ADR", "publication flags --case-context and --question-details "
                                    "need --prepare and --adr; for canonical cases, set them in /ftd-azure")
+        prepare_only = [flag for flag, value in (
+            ("--adr", args.adr), ("--review", args.review), ("--create-plan", args.create_plan),
+            ("--link-requirements", args.link_requirements), ("--rename-suites", args.rename_suites),
+            ("--rebase-unmanaged", args.rebase_unmanaged)) if value]
+        if prepare_only and not args.prepare:  # the plan already fixed these; never silently ignored (PM-06)
+            raise PublicationError("OPTIONS_REQUIRE_PREPARE", f"{', '.join(prepare_only)} only take effect with "
+                                   "--prepare; prepare again with them, then apply the new plan")
         if args.prepare:
             missing = [flag for flag, value in (("--organization", args.organization), ("--project", args.project),
                                                 ("--plan", args.plan)) if not value]
@@ -262,10 +294,8 @@ def main(argv: list[str] | None = None) -> int:
                                        "root_suite": args.root_suite, "create_plan": args.create_plan},
                              remote_for(args.organization, args.auth), adr=args.adr, review=review,
                              selection=args.selection, layout=args.layout, case_context=args.case_context,
-                             question_details=args.question_details,
-                             **({} if args.adr else {"link_requirements": args.link_requirements,
-                                                     "rename_suites": args.rename_suites,
-                                                     "rebase_unmanaged": args.rebase_unmanaged}))
+                             question_details=args.question_details, link_requirements=args.link_requirements,
+                             rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged)
             print(result["preview"])
         elif args.verify:
             plan = read_json(args.verify)
@@ -281,8 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     except (PublicationError, ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))
         return 1
-    print(json.dumps({k: v for k, v in result.items() if k != "preview"}, indent=2, ensure_ascii=False, default=str))
-    return 0
+    phase = "prepare" if args.prepare else ("verify" if args.verify else "apply")
+    code = outcome_exit_code(phase, result)
+    print(json.dumps({**{k: v for k, v in result.items() if k != "preview"}, "strict_exit_code": code},
+                     indent=2, ensure_ascii=False, default=str))
+    return code if args.strict else EXIT_OK
 
 
 if __name__ == "__main__":

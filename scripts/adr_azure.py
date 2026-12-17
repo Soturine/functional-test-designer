@@ -23,7 +23,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, read_json, stable_digest, write_json
+from common import artifact_root_of, file_digest, normalize_identifier, read_json, stable_digest, write_json
 import azure_export
 import pipeline
 from integrations import azure_devops as ado
@@ -250,8 +250,47 @@ def _package(run_dir: Path, adr_id: str) -> tuple[Path, dict[str, Any], dict[str
     return path, package, document
 
 
+def attach_requirement_links(run_dir: Path, package: dict[str, Any]) -> dict[str, Any]:
+    """Opt-in `--link-requirements` for an ADR selection (PM-06). Each selected case's own,
+    effective `requirement_refs` are mapped through the requirement Work Items the user mapped in
+    `/ftd-azure --requirement-mapping`; that mapping is accepted only from the package built from
+    this run's current canonical suite. An identifier nobody mapped stays unlinked and is reported:
+    a requirement Work Item is never guessed. The result travels inside the package, so the plan
+    digest binds it and apply recomputes it."""
+    import azure_publish
+    path = azure_publish._package_path(run_dir)
+    if not path.is_file():
+        raise ado.PublicationError("REQUIREMENT_MAPPING_MISSING", "--link-requirements needs the requirement "
+                                  "Work Items mapped by /ftd-azure (--requirement-mapping); run it first")
+    canonical = read_json(path)
+    if canonical.get("source_run", {}).get("run_id") != package["source_run"]["run_id"] or \
+            canonical["source_run"].get("canonical_digest") != package["source_run"]["canonical_digest"]:
+        raise ado.PublicationError("REQUIREMENT_MAPPING_STALE", "the /ftd-azure package holding the requirement "
+                                  "mapping was not built from this run's canonical suite; run /ftd-azure again")
+    mapped = {normalize_identifier(r["identifier"]): str(r["external_id"])
+              for r in canonical.get("requirements", []) if r.get("identifier") and r.get("external_id")}
+    if not mapped:
+        raise ado.PublicationError("REQUIREMENT_MAPPING_MISSING", "no requirement Work Item is mapped in the "
+                                  "/ftd-azure package; pass --requirement-mapping to /ftd-azure first")
+    linked: dict[str, list[str]] = {}
+    unmapped: set[str] = set()
+    for record in package["test_cases"]:
+        for ref in record.get("requirement_refs", []):
+            identifier = normalize_identifier(ref)
+            if identifier in mapped:
+                linked.setdefault(identifier, []).append(record["export_key"])
+            elif identifier:
+                unmapped.add(str(ref))
+    package["requirements"] = [{"identifier": identifier, "external_id": mapped[identifier],
+                                "test_case_refs": sorted(set(keys))} for identifier, keys in sorted(linked.items())]
+    package["diagnostics"]["unmapped_requirement_refs"] = sorted(unmapped)
+    package.setdefault("options", {})["link_requirements"] = True
+    return package
+
+
 def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool = False,
-              question_details: bool = False) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
+              question_details: bool = False, link_requirements: bool = False,
+              ) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
     """The verified package of a selection and its digest: the finalized delta file, or the
     effective package rebuilt from the verified effective state (never read from a file)."""
     path, package, document = _package(run_dir, adr_id)
@@ -267,6 +306,8 @@ def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool 
                           if not dispositions.get(q["id"])
                           or dispositions[q["id"]][-1]["disposition"] != "RESOLVED_BY_ADR"]
         azure_export.attach_question_details(package, open_questions, include_case_links=True)
+    if link_requirements:
+        attach_requirement_links(run_dir, package)
     digest = stable_digest(package) if selection == "effective" or package.get("options") else file_digest(path)
     return path, package, document, digest
 
@@ -288,13 +329,17 @@ def _check_published_lineage(package: dict[str, Any], mapping: dict[str, Any], p
 
 def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any, *,
                 review_decisions: dict[str, str] | None = None, selection: str = "delta",
-                layout: str = "grouped", case_context: bool = False, question_details: bool = False) -> dict[str, Any]:
+                layout: str = "grouped", case_context: bool = False, question_details: bool = False,
+                link_requirements: bool = False, rename_suites: bool = False,
+                rebase_unmanaged: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
-    Zero remote writes."""
+    Zero remote writes. The v2.7.0 opt-ins of the canonical publisher (`link_requirements`,
+    `rename_suites`, `rebase_unmanaged`) apply to an ADR selection too (PM-06): none is ignored."""
     import azure_publish
     run_dir = Path(run_dir).resolve()
     path, package, document, digest = _selected(run_dir, adr_id, selection, case_context=case_context,
-                                                question_details=question_details)
+                                                question_details=question_details,
+                                                link_requirements=link_requirements)
     review_decisions = review_decisions or {}
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
     by_key = {r["export_key"]: r for r in package["test_cases"]}
@@ -302,14 +347,16 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
               "package_path": str(path) if selection == "delta" else None,
               "package_digest": digest, "canonical_digest": package["source_run"]["canonical_digest"],
               "effective_digest": document["effective_digest"]}
-    if case_context or question_details:
+    if package.get("options"):
         source["options"] = package["options"]
 
     def emit(case: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
         record = by_key[case["export_key"]]
         return adr_fields(record, payload) if "adr" in record else None
     plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout,
-                                      uncertain_keys=azure_publish.uncertain_creates(run_dir))
+                                      uncertain_keys=azure_publish.uncertain_creates(run_dir),
+                                      link_requirements=link_requirements, rename_suites=rename_suites,
+                                      rebase_unmanaged=rebase_unmanaged)
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
     _check_published_lineage(package, mapping, project_id)
@@ -345,6 +392,11 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                                "create a successor Test Case in a new ADR round and keep this one as historical"])
     publishable = {op["export_key"] for op in plan["operations"]["test_cases"] if op["action"] in {"CREATE", "UPDATE", "UNCHANGED"}}
     plan["operations"]["placements"] = [p for p in plan["operations"]["placements"] if p["export_key"] in publishable]
+    # a case held for review or in conflict is not written, so neither is its link
+    plan["operations"]["links"] = [link for link in plan["operations"]["links"] if link["export_key"] in publishable]
+    plan["reconciliation"]["links"] = len(plan["operations"]["links"])
+    if link_requirements:
+        plan["reconciliation"]["unmapped_requirement_refs"] = package["diagnostics"]["unmapped_requirement_refs"]
     plan["operations"]["supersede_proposals"] = package["supersede_proposals"]
     actions = [op["action"] for op in plan["operations"]["test_cases"]]
     plan["summary"].update(
@@ -374,6 +426,11 @@ def preview(plan: dict[str, Any]) -> str:
         *([f"RETIRED (kept remotely)   {s['retired_not_published']}"] if s.get("retired_not_published") else []), "",
         f"Execution evidence writes {s['execution_evidence_writes']}",
         f"Execution evidence deletes {s['execution_evidence_deletes']}"]
+    # the same opt-in writes the canonical preview shows (links, renames, rebases, adoption...)
+    lines += ado.reconciliation_lines(plan)
+    unmapped = (plan.get("reconciliation") or {}).get("unmapped_requirement_refs")
+    if unmapped:
+        lines.append(f"Requirements not mapped (no link): {', '.join(unmapped)}")
     return "\n".join(lines)
 
 

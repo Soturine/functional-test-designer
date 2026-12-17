@@ -562,7 +562,8 @@ def build_publication_plan(
     by_key = remote.find_test_cases_by_key(project_id, unmapped) if (unmapped and can_find) else {}
     can_read_fields = remote.supports("get_work_item_detail")
     reconciliation = {"adopted": [], "duplicate_keys": [], "uncertain_creates": sorted(set(uncertain_keys)),
-                      "rebased": [], "diagnosed_conflicts": 0, "key_lookup": "DONE" if can_find else "UNSUPPORTED"}
+                      "rebased": [], "verify_repairs": [], "diagnosed_conflicts": 0,
+                      "key_lookup": "DONE" if can_find else "UNSUPPORTED"}
     operations = []
     for case in cases:
         key = case["export_key"]
@@ -604,6 +605,17 @@ def build_publication_plan(
                 else:
                     operations.append({**entry, "action": "CONFLICT", "reason": "REMOTE_CHANGED_SINCE_LAST_SYNC",
                                        "work_item_id": work_item_id, "remote_rev": current["rev"], "diagnosis": diagnosis})
+            elif unresolved_verification(prior, current) == "DUPLICATED":
+                # another Work Item holds this ftd-key: rewriting ours cannot resolve it
+                operations.append({**entry, "action": "CONFLICT", "reason": "VERIFIED_DUPLICATE_KEY",
+                                   "work_item_id": work_item_id, "verification": prior["verification"]})
+            elif unresolved_verification(prior, current):
+                # PM-31: the last read-back of this very revision did not match what FTD wrote, so
+                # an equal local hash does not prove convergence. Propose the approved repair.
+                reconciliation["verify_repairs"].append(key)
+                operations.append({**entry, "action": "UPDATE", "reason": "VERIFY_MISMATCH_REPAIR",
+                                   "work_item_id": work_item_id, "expected_rev": int(current["rev"]),
+                                   "verification": prior["verification"]})
             elif prior.get("content_hash") == content_hash:
                 operations.append({**entry, "action": "UNCHANGED", "work_item_id": work_item_id})
             else:
@@ -692,6 +704,36 @@ def build_publication_plan(
 
 
 LAYOUTS = ("grouped", "root-only")
+VERIFY_FAILURES = ("MISMATCH", "DUPLICATED")
+
+
+def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
+    """The recorded read-back failure that still describes the remote (same revision, nothing
+    written since), or None."""
+    verification = prior.get("verification") or {}
+    if verification.get("status") in VERIFY_FAILURES and verification.get("rev") is not None \
+            and int(verification["rev"]) == int(current["rev"]):
+        return verification["status"]
+    return None
+
+
+def record_verification(mapping: dict[str, Any], report: dict[str, Any], plan: dict[str, Any],
+                        plan_digest: str) -> dict[str, Any]:
+    """Keep each case's read-back outcome in the mapping (PM-31), so a later Prepare cannot call an
+    unverified definition UNCHANGED. Only a plan describing the currently mapped definition (same
+    content hash) records anything; any later successful write replaces the entry and clears it."""
+    entries = mapping.get("test_cases", {})
+    planned = {op["export_key"]: op.get("content_hash") for op in plan["operations"]["test_cases"]}
+    for case in report["test_cases"]:
+        entry = entries.get(case["export_key"])
+        if entry is None or case["status"] == "NOT_PUBLISHED" or case.get("work_item_id") is None:
+            continue
+        if int(entry["external_id"]) != int(case["work_item_id"]) or \
+                planned.get(case["export_key"]) != entry.get("content_hash"):
+            continue
+        entry["verification"] = {"status": case["status"], "rev": case.get("rev"), "plan_digest": plan_digest,
+                                 "fields": sorted(d["field"] for d in case.get("differences", []))}
+    return mapping
 
 
 def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any]) -> dict[str, Any]:
@@ -786,7 +828,8 @@ def suite_identity(suite: dict[str, Any]) -> str:
 
 
 def ftd_owned_tag(tag: str) -> bool:
-    return tag == MANAGED_TAG or tag.startswith("ftd-key:") or tag.split(":", 1)[0] in {p for p, _ in STATUS_TAGS}
+    prefix, separator, _ = tag.partition(":")  # FTD always writes PREFIX:value; a bare prefix is not FTD's
+    return tag == MANAGED_TAG or tag.startswith("ftd-key:") or bool(separator and prefix in {p for p, _ in STATUS_TAGS})
 
 
 def split_tags(value: Any) -> list[str]:
@@ -823,12 +866,14 @@ def three_way(prior: dict[str, Any], detail: dict[str, Any], local_fields: dict[
 
 def merge_manual_tags(fields: dict[str, Any], remote_tags: Any, written: list[str] | None) -> dict[str, Any]:
     """Keep tags a person added in Azure (I06): every remote tag FTD did not write is preserved.
-    Without a record of what FTD wrote (older mapping), FTD-owned patterns are not preserved and
-    every other remote tag is — keeping more, never dropping a manual tag."""
+    A tag in FTD's own namespaces (`ftd_owned_tag`: exactly `ftd-managed`, `ftd-key:`, `FTD_STATUS:`
+    and the other status prefixes) is FTD's whether or not the mapping recorded writing it — the
+    same rule Verify uses to report it stale (PM-30) — so the desired set replaces it. Look-alikes
+    outside those exact namespaces stay, as manual tags."""
     ours = set(split_tags(fields.get("System.Tags")))
     previous = set(written or [])
     manual = [t for t in split_tags(remote_tags)
-              if t not in ours and t not in previous and not (written is None and ftd_owned_tag(t))]
+              if t not in ours and t not in previous and not ftd_owned_tag(t)]
     if not manual:
         return fields
     return {**fields, "System.Tags": "; ".join(dict.fromkeys([*split_tags(fields.get("System.Tags")), *manual]))}
@@ -880,15 +925,21 @@ def publication_preview(plan: dict[str, Any]) -> str:
         f"ADD suite placements    {s['add_suite_placements']}",
         f"DELETE operations       {s['delete_operations']}",
     ]
-    r = plan.get("reconciliation") or {}
-    extra = [("CREATE test plan", int(bool(r.get("create_plan")))), ("ADOPT by ftd-key", len(r.get("adopted", []))),
-             ("REBASE unmanaged edit", len(r.get("rebased", []))), ("RENAME suites", r.get("rename_suites", 0)),
-             ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
-             ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
-    lines += [f"{label:<24}{count}" for label, count in extra if count]
+    lines += reconciliation_lines(plan)
     if t["plan"].get("create"):
         lines[2] = f"Test Plan: {t['plan']['name']} (NEW — created on approval)"
     return "\n".join(lines)
+
+
+def reconciliation_lines(plan: dict[str, Any]) -> list[str]:
+    """The opt-in operations and recoveries of a plan, shown before approval by every preview."""
+    r = plan.get("reconciliation") or {}
+    extra = [("CREATE test plan", int(bool(r.get("create_plan")))), ("ADOPT by ftd-key", len(r.get("adopted", []))),
+             ("REBASE unmanaged edit", len(r.get("rebased", []))), ("RENAME suites", r.get("rename_suites", 0)),
+             ("REPAIR failed read-back", len(r.get("verify_repairs", []))),
+             ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
+             ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
+    return [f"{label:<24}{count}" for label, count in extra if count]
 
 
 def approval_phrase(plan: dict[str, Any]) -> str:

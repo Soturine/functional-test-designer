@@ -228,6 +228,116 @@ class OptInTests(Base):
         self.assertNotIn(old_name, [s["name"] for s in self.azure.suites[10]])
 
 
+class VerifiedConvergenceTests(Base):
+    """PM-31 / PM-30: an applied write is not a verified one; a read-back failure is not hidden
+    by an equal local hash, and FTD-owned stale tags converge while manual ones survive."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.assertEqual("APPLIED", self.publish()["status"])
+        self.key = next(iter(self.mapping()["test_cases"]))
+        self.work_item = int(self.mapping()["test_cases"][self.key]["external_id"])
+
+    def transform_without_revision(self, **fields) -> None:
+        """What a provider may do at write time: the stored value differs, the revision does not move."""
+        item = self.azure.items[self.work_item]
+        item["fields"] = {**item["fields"], **fields}
+
+    def tags(self) -> list[str]:
+        return ado.split_tags(self.azure.items[self.work_item]["fields"]["System.Tags"])
+
+    def test_a_failed_read_back_is_repaired_not_reported_unchanged(self) -> None:
+        stale = self.azure.items[self.work_item]["fields"]["System.Tags"] + "; FTD_STATUS:NEEDS_REVIEW; regression-q4"
+        self.transform_without_revision(**{"System.Tags": stale})
+        report = pub.verify(self.plan_path, self.azure)
+        self.assertEqual("MISMATCH", report["status"])
+        self.assertEqual("MISMATCH", self.mapping()["test_cases"][self.key]["verification"]["status"])
+        plan = self.prepare()
+        operation = self.ops(plan)[self.key]
+        self.assertEqual(("UPDATE", "VERIFY_MISMATCH_REPAIR"), (operation["action"], operation["reason"]))
+        self.assertIn("REPAIR failed read-back", ado.publication_preview(plan))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertNotIn("FTD_STATUS:NEEDS_REVIEW", self.tags())  # FTD's own stale tag removed
+        self.assertIn("regression-q4", self.tags())  # a person's tag kept
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path, self.azure)["status"])
+        again = self.ops(self.prepare())[self.key]
+        self.assertEqual("UNCHANGED", again["action"])
+
+    def test_lookalike_tags_are_never_treated_as_owned(self) -> None:
+        for tag in ("FTD_STATUS_NOTE", "ftd-managed-by-qa", "ftd-keys", "FTD_STATUS"):
+            self.assertFalse(ado.ftd_owned_tag(tag), tag)
+        fields = {"System.Tags": "ftd-managed; FTD_STATUS:READY"}
+        merged = ado.merge_manual_tags(fields, "ftd-managed; FTD_STATUS:BLOCKED; FTD_STATUS_NOTE; ftd-managed-by-qa",
+                                       ["ftd-managed", "FTD_STATUS:READY"])
+        self.assertEqual(["ftd-managed", "FTD_STATUS:READY", "FTD_STATUS_NOTE", "ftd-managed-by-qa"],
+                         ado.split_tags(merged["System.Tags"]))
+
+    def test_a_human_edit_after_a_failed_read_back_stays_a_conflict(self) -> None:
+        self.transform_without_revision(**{"System.Title": "transformed by the provider"})
+        self.assertEqual("MISMATCH", pub.verify(self.plan_path, self.azure)["status"])
+        self.azure.edit(self.work_item, **{"System.Description": "<p>edited by a tester</p>"})
+        operation = self.ops(self.prepare())[self.key]
+        self.assertEqual(("CONFLICT", "REMOTE_CHANGED_SINCE_LAST_SYNC"), (operation["action"], operation["reason"]))
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual("<p>edited by a tester</p>", self.azure.items[self.work_item]["fields"]["System.Description"])
+
+    def test_a_second_holder_of_the_key_is_a_conflict_not_a_repair_loop(self) -> None:
+        tags = self.azure.items[self.work_item]["fields"]["System.Tags"]
+        other = self.azure.create_test_case("p1", {"System.Title": "copied by someone", "System.Tags": tags})
+        self.assertEqual("MISMATCH", pub.verify(self.plan_path, self.azure)["status"])
+        self.assertEqual("DUPLICATED", self.mapping()["test_cases"][self.key]["verification"]["status"])
+        operation = self.ops(self.prepare())[self.key]
+        self.assertEqual(("CONFLICT", "VERIFIED_DUPLICATE_KEY"), (operation["action"], operation["reason"]))
+        self.assertIn(int(other["id"]), self.azure.items)  # nothing removed
+
+    def test_verifying_an_outdated_plan_records_nothing(self) -> None:
+        plan = json.loads(self.plan_path.read_text(encoding="utf-8"))
+        for op in plan["operations"]["test_cases"]:
+            op["content_hash"] = "an-older-definition"
+        old_plan = self.plan_path.with_name("old-plan.json")
+        old_plan.write_text(json.dumps(plan), encoding="utf-8")
+        self.transform_without_revision(**{"System.Title": "transformed"})
+        pub.verify(old_plan, self.azure)
+        self.assertNotIn("verification", self.mapping()["test_cases"][self.key])
+
+    def test_a_verified_publication_prepares_as_a_no_op(self) -> None:
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path, self.azure)["status"])
+        self.assertEqual("VERIFIED", self.mapping()["test_cases"][self.key]["verification"]["status"])
+        writes = len(self.azure.writes())
+        summary = self.prepare()["summary"]
+        self.assertEqual((0, 0, 0), (summary["create_test_cases"], summary["update_test_cases"], summary["conflicts"]))
+        self.assertEqual(writes, len(self.azure.writes()))
+
+
+class StrictExitCodeTests(unittest.TestCase):
+    """PM-31: --strict gives every outcome its own exit status; the legacy default stays 0."""
+
+    def test_the_outcome_matrix(self) -> None:
+        cases = [("prepare", {"summary": {"conflicts": 0, "review_required": 0}}, 0),
+                 ("prepare", {"summary": {"conflicts": 1}}, 3), ("prepare", {"summary": {"review_required": 2}}, 3),
+                 ("apply", {"status": "APPLIED"}, 0), ("apply", {"status": "CONFLICTS"}, 3),
+                 ("apply", {"status": "APPROVAL_REQUIRED"}, 4), ("apply", {"status": "NOT_APPLIED"}, 4),
+                 ("verify", {"status": "VERIFIED"}, 0), ("verify", {"status": "MISMATCH"}, 5),
+                 ("verify", {"status": "INCOMPLETE"}, 6), ("verify", {"status": "SOMETHING_NEW"}, 5)]
+        for phase, result, code in cases:
+            self.assertEqual(code, pub.outcome_exit_code(phase, result), (phase, result))
+
+    def test_strict_only_changes_the_exit_status(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+        conflict = {"status": "CONFLICTS", "writes": 0, "reason": "remote changed"}
+        for strict, expected in ((False, 0), (True, 3)):
+            out = io.StringIO()
+            with mock.patch.object(pub, "read_json", return_value={"target": {"organization": {"url": "u"}}}), \
+                    mock.patch.object(pub, "remote_for", return_value=object()), \
+                    mock.patch.object(pub, "publication_preview", return_value=""), \
+                    mock.patch.object(pub, "apply", return_value=conflict), contextlib.redirect_stdout(out):
+                code = pub.main(["--apply", "plan.json", "--approved", *(["--strict"] if strict else [])])
+            self.assertEqual(expected, code)
+            self.assertIn('"strict_exit_code": 3', out.getvalue())  # machine-readable either way
+
+
 class RestWireTests(unittest.TestCase):
     """The new REST calls, as sent on the wire (scripted opener; no network)."""
 
