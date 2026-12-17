@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Post-v2.8.0 maintenance and publication hardening (PR #8). Tracked item by item in [docs/history/post-v2.8-maintenance-publication-hardening.md](docs/history/post-v2.8-maintenance-publication-hardening.md).
+
+- **ADR publication parity (PM-06):** `--link-requirements`, `--rename-suites` and `--rebase-unmanaged` now act on `--adr` selections instead of being silently dropped. Requirement links use only the mapping of the current `/ftd-azure` package and are bound to the plan digest. Prepare-only flags given to `--apply`/`--verify` are refused.
+- **Applied is not verified (PM-31):** Verify records each case's read-back outcome in the local mapping. A later Prepare proposes an approval-gated repair instead of UNCHANGED when the same revision failed read-back. `--strict` gives each outcome its own exit status (default unchanged: 0/1); every result carries `strict_exit_code`.
+- **FTD-owned tags (PM-30, local rule):** an update now replaces stale tags in FTD's exact namespaces even when the mapping did not record writing them, the same rule Verify already used, so a repair can converge. A bare prefix or a look-alike stays a manual tag. The provider's own tag semantics are not yet reproduced live.
+- **Python 3.11 (PM-25/DGF-02):** v2.8.0 could not import `render.py` on Python 3.11 (a backslash inside an f-string expression, legal only from 3.12). Fixed with byte-identical output. The documented minimum is now what is tested: 3.11 and 3.12. 3.10 is not qualified.
+- **Damaged PDFs (DGF-11):** pypdf's `EOF marker not found` is its own recovery warning. A test now pins that a truncated or EOF-less PDF is `FAILED`, never `READ`.
+
 ## 2.8.0 - 2026-12-13
 
 Adaptive design and maintenance: ADR rounds cannot silently lose coverage, effective suites publish and read back completely, and procedures are checked for contradictions as well as missing words. The eight gates, the 17 expansion dimensions, every command, the public schema (`2.2`) and the frozen v2.4.2 baseline are unchanged. Every new field is optional, and default publications are byte-identical. The one intended rendering change is the pt-BR "Pontos de cobertura" label, under a named firewall allowance.

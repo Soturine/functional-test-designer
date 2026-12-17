@@ -1,6 +1,6 @@
 # Post-v2.8.0 — maintenance, reconciliation and publication hardening
 
-Status: PROPOSED / NOT_RUN. Documentation-only intake, 2026-12-15. No runtime fix, release, remote execution or compatibility claim. Examples below are newly constructed synthetic cases, not benchmark results.
+Status: intake PROPOSED / NOT_RUN (2026-12-15); implementation started 2026-12-17 — per-item status, evidence and the resume handoff are in [section S](#s-implementation-record-and-handoff--session-1-2026-12-17). Items not listed there remain as described below. Original intake note: no runtime fix, release, remote execution or compatibility claim. Examples below are newly constructed synthetic cases, not benchmark results.
 
 ## Scope and baseline
 
@@ -748,3 +748,70 @@ When authorized to implement this PR, the implementing agent (Claude Code, Codex
 Delivery order for the execution-evolution track: first Q/R baseline and end-to-end measurement, reuse existing workflow and isolate the highest observed costs; then incremental context/repair/resume changes; then O model routing and bounded parallel proposals with real evaluation; then optional P local resource scheduling/adapters where justified. O installation/packaging fixes and existing PM safety work may proceed independently. Do not require completion of all optional backend research to fix present inefficiency. Choose appropriate engineering methods per Sections I–N: agent-led semantic evaluation, deterministic contract/property/fault tests where useful, not a test-shaped semantic generator. Audit security, portability, scope, correctness, quality, performance, maintainability and user workflow together; review the old and new implementation, integrate changes, run applicable regression suites and actual host evaluations, compare baseline/candidate, record measured findings and explicit blockers. Do not turn this into endless auditing or repeatedly rerun valid evidence. Implement the smallest sufficient changes, then stop each slice against a clear acceptance criterion. No artificial limits on functional test coverage or quality.
 
 Keep one owner for each responsibility, preserve SSOT, avoid mandatory dependencies, new frameworks, provider-specific core code and unnecessary abstraction. Work in reviewable commits on the authorized branch; do not merge/release or publish to Azure without separate approval. Keep the PR description and existing ledger updated with evidence and disposition rather than duplicating reports. This update is documentation only: no runtime changes, tests, real strategy import, local inference, benchmark or new release performed. Existing sections A–Q remain in force.
+
+## S. Implementation record and handoff — session 1 (2026-12-17)
+
+First implementation session of this ledger: it records evidence and status, not new requirements. The A–R text above is unchanged and stays the source of the acceptance criteria. Only the item statuses below changed. Anything not listed is still PROPOSED / NOT_RUN.
+
+### S.1 Reconciliation
+
+- PR #8 (draft) head was `3e601ea` = the directive's SHA, base `develop`; tag `v2.8.0` = `788f444`. Work continued on this branch; no reset, merge, tag or version bump.
+- Governance actually present: `SKILL.md`, both READMEs, `CHANGELOG.md`, `references/`, `entrypoints/`, this ledger and [the v2.8.0 ledger](../v2.8.0/ledger.md). The repository has no `AGENTS.md` or `CLAUDE.md`, and none was added.
+- Line endings are mixed (some files CRLF, most LF, no `.gitattributes`). Edits preserve each file's own convention.
+- Local qualification host: Windows 11, CPython 3.12.10 and uv-managed CPython 3.11.18. Isolated environments were created with `uv venv` outside the repository: 3.12 + pypdf 7.4.1, 3.11 + pypdf 7.4.1, and 3.12 without pypdf. jsonschema 4.26.0, PyYAML 6.0.5. Nothing was installed globally.
+- The externally reported "787 tests" is confirmed: v2.8.0 discovers 787 tests on Python 3.12. On 3.11 only 709 are discovered, because modules that import `render.py` fail to load (see PM-25).
+
+### S.2 Status of items touched
+
+| Item | Status | Evidence (CODE / REPRO / MEASURED) and limits |
+| --- | --- | --- |
+| PM-06 / P0 | IMPLEMENTED_QUALIFIED (fake provider) | CODE: [azure_publish.py](../../scripts/azure_publish.py) dropped the three opt-ins whenever `--adr` was set. Now `--rename-suites` and `--rebase-unmanaged` pass through to the shared planner. `--link-requirements` maps each selected case's effective `requirement_refs` only through the current `/ftd-azure` mapping (`attach_requirement_links` in [adr_azure.py](../../scripts/adr_azure.py)), is digest-bound, and is filtered for cases held for review or in conflict. The ADR preview now shows the opt-in lines it used to truncate. Prepare-only flags are refused on apply/verify. Controls: `tests/test_adr_azure.py::AdrOptInParityTests` (8 tests). 7 fail on v2.8.0; the 8th, a managed edit that stays a CONFLICT, is a preserved negative control. |
+| PM-31 / P0 | IMPLEMENTED_PARTIAL | Verify records each case's read-back outcome in the mapping (`record_verification`). Prepare proposes an approval-gated `VERIFY_MISMATCH_REPAIR` instead of UNCHANGED when the same revision failed read-back. A person's later edit stays a CONFLICT. A second Work Item holding the key is a CONFLICT (`VERIFIED_DUPLICATE_KEY`), not a repair loop. Verifying an outdated plan records nothing. `--strict` exit matrix (0/1/3/4/5/6); the legacy default 0/1 is unchanged and documented. Controls: `test_azure_reconciliation.py::VerifiedConvergenceTests`, `StrictExitCodeTests` (8 tests; the human-edit control also passes on v2.8.0, as it should). Not done: persistence-failure classes (PM-39/40), structured remediation per field. Until PM-29 lands, a provider re-serialization shows up as a repeated, visible, approval-gated repair proposal, not as a silent UNCHANGED. |
+| PM-30 / P0 | IMPLEMENTED_PARTIAL (local rule) · provider cause BLOCKED | CODE: `merge_manual_tags` kept a stale tag in FTD's own namespace as "manual" when the mapping had not recorded writing it, while Verify flagged the same tag as stale, so a repair could never converge. Both now use `ftd_owned_tag`, which also stops claiming a bare prefix (`FTD_STATUS` without `:value`). Look-alikes stay manual tags. Whether the provider merges tags on an `add` patch is unreproduced: it needs an authorized disposable organization (NOT_RUN). |
+| PM-25 / DGF-02 | IMPLEMENTED_QUALIFIED on Windows 3.11/3.12 · Linux 3.11 NOT_RUN · 3.10 NOT_RUN | MEASURED: v2.8.0 on 3.11 → 317 errors and 6/6 domain packs failed (`f-string expression part cannot include a backslash`, `render.py` line 532, legal only from 3.12 / PEP 701). That is the only incompatible syntax found (every script and test file was parsed on 3.11). Fixed without changing output. READMEs EN/PT-BR now claim 3.11+ (tested 3.11 and 3.12) instead of 3.10+. No 3.11-only standard-library API is used, so 3.10 may work, but it is not claimed. |
+| DGF-11 | CONFIRMED · explained · regression added | REPRO with synthetic PDFs: valid → READ; no `%%EOF` → FAILED; truncated → FAILED (`PdfStreamError`). The warning is pypdf's logger during its recovery attempt; FTD's status was already honest. `test_sources.py::DamagedPdfTests` pins it and skips without pypdf. No global warning suppression. |
+| DGF-12 | CONSOLIDATED | CODE: `__import__("adr_contract")` took a constant name (no injection surface) and was the only odd import among the function-local `from adr_contract import ...` in `adr.py`. Replaced with the same form. |
+| DGF-03 | IN PROGRESS (evidence only) | uv is usable here as `python -m uv` (user-scoped, not on PATH). The venvs prove isolated qualification, but wrappers and READMEs still invoke `python` directly; not changed yet. |
+
+Controls advanced: A07/A08 for ADR (rebase only of an unmanaged edit; managed edit stays a CONFLICT), F02 (local ownership part), F03 (read-back failure no longer hidden by a later Prepare), DGF-C02 (3.11/3.12, with and without pypdf, Windows), DGF-C09 (PDF part). Everything else in A–H, DGF-C, LOCAL-C, EFF-C and SCALE-C stays NOT_RUN.
+
+### S.3 Qualification evidence of this session
+
+Runs used isolated copies (pristine `git archive` for the baseline, a working-tree snapshot for the candidate), so no run mixed revisions.
+
+| Run | Python | Unit tests | Domain packs |
+| --- | --- | --- | --- |
+| v2.8.0 (`3e601ea` tree) | 3.12.10 | 787 OK (816 s) | 6/6 PASS |
+| v2.8.0 | 3.11.18 | 709 run, 1 failure + 317 errors | 0/6 (import error) |
+| candidate (this commit) | 3.12.10 | 805 OK (787 + 18 new, 874 s) | 6/6 PASS |
+| candidate | 3.11.18 | 805 OK (883 s) | 6/6 PASS |
+
+Remote CI on the pushed commit: see the PR checks (Ubuntu and Windows, Python 3.12 only). Live Azure: NOT_RUN (not authorized). Real-host generation and quota/usage measurement (Q/R): NOT_RUN. No efficiency gain is claimed.
+
+### S.4 Next actions, in order
+
+1. **PM-29 (P0)**: one structure-aware comparator for Verify, `three_way`, repair and adoption. Parse Steps XML (refuse DOCTYPE, bound the size); compare step count, order, type and the action/expected pairing, and the rendered text of each `isformatted` string after exactly one decode layer. Only boundary whitespace and wrapper tags (`<P>`, `<DIV>`) are representation. Inner whitespace, numbers, literal entity versus symbol, and order are MATERIAL; unparseable is UNVERIFIABLE. Keep the raw digest. Controls F01 and A05/A06.
+   - A prototype (stdlib `xml.etree` + `html.parser`, not committed) classified the F01/A05/A06 controls as intended: re-escaped quotes, closing-tag padding and `<P>` wrappers were REPRESENTATION_ONLY; a changed number, reordered steps, a swapped action/expected pair, a lost exclusion, inner whitespace and a changed step type were MATERIAL; malformed input and a DOCTYPE were UNVERIFIABLE.
+   - **New finding, PM-29/37 (CODE + REPRO):** `work_item_fields` escapes step text once, for XML, inside `parameterizedString isformatted="true"`, whose content Azure renders as HTML. Step text that looks like markup (`<b>`, or a literal `&amp;` the source meant to show) therefore renders differently in the runner than the source states, and a literal entity becomes indistinguishable from its symbol. The fix (escape for HTML, then XML) changes the published hash of every case containing `<`, `>` or `&`. It needs a versioned representation contract, a named firewall allowance and a one-time UPDATE that the preview explains. Do not slip it into the comparator change.
+2. **PM-01 (P0)**, after PM-29: `ADOPTED_BY_FTD_KEY` still emits an UPDATE without comparing fields (`build_publication_plan`, the `len(by_key...) == 1` branch). Read the detail and compare with the PM-29 comparator. Equal → adopt without a write (apply must create the mapping entry for an adopt-only operation). Different → CONFLICT with the field list. Unreadable → CONFLICT. `LostCreateTests` must keep proving that nothing is duplicated.
+3. **PM-39/40 (P0)**: journal-driven recovery preview and atomic, locked, durable local state; controls H01–H08.
+4. **PM-03/34/11 (P0)**: approval bound to the plan digest, order preservation, migration snapshots.
+5. **Q/R**: an end-to-end measured baseline on a real host (needs the owner; see S.5). Do not optimize before it exists.
+
+Owner decisions pending:
+- (a) add a Python 3.11 job to CI (about doubles CI minutes);
+- (b) authorize a uv-managed CPython 3.10 download (user-scoped, removable with `uv python uninstall 3.10`) to qualify 3.10, or keep 3.11 as the minimum;
+- (c) a disposable Azure DevOps organization or project for PM-30/29 provider reproduction.
+
+### S.5 Handoff — resume on another machine
+
+```text
+git fetch origin
+git switch docs/post-v2.8-maintenance-publication-hardening   # tracks origin
+uv venv .venv --python 3.12        # or: python -m uv ... ; .venv/ is git-ignored
+uv pip install --python .venv -r requirements.txt pypdf
+.venv/Scripts/python -X utf8 -m unittest discover -s tests   # Linux/macOS: .venv/bin/python
+.venv/Scripts/python -X utf8 scripts/benchmark.py packs
+```
+
+Then read S.2 and S.4, and start at the first open item. The full suite takes several minutes on the reference host. While iterating, run the affected modules (`test_adr_azure`, `test_azure_publish`, `test_azure_reconciliation`, `test_azure_effective`, `test_sources`), then the full suite and the packs before committing.
