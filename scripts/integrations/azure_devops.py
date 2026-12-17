@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import xml.etree.ElementTree as ElementTree
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -704,7 +706,82 @@ def build_publication_plan(
 
 
 LAYOUTS = ("grouped", "root-only")
-VERIFY_FAILURES = ("MISMATCH", "DUPLICATED")
+VERIFY_FAILURES = ("MISMATCH", "UNVERIFIABLE", "DUPLICATED")
+
+# PM-29: fields compared by structure and rendered text instead of raw string equality. A provider
+# may re-serialize them (re-escaped quotes, padding before closing tags, <P> wrappers) without any
+# change a runner would show. Everything else stays exact.
+STRUCTURED_FIELDS = ("Microsoft.VSTS.TCM.Steps", "System.Description")
+MAX_STRUCTURED_FIELD = 1_000_000
+_BLOCK_TAGS = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "tr", "table"}
+
+
+class _RenderedText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        if tag in _BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def rendered_text(fragment: str) -> str:
+    """What a reader sees of an HTML fragment: exactly one decoding layer, block tags as line
+    breaks. Whitespace at a line boundary is representation; whitespace inside a line is kept."""
+    parser = _RenderedText()
+    parser.feed(fragment)
+    parser.close()
+    lines = "".join(parser.parts).replace("\r\n", "\n").split("\n")
+    return "\n".join(line.strip() for line in lines if line.strip())
+
+
+def parse_steps(value: Any) -> list[tuple[Any, ...]] | None:
+    """The order, type and action/expected pair of every step, as rendered; None when the value
+    is not the steps document FTD writes (malformed, a DOCTYPE or entity declaration, oversized)."""
+    text = str(value or "")
+    if len(text) > MAX_STRUCTURED_FIELD or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+        return None
+    try:
+        root = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return None
+    if root.tag != "steps":
+        return None
+    steps = []
+    for step in root:
+        strings = [s for s in step if s.tag == "parameterizedString"]
+        if step.tag != "step" or len(strings) != 2:
+            return None
+        steps.append((step.get("type"), *(rendered_text(s.text or "") if s.get("isformatted") == "true"
+                                           else (s.text or "") for s in strings)))
+    return steps
+
+
+def compare_field(name: str, expected: Any, actual: Any) -> str:
+    """EQUAL, REPRESENTATION_ONLY, MATERIAL_MISMATCH or UNVERIFIABLE (PM-29). Steps compare by
+    structure (count, order, type, action/expected pairing) and rendered text; Description by
+    rendered text. Inner whitespace, numbers, wording and order are material."""
+    if expected == actual:
+        return "EQUAL"
+    if name == "Microsoft.VSTS.TCM.Steps":
+        wanted, found = parse_steps(expected), parse_steps(actual)
+        if wanted is None or found is None:
+            return "UNVERIFIABLE"
+        return "REPRESENTATION_ONLY" if wanted == found else "MATERIAL_MISMATCH"
+    if name == "System.Description":
+        if any(len(str(v or "")) > MAX_STRUCTURED_FIELD for v in (expected, actual)):
+            return "UNVERIFIABLE"
+        same = rendered_text(str(expected or "")) == rendered_text(str(actual or ""))
+        return "REPRESENTATION_ONLY" if same else "MATERIAL_MISMATCH"
+    return "MATERIAL_MISMATCH"
 
 
 def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
@@ -764,7 +841,7 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         expected = op.get("fields") or work_item_fields(op["payload"], key)
         detail = remote.get_work_item_detail(project_id, int(entry["external_id"]))
         actual = detail.get("fields") or {}
-        differences = []
+        differences, representation = [], []
         for name, value in expected.items():
             if name == "System.Tags":
                 wanted, remote_tags = set(split_tags(value)), set(split_tags(actual.get(name)))
@@ -773,11 +850,20 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
                 if missing or stale:
                     differences.append({"field": name, **({"missing_tags": missing} if missing else {}),
                                         **({"stale_managed_tags": stale} if stale else {})})
+            elif name in STRUCTURED_FIELDS:
+                verdict = compare_field(name, value, actual.get(name))
+                if verdict == "REPRESENTATION_ONLY":
+                    representation.append(name)
+                elif verdict != "EQUAL":
+                    differences.append({"field": name, "class": verdict})
             elif actual.get(name) != value:
                 differences.append({"field": name})
         mismatched += bool(differences)
+        unverifiable = differences and all(d.get("class") == "UNVERIFIABLE" for d in differences)
         cases.append({"export_key": key, "work_item_id": int(entry["external_id"]), "rev": detail.get("rev"),
-                      "status": "MISMATCH" if differences else "VERIFIED", "differences": differences})
+                      "status": "UNVERIFIABLE" if unverifiable else ("MISMATCH" if differences else "VERIFIED"),
+                      "differences": differences,
+                      **({"representation_only": representation} if representation else {})})
     published = [c["export_key"] for c in cases if c.get("work_item_id")]
     if published and remote.supports("find_test_cases_by_key"):  # a second item claiming the key
         for key, found in remote.find_test_cases_by_key(project_id, published).items():
@@ -810,9 +896,11 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         placements.append({**placement, "suite_id": suite_id, "status": status})
     statuses = [c["status"] for c in cases]
     unpublished = [c["export_key"] for c in cases if c["status"] == "NOT_PUBLISHED"]
-    status = "MISMATCH" if mismatched else ("INCOMPLETE" if unpublished else "VERIFIED")
+    status = "MISMATCH" if mismatched else ("INCOMPLETE" if unpublished else "VERIFIED")  # UNVERIFIABLE counts as mismatch
     return {"status": status, "remote_writes": 0, "unpublished": unpublished,
             "summary": {"verified": statuses.count("VERIFIED"), "mismatch": statuses.count("MISMATCH"),
+                        "unverifiable": statuses.count("UNVERIFIABLE"),
+                        "representation_only": sum(bool(c.get("representation_only")) for c in cases),
                         "missing": statuses.count("MISSING"), "not_published": statuses.count("NOT_PUBLISHED"),
                         "duplicated": statuses.count("DUPLICATED"),
                         "placements_verified": sum(p["status"] == "VERIFIED" for p in placements),

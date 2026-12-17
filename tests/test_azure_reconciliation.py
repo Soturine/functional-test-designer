@@ -309,6 +309,85 @@ class VerifiedConvergenceTests(Base):
         self.assertEqual(writes, len(self.azure.writes()))
 
 
+def _steps(*pairs: tuple[str, str]) -> str:
+    payload = {"title": "t", "steps": [{"action": a, "expected_result": e} for a, e in pairs]}
+    return ado.work_item_fields(payload, "k")["Microsoft.VSTS.TCM.Steps"]
+
+
+class RepresentationAwareComparisonTests(unittest.TestCase):
+    """PM-29 / F01, A05, A06: only known-safe serialization changes are representation."""
+
+    base = _steps(('Type "500" & save', "Total is 500"), ("Open the list", "Only A and B are listed"))
+
+    def verdict(self, actual: str) -> str:
+        return ado.compare_field("Microsoft.VSTS.TCM.Steps", self.base, actual)
+
+    def test_provider_reserialization_is_representation_only(self) -> None:
+        self.assertEqual("EQUAL", self.verdict(self.base))
+        wrapped = self.base.replace('isformatted="true">', 'isformatted="true">&lt;P&gt;') \
+            .replace("</parameterizedString>", "&lt;/P&gt;</parameterizedString>")
+        for name, actual in (("re-escaped quotes", self.base.replace("&quot;", "&amp;quot;")),
+                             ("closing-tag padding", self.base.replace("</parameterizedString>", " </parameterizedString>")),
+                             ("paragraph wrapper", wrapped)):
+            self.assertEqual("REPRESENTATION_ONLY", self.verdict(actual), name)
+
+    def test_material_changes_are_never_excused(self) -> None:
+        for name, actual in (
+                ("number", self.base.replace("Total is 500", "Total is 50")),
+                ("order", _steps(("Open the list", "Only A and B are listed"), ('Type "500" & save', "Total is 500"))),
+                ("swapped pair", _steps(("Total is 500", 'Type "500" & save'), ("Open the list", "Only A and B are listed"))),
+                ("lost exclusion", self.base.replace("Only A and B", "A and B")),
+                ("inner whitespace", self.base.replace("Open the list", "Open the  list")),
+                ("step type", self.base.replace("ValidateStep", "ActionStep", 1)),
+                ("lost step", _steps(('Type "500" & save', "Total is 500")))):
+            self.assertEqual("MATERIAL_MISMATCH", self.verdict(actual), name)
+
+    def test_unreadable_or_hostile_input_is_unverifiable(self) -> None:
+        for name, actual in (("malformed", self.base[:-5]), ("doctype", "<!DOCTYPE steps>" + self.base),
+                             ("entity", '<!ENTITY x "y">' + self.base), ("not steps", "<p>hello</p>"),
+                             ("oversized", self.base + " " * ado.MAX_STRUCTURED_FIELD)):
+            self.assertEqual("UNVERIFIABLE", self.verdict(actual), name)
+
+    def test_description_compares_rendered_text(self) -> None:
+        description = "<h3>Preconditions</h3><ul><li>Limit &quot;500&quot;</li></ul>"
+        compare = ado.compare_field
+        self.assertEqual("REPRESENTATION_ONLY", compare("System.Description", description,
+                                                        description.replace("&quot;", "&#34;").replace("<li>", "<li> ")))
+        self.assertEqual("MATERIAL_MISMATCH", compare("System.Description", description, description.replace("500", "50")))
+        self.assertEqual("MATERIAL_MISMATCH", compare("System.Tags", "a", "b"))  # other fields stay exact
+
+
+class RepresentationAwareVerifyTests(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.assertEqual("APPLIED", self.publish()["status"])
+        self.key = next(iter(self.mapping()["test_cases"]))
+        self.work_item = int(self.mapping()["test_cases"][self.key]["external_id"])
+        self.fields = self.azure.items[self.work_item]["fields"]
+
+    def test_a_reserialized_case_verifies_and_says_so(self) -> None:
+        steps = self.fields["Microsoft.VSTS.TCM.Steps"].replace("</parameterizedString>", " </parameterizedString>")
+        self.fields["Microsoft.VSTS.TCM.Steps"] = steps
+        report = pub.verify(self.plan_path, self.azure)
+        case = next(c for c in report["test_cases"] if c["export_key"] == self.key)
+        self.assertEqual(("VERIFIED", ["Microsoft.VSTS.TCM.Steps"]), (case["status"], case["representation_only"]))
+        self.assertEqual("UNCHANGED", self.ops(self.prepare())[self.key]["action"])  # no needless rewrite
+
+    def test_a_changed_oracle_still_fails_read_back(self) -> None:
+        self.fields["Microsoft.VSTS.TCM.Steps"] = "<steps id=\"0\" last=\"1\"></steps>"
+        report = pub.verify(self.plan_path, self.azure)
+        case = next(c for c in report["test_cases"] if c["export_key"] == self.key)
+        self.assertEqual(("MISMATCH", "MATERIAL_MISMATCH"), (case["status"], case["differences"][0]["class"]))
+        self.assertEqual("VERIFY_MISMATCH_REPAIR", self.ops(self.prepare())[self.key]["reason"])
+
+    def test_an_unreadable_field_is_unverifiable_never_verified(self) -> None:
+        self.fields["Microsoft.VSTS.TCM.Steps"] = "<steps><step"
+        report = pub.verify(self.plan_path, self.azure)
+        case = next(c for c in report["test_cases"] if c["export_key"] == self.key)
+        self.assertEqual("UNVERIFIABLE", case["status"])
+        self.assertEqual(("MISMATCH", 1), (report["status"], report["summary"]["unverifiable"]))
+
+
 class StrictExitCodeTests(unittest.TestCase):
     """PM-31: --strict gives every outcome its own exit status; the legacy default stays 0."""
 
