@@ -9,6 +9,7 @@ cases minus TC-005, with TC-002 and TC-013 at their latest definitions, plus TC-
 from __future__ import annotations
 
 import io
+import html
 import json
 import shutil
 import sys
@@ -202,6 +203,39 @@ class EffectivePublicationTests(unittest.TestCase):
                 self.assertTrue(all(q["question"] not in text for text in descriptions.values()))
         self.assertTrue(any("<h3>Open questions</h3>" in text for text in descriptions.values()))
         self.assertEqual(0, self.prepare(case_context=True, question_details=True)["summary"]["update_test_cases"])
+
+    def test_verify_detects_partial_questions_missing_finding_text_and_incorrect_blocking(self) -> None:
+        self.prepare_result = self.prepare(case_context=True, question_details=True)
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        cases = plan["operations"]["test_cases"]
+        with_question = next(case for case in cases if case["payload"].get("question_details"))
+        question = with_question["payload"]["question_details"][0]
+        with_finding = next(case for case in cases if case["payload"].get("finding_details"))
+        finding = with_finding["payload"]["finding_details"][0]
+        self.assertNotIn("Q-003", [q["id"] for case in cases for q in case["payload"].get("question_details", [])])
+        question_text = html.escape(question["question"])
+        flag = " (blocking)" if question["blocking"] else ""
+        mutations = [
+            (with_question, question_text, html.escape(question["question"][:len(question["question"]) // 2])),
+            (with_finding, html.escape(finding["statement"]), ""),
+            (with_question, f"{question['id']}{flag}: {question_text}",
+             f"{question['id']}{'' if flag else ' (blocking)'}: {question_text}"),
+        ]
+        mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+        for case, original, revised in mutations:
+            key = case["export_key"]
+            with self.subTest(case=key, changed=original):
+                wid = int(mapping[key]["external_id"])
+                description = self.azure.items[wid]["fields"]["System.Description"]
+                self.assertIn(original, description)
+                self.azure.edit(wid, **{"System.Description": description.replace(original, revised, 1)})
+                report = pub.verify(self.plan_path(), self.azure)
+                outcome = next(item for item in report["test_cases"] if item["export_key"] == key)
+                self.assertEqual("MISMATCH", outcome["status"])
+                self.assertEqual(["System.Description"], [difference["field"] for difference in outcome["differences"]])
+                self.azure.edit(wid, **{"System.Description": description})
 
     def test_interrupted_create_requires_reprepare_and_adopts_the_remote_item(self) -> None:
         self.prepare_result = self.prepare()
