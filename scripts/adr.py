@@ -574,7 +574,7 @@ def previous_definitions(run_dir: Path, base: dict[str, Any]) -> dict[str, dict[
     return result
 
 
-def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any], *, check: bool = False) -> dict[str, Any]:
     """Validate the model's ADR analysis and allocate every id. A rejection records nothing."""
     from adr_contract import validate_analysis
     from common import StageError
@@ -589,6 +589,8 @@ def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict
     errors = checked.pop("errors")
     if errors:
         raise StageError("adr-analysis", errors)
+    if check:
+        return {"adr_run_id": adr_id, "stage": "analysis", "valid": True, "recorded": False}
     result = allocate(base, checked, adr_id)
     write_json(round_dir / "analysis.payload.json", payload)
     write_json(round_dir / "analysis.result.json", result)
@@ -689,7 +691,7 @@ def functional_kind(base: dict[str, Any]) -> str:
 
 # --- procedures ------------------------------------------------------------------------
 
-def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any], *, check: bool = False) -> dict[str, Any]:
     """Every UPDATE / CREATE gets a complete procedure, validated by the same procedure gate as
     canonical Test Cases plus the ADR invention guard. The result holds each complete resulting
     Test Case and its field-level before/after record."""
@@ -706,6 +708,11 @@ def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> di
     errors = result.pop("errors")
     if errors:
         raise StageError("adr-procedures", errors)
+    if check:
+        entries = read_json(round_dir / "inventory.json")["sources"]
+        _checked_effective(run_dir, adr_id, lineage, base, analysis, result, entries)
+        return {"adr_run_id": adr_id, "stage": "procedures", "valid": True, "recorded": False,
+                "warnings": dropped_claims(result)}
     write_json(round_dir / "procedures.payload.json", payload)
     write_json(round_dir / "procedures.result.json", result)
     _set_status(round_dir, lineage, "PROCEDURES_READY", procedures_at=now())
@@ -1047,6 +1054,16 @@ def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: di
     states = document["case_states"]
     changed = {cid for cid, change in (built.get("changes") or {}).items()
                if PROCEDURE_FIELDS & set(change.get("changed", []))}
+    journeys_by_component: dict[str | None, set[str]] = {}
+    for case in document["cases"]:
+        if states[case["id"]]["state"] == "ACTIVE":
+            for stage in case.get("e2e_stage_map", []):
+                journeys_by_component.setdefault(stage.get("atomic_test_ref"), set()).add(case["id"])
+    pending = list(changed)
+    while pending:
+        affected_journeys = journeys_by_component.get(pending.pop(), set()) - changed
+        changed.update(affected_journeys)
+        pending.extend(affected_journeys)
     errors = []
     for case in document["cases"]:
         if states[case["id"]]["state"] != "ACTIVE" or not case.get("e2e_stage_map"):
@@ -1068,22 +1085,14 @@ def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: di
     return errors
 
 
-def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
-    """Validate the round, write the effective suite, the ADR report and the local Azure ADR delta,
-    seal the round, and only then move the current-ADR pointer. Never contacts Azure."""
+def _checked_effective(run_dir: Path, adr_id: str, lineage: dict[str, Any], base: dict[str, Any],
+                       analysis: dict[str, Any], built: dict[str, Any], entries: list[dict[str, Any]]
+                       ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Validate the prospective suite and local delta before the first finalize write."""
     import adr_azure
-    import adr_render
-    run_dir = Path(run_dir).resolve()
-    round_dir = _round_dir(run_dir, adr_id)
-    if _round(round_dir)["status"] == "FINALIZED":
-        return _complete_pointer(run_dir, adr_id)
-    round_dir, lineage, base = _open_round(run_dir, adr_id, "PROCEDURES_READY")
     before = parent_snapshot(run_dir)
     if stable_digest(before) != lineage["parent_snapshot_digest"]:
         raise AdrError("the parent canonical run's files changed since this ADR round started")
-    analysis = read_json(round_dir / "analysis.result.json")
-    built = read_json(round_dir / "procedures.result.json")
-    entries = read_json(round_dir / "inventory.json")["sources"]
     document = build_effective(base, analysis, built, entries, adr_id)
     delta = adr_azure.build_delta_package(run_dir, document, analysis, built)
     errors = validate_round(base, document, analysis, built, entries)
@@ -1091,6 +1100,28 @@ def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
     if errors:
         from common import StageError
         raise StageError("adr-finalize", errors)
+    return document, delta, before
+
+
+def finalize_adr(run_dir: Path, adr_id: str, *, check: bool = False) -> dict[str, Any]:
+    """Validate the round, write the effective suite, the ADR report and the local Azure ADR delta,
+    seal the round, and only then move the current-ADR pointer. Never contacts Azure."""
+    import adr_render
+    run_dir = Path(run_dir).resolve()
+    round_dir = _round_dir(run_dir, adr_id)
+    if _round(round_dir)["status"] == "FINALIZED":
+        if check:
+            load_effective(run_dir, adr_id)
+            return {"adr_run_id": adr_id, "stage": "finalize", "valid": True, "recorded": False}
+        return _complete_pointer(run_dir, adr_id)
+    round_dir, lineage, base = _open_round(run_dir, adr_id, "PROCEDURES_READY")
+    analysis = read_json(round_dir / "analysis.result.json")
+    built = read_json(round_dir / "procedures.result.json")
+    entries = read_json(round_dir / "inventory.json")["sources"]
+    document, delta, before = _checked_effective(run_dir, adr_id, lineage, base, analysis, built, entries)
+    if check:
+        return {"adr_run_id": adr_id, "stage": "finalize", "valid": True, "recorded": False,
+                "warnings": dropped_claims(built)}
     lookups = read_json(round_dir / "lookups.json")["lookups"] if (round_dir / "lookups.json").is_file() else []
     metrics = round_metrics(base, document, analysis, built, entries, lookups, delta)
     write_json(round_dir / "effective-suite.json", document)
@@ -1193,11 +1224,11 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     if payload is None and request.get("file"):
         payload = read_json(Path(request["file"]))
     if phase == "analysis":
-        return submit_analysis(run_dir, adr_id, payload)
+        return submit_analysis(run_dir, adr_id, payload, check=bool(request.get("check")))
     if phase == "procedures":
-        return submit_procedures(run_dir, adr_id, payload)
+        return submit_procedures(run_dir, adr_id, payload, check=bool(request.get("check")))
     if phase == "finalize":
-        return finalize_adr(run_dir, adr_id)
+        return finalize_adr(run_dir, adr_id, check=bool(request.get("check")))
     if phase == "lookup":
         return lookup(run_dir, adr_id, request["source"], query=request.get("query"),
                       line_start=request.get("line_start"), line_end=request.get("line_end"))
@@ -1226,6 +1257,8 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--adr-id", required=name != "status")
         if name.startswith("submit-"):
             sub.add_argument("--file", required=True, type=Path)
+        if name.startswith("submit-") or name == "finalize":
+            sub.add_argument("--check", action="store_true", help="validate without recording or advancing the round")
         if name == "lookup":
             sub.add_argument("--source", required=True)
             sub.add_argument("--query")
@@ -1234,7 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
     request: dict[str, Any] = {"run": args.run, "output_dir": args.output_dir,
                                "phase": {"submit-analysis": "analysis", "submit-procedures": "procedures"}.get(
                                    args.command, args.command)}
-    for field in ("scope", "base_adr", "adr_id", "file", "source", "query"):
+    for field in ("scope", "base_adr", "adr_id", "file", "source", "query", "check"):
         if getattr(args, field, None) is not None:
             request[field] = getattr(args, field)
     if getattr(args, "transcription", None):

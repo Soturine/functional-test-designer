@@ -49,6 +49,31 @@ class WitnessCase(MaintenanceCase):
 
 
 class WitnessTests(WitnessCase):
+    def test_adr_preflight_is_read_only_and_detects_a_lost_witness_early(self) -> None:
+        run_dir = self.run.run_dir
+        adr_id = adr.start_adr(run_dir, self.run.corpus)["adr_run_id"]
+
+        def inventory():
+            return {path: file_digest(path) for path in self.run.artifacts.rglob("*") if path.is_file()}
+
+        start = inventory()
+        self.assertFalse(adr.submit_analysis(run_dir, adr_id, self.correction(), check=True)["recorded"])
+        self.assertEqual(start, inventory())
+        adr.submit_analysis(run_dir, adr_id, self.correction())
+        analyzed = inventory()
+        with self.assertRaisesRegex(StageError, "loses its last active witness"):
+            adr.submit_procedures(run_dir, adr_id, self.reworded(), check=True)
+        self.assertEqual(analyzed, inventory())
+
+        payload = {"procedures": [{"test": "TC-004", "patch": {"notes": ["Observe the entire refusal message."]}}]}
+        self.assertTrue(adr.submit_procedures(run_dir, adr_id, payload, check=True)["valid"])
+        self.assertEqual(analyzed, inventory())
+        adr.submit_procedures(run_dir, adr_id, payload)
+        ready = inventory()
+        self.assertTrue(adr.finalize_adr(run_dir, adr_id, check=True)["valid"])
+        self.assertEqual(ready, inventory())
+        self.assertEqual("FINALIZED", adr.finalize_adr(run_dir, adr_id)["status"])
+
     def test_dropping_the_last_witness_without_authority_is_refused_and_changes_nothing(self) -> None:
         tree = {p: file_digest(p) for p in self.run.artifacts.rglob("*") if p.is_file() and "adr" not in p.parts}
         adr_id = adr.start_adr(self.run.run_dir, self.run.corpus)["adr_run_id"]
@@ -190,6 +215,17 @@ class OracleIndexTests(WitnessCase):
 
 
 class JourneyTests(WitnessCase):
+    def test_a_change_must_be_reviewed_by_the_journeys_that_compose_the_reviewed_component(self) -> None:
+        cases = [{"id": "TC-001"},
+                 {"id": "TC-010", "e2e_stage_map": [{"atomic_test_ref": "TC-001"}]},
+                 {"id": "TC-020", "e2e_stage_map": [{"atomic_test_ref": "TC-010"}]}]
+        document = {"cases": cases, "case_states": {case["id"]: {"state": "ACTIVE"} for case in cases}}
+        built = {"changes": {"TC-001": {"changed": ["steps"]}}}
+        reviewed = {"id": "TC-010", "stage_reviews": [{"component": "TC-001"}]}
+        errors = adr.stale_journeys(document, {"TC-010": "REVIEW_ONLY"}, built, [reviewed])
+        self.assertEqual(1, len(errors))
+        self.assertIn("E2E journey TC-020 composes ['TC-010']", errors[0])
+
     """DF-04: TC-012 (onboarding journey) composes TC-001, TC-003 and TC-008."""
 
     def correct_tc003(self, journey_entry=None) -> dict:
