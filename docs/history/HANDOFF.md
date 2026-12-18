@@ -1,6 +1,6 @@
 # HANDOFF — PR #8 post-v2.8 hardening
 
-**Session 5 (2026-12-18), ledger S.17–S.29.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` (954 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local:
+**Session 5 (2026-12-18), ledger S.17–S.30.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` (954 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local:
 
 | Front | Items |
 | --- | --- |
@@ -8,7 +8,7 @@
 | T | T07 (per-step fixture meaning), T09 (derived runs for a profile change), T04 (matrix rows reach the handoff and Azure) |
 | DGF | DGF-01 (read-only `doctor.py` and an isolated Windows install); DGF-05 measured only |
 
-The full matrix on `e5da307` found one unregistered intended difference (PM-15 metric), fixed in `3e288c2` (S.29). **The authoritative next step is the latest ledger section's "Next concrete step".** The last fully qualified commit is `5b8e5ab` until the `3e288c2` matrix is recorded. Still BLOCKED: live Azure, real-host T10/EFF/SCALE/DGF-08 measurements, local inference, and human reviewer passes (T07/T13). Owner decisions: DGF-09 packaging and DGF-05 distribution.
+The full matrix on `e5da307` found one unregistered intended difference (PM-15 metric), fixed in `3e288c2` (S.29). **The authoritative next step is the latest ledger section's "Next concrete step".** The last fully qualified commit is `5b8e5ab` (the `3e288c2` matrix found one offline-guard failure, fixed in S.30). Still BLOCKED: live Azure, real-host T10/EFF/SCALE/DGF-08 measurements, local inference, and human reviewer passes (T07/T13). Owner decisions: DGF-09 packaging and DGF-05 distribution.
 
 > **The evolution is not complete.** The first v2.9.0 release candidate (`4252592`) was qualified but **not approved** by the owner. The refreshed candidate `28a77c3` (ledger S.10) also waits for approval. Both are preserved checkpoints and evidence, not declarations of completion. Current status, reconciliation of A–R, T01–T13, PM-01–40, DGF-01–14 and controls, blockers: **ledger [S.9](post-v2.8-maintenance-publication-hardening.md#s9-session-3-after-the-release-candidate--owner-response-work-done-reconciliation-transfer-2026-12-18)**. Latest work, the consolidated matrix and the next step: **ledger [S.11](post-v2.8-maintenance-publication-hardening.md#s11-session-4-continuation-directive-2026-12-18-qr-reuse-t07-fixtures-eff-c04-repair-pm-36-register)** (S.10 before it). No merge, tag or final release without the owner's final approval.
 
@@ -89,7 +89,7 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.29; last fully qualified commit `5b8e5ab`: 954 OK on 3.11 and 3.12, packs 6/6; the `3e288c2` matrix is next). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.30; last fully qualified commit `5b8e5ab`: 954 OK on 3.11 and 3.12, packs 6/6; the `3e288c2` matrix had one guard failure, fixed in S.30). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
 
 **Resume on another machine:**
 

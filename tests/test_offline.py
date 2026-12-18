@@ -5,6 +5,7 @@ runtime module, so a new outbound path cannot arrive unnoticed."""
 from __future__ import annotations
 
 import ast
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,15 +22,24 @@ SPAWN_ALLOWED = {"common.py": "git rev-parse / git status for provenance",
                  "host_resources.py": "nvidia-smi --query-gpu (read-only, 5 s timeout)"}
 
 
+# importlib parts that only inspect installed distributions (doctor.py) and never load code
+INSPECTION_ONLY = {"importlib.metadata", "importlib.util"}
+
+
+def _root(module: str) -> str:
+    return module if module in INSPECTION_ONLY else module.split(".")[0]
+
+
 def imported_roots(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     roots = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            roots |= {alias.name.split(".")[0] for alias in node.names}
+            roots |= {_root(alias.name) for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            roots.add(node.module.split(".")[0])
-        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "__import__":
+            roots.add(_root(node.module))
+        elif isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "__import__"
+                                             or getattr(node.func, "attr", None) == "import_module"):
             roots.add("__import__")
     return roots
 
@@ -51,6 +61,17 @@ class OfflineRuntimeTests(unittest.TestCase):
 
     def test_no_module_imports_by_computed_name(self) -> None:
         self.assertEqual([], [name for name, roots in self.modules() if "__import__" in roots or "importlib" in roots])
+
+    def test_import_inspection_is_limited_to_the_environment_check(self) -> None:
+        self.assertEqual(["doctor.py"], [name for name, roots in self.modules() if roots & INSPECTION_ONLY])
+        source = (SCRIPTS / "doctor.py").read_text(encoding="utf-8")
+        self.assertNotIn("import_module", source)
+
+    def test_the_guard_sees_computed_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            sample = Path(folder) / "probe.py"
+            sample.write_text("import importlib\nimportlib.import_module('x')\n", encoding="utf-8")
+            self.assertTrue({"importlib", "__import__"} <= imported_roots(sample))
 
 
 if __name__ == "__main__":

@@ -1437,3 +1437,31 @@ After the fix, `test_regression_v260` and `test_regression_firewall` give 10 OK 
 **Next concrete step:**
 1. Run the full matrix on HEAD (3.12 and 3.11 with packs).
 2. Then update the owner-facing status and the PR description.
+
+### S.30 Full matrix on `3e288c2`: the offline guard and the environment check
+
+Both runs used a pristine `git archive` of `3e288c2`:
+
+| Python | Tests | Result | Time | Packs |
+| --- | --- | --- | --- | --- |
+| 3.12.10 | 1005 | **1 failure** | 663 s | 6/6 PASS |
+| 3.11.18 | 1005 | **1 failure** | 689 s | 6/6 PASS |
+
+The S.29 regression stays fixed. The one failure, the same on both versions, was `test_offline.test_no_module_imports_by_computed_name`. That LOCAL-C08 guard rejected any `importlib` import. `doctor.py` (DGF-01, S.26) uses `importlib.metadata.version` and `importlib.util.find_spec` on fixed top-level names. Both only inspect what is installed; neither loads code. S.26's targeted set did not include `test_offline`.
+
+The guard was narrowed to what it protects against, and it now covers more:
+- a call to `import_module` (through any alias) or `__import__` is a computed import, wherever it appears;
+- a bare `importlib` import is still refused;
+- `importlib.metadata` and `importlib.util` count as inspection only. A new test pins them to `doctor.py` alone and keeps `import_module` out of that file;
+- a probe test proves the guard still flags `importlib.import_module` written in a temporary file.
+
+`test_offline`, `test_doctor` and `test_docs`: 24 OK on 3.11. `test_offline` OK on 3.12.
+
+**Lesson applied.** A new runtime module also runs the static guards (`test_offline`, `test_regression_firewall`, `test_docs`) in its targeted set.
+
+**Qualification.** The last fully qualified commit stays `5b8e5ab`. Only the test changed after `3e288c2`, and in the only module that failed. The final RC matrix runs on the HEAD that is proposed to the owner.
+
+**Next concrete step:**
+1. Update the owner-facing status (S.9 successor) and the PR description.
+2. Continue the remaining scope (PM-22/23/26/33 remainders, T11).
+3. Run the final full matrix before the RC.
