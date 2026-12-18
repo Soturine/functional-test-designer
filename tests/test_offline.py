@@ -17,7 +17,8 @@ NETWORK_ALLOWED = {"integrations/azure_devops.py": "explicit, approved Azure Dev
                    "local_runner.py": "the chat endpoint the user names; loopback unless --allow-remote-endpoint"}
 # the only modules allowed to spawn a process, and the fixed commands they run
 SPAWN_ALLOWED = {"common.py": "git rev-parse / git status for provenance",
-                 "integrations/azure_devops.py": "az account get-access-token (Azure CLI credential)"}
+                 "integrations/azure_devops.py": "az account get-access-token (Azure CLI credential)",
+                 "host_resources.py": "nvidia-smi --query-gpu (read-only, 5 s timeout)"}
 
 
 def imported_roots(path: Path) -> set[str]:
