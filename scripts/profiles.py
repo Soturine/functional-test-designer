@@ -15,8 +15,11 @@ designs (no atomic suite is generated first and compacted afterwards).
   checks that each claim is observed by its own step, so every check keeps its own verdict.
 - modality states who will run the suite (a preference carried to the model; it never changes
   what is true, and never makes anything PASS).
-- design_scope FULL is the only scope implemented. A focused or impact-driven scope must inventory
-  what it leaves out; until that exists it is refused instead of silently narrowing coverage.
+- design_scope FULL (the default) materializes every expansion candidate it accepts. RISK_FOCUSED
+  keeps every authority obligation, but it may leave a lower-risk expansion candidate OUT_OF_SCOPE
+  with a stated reason. Each exclusion is listed in the index and the reports, so the suite never
+  claims full coverage silently. IMPACTED needs an inventory of what a change touches; until that
+  exists it is refused instead of silently narrowing coverage.
 
 Nothing here reads meaning from wording: the runtime checks presence, consistency and structure.
 """
@@ -104,6 +107,19 @@ def layer(explicit: dict[str, Any], from_file: dict[str, Any] | None) -> tuple[d
                 effective[axis], provenance[f"profile.{axis}"] = _value(axis, value), origin
                 break
     return effective, provenance
+
+
+def effective(profile: dict[str, Any] | None) -> dict[str, str]:
+    """A profile as a run records it: every axis present and valid. A partial request (one axis, or
+    a preset such as `risk-focused`) is completed from the default, never left half-specified."""
+    if not profile:
+        return dict(DEFAULT)
+    if not isinstance(profile, dict):
+        raise ProfileError("profile must be an object {preset?, granularity?, modality?, design_scope?}")
+    unknown = set(profile) - {"preset", *AXES}
+    if unknown:
+        raise ProfileError(f"profile has unknown keys {sorted(unknown)}")
+    return layer(profile, None)[0]
 
 
 def is_default(profile: dict[str, Any] | None) -> bool:

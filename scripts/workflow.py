@@ -277,7 +277,8 @@ def dispatch(intent: str, **request: Any) -> Any:
                           "locale": request.get("locale"), "output_dir": request.get("output_dir"),
                           "post_generation": parse_after(request.get("after")),
                           "profile": request.get("profile"), "granularity": request.get("granularity"),
-                          "modality": request.get("modality"), "stage_models": request.get("stage_models"),
+                          "modality": request.get("modality"), "design_scope": request.get("design_scope"),
+                          "stage_models": request.get("stage_models"),
                           **{f"reading_{k}": v for k, v in (request.get("reading") or {}).items()}},
                 workspace=request.get("workspace"), run_id=request.get("run_id"),
             )
@@ -455,6 +456,8 @@ def main(argv: list[str] | None = None) -> int:
                      + " (default legacy: the full atomic contract)")
     gen.add_argument("--granularity", help="LEGACY | ATOMIC | BALANCED | CONSOLIDATED (overrides the profile)")
     gen.add_argument("--modality", help="MANUAL | ASSISTED | AUTOMATED | MIXED (who will run the suite)")
+    gen.add_argument("--design-scope", help="FULL (default) | RISK_FOCUSED (expansion candidates may be left out, "
+                                            "each with a reason, listed in the reports)")
     gen.add_argument("--stage-model", action="append", default=[], metavar="STAGE=MODEL",
                      help="request a model for design, expansion or procedures (repeatable; 'inherit' = main model)")
     gen.add_argument("--reading-strategy", choices=instructions.STRATEGIES)
@@ -493,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
                 explicit={"output": args.output, "diagnostics": args.diagnostics or None, "locale": args.locale,
                           "output_dir": args.output_dir, "post_generation": parse_after(args.after),
                           "profile": args.profile, "granularity": args.granularity, "modality": args.modality,
+                          "design_scope": args.design_scope,
                           "stage_models": execution_policy.parse_pairs(args.stage_model) or None,
                           "reading_strategy": args.reading_strategy,
                           "reading_worker_model": args.reading_worker_model,

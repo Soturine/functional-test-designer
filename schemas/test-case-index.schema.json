@@ -79,7 +79,7 @@
       }
     },
     "scope_exclusions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["dimension", "key", "description", "reason"], "properties": {"dimension": {"type": "string"}, "key": {"type": "string"}, "description": {"type": "string"}, "reason": {"type": "string"}}}},
-    "generation_profile": {"type": "object", "additionalProperties": false, "required": ["granularity", "modality", "design_scope"], "properties": {"granularity": {"enum": ["LEGACY", "ATOMIC", "BALANCED", "CONSOLIDATED"]}, "modality": {"enum": ["UNSPECIFIED", "MANUAL", "ASSISTED", "AUTOMATED", "MIXED"]}, "design_scope": {"enum": ["FULL"]}}},
+    "generation_profile": {"type": "object", "additionalProperties": false, "required": ["granularity", "modality", "design_scope"], "properties": {"granularity": {"enum": ["LEGACY", "ATOMIC", "BALANCED", "CONSOLIDATED"]}, "modality": {"enum": ["UNSPECIFIED", "MANUAL", "ASSISTED", "AUTOMATED", "MIXED"]}, "design_scope": {"enum": ["FULL", "RISK_FOCUSED"]}}},
     "quality_gates": {
       "type": "array",
       "items": {

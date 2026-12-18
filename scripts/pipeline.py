@@ -276,6 +276,8 @@ def start_run(
     revises. The relation is recorded on this run only; the earlier run is never modified.
     """
     began = now()
+    # front T: a partial or preset profile is completed and validated before anything is written
+    profile = profiles_stage.effective(profile)
     requested = _normalize_formats(formats, diagnostics)
     workspace = Path(workspace).resolve()
     root = sources.resolve_artifact_root(

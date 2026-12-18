@@ -197,12 +197,16 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
             "guidance": "[text] — any other user guidance, in the user's words",
             "stage_models": "optional {design?|expansion?|procedures?: model name or 'inherit'} — only when the user "
                             "asks for a model per stage ('use opus for the design'); never chosen by you",
-            "profile": "optional {preset? (legacy | standard | atomic | balanced | manual-compact), granularity? "
-                       "(LEGACY | ATOMIC | BALANCED | CONSOLIDATED), modality? (MANUAL | ASSISTED | AUTOMATED | MIXED), "
-                       "design_scope? (FULL)} — only what the user actually asks for, in any wording ('vou executar "
-                       "manualmente, agrupe o equivalente sem perder cobertura' -> manual-compact; 'todos os casos para "
-                       "automação' -> atomic). An ambiguous wish never narrows coverage: leave it out and list it under "
-                       "ambiguities",
+            # generated from profiles.py, so the host is never told a stale list of presets or values
+            "profile": f"optional {{preset? ({' | '.join(sorted(profiles.PRESETS))}), granularity? "
+                       f"({' | '.join(profiles.GRANULARITIES)}), modality? ({' | '.join(profiles.MODALITIES[1:])}), "
+                       f"design_scope? ({' | '.join(profiles.DESIGN_SCOPES)})}} — only what the user actually asks for, "
+                       "in any wording ('vou executar manualmente, agrupe o equivalente sem perder cobertura' -> "
+                       "manual-compact; 'todos os casos para automação' -> atomic; 'manual para as pessoas e cada "
+                       "verificação para a automação' -> hybrid; 'foque nos riscos maiores, pode deixar de fora o que "
+                       "for de baixo risco' -> risk-focused, which never drops an authority obligation, only expansion "
+                       "candidates, each with a stated reason). An ambiguous wish never narrows coverage: leave it out "
+                       "and list it under ambiguities",
             "seeds": "[{text, section?}] — one entry per idea; section is the user's own heading, verbatim",
             "ambiguities": "[text] — what you could not resolve; ask the user when it blocks source roles",
             "post_generation": "optional [CHAOS | AZURE_LOCAL_EXPORT] — follow-up actions the user asks for after the "

@@ -73,6 +73,34 @@ class ProfileContractTests(unittest.TestCase):
         self.assertEqual({"granularity": "BALANCED", "modality": "MIXED"}, profiles.from_preset("hybrid"))
         self.assertEqual({"design_scope": "RISK_FOCUSED"}, profiles.from_preset("risk-focused"))
 
+    def test_a_partial_or_preset_profile_is_completed_never_half_specified(self) -> None:
+        full = {"granularity": "LEGACY", "modality": "UNSPECIFIED", "design_scope": "RISK_FOCUSED"}
+        self.assertEqual(full, profiles.effective({"design_scope": "RISK_FOCUSED"}))
+        self.assertEqual(full, profiles.effective({"preset": "risk-focused"}))
+        self.assertEqual(profiles.DEFAULT, profiles.effective(None))
+        for bad in ({"design_scope": "IMPACTED"}, {"granularity": "HUGE"}, {"scope": "FULL"}, ["BALANCED"]):
+            with self.assertRaises(profiles.ProfileError, msg=repr(bad)):
+                profiles.effective(bad)
+
+    def test_the_index_schema_accepts_every_implemented_axis_value(self) -> None:
+        import json
+        from pathlib import Path
+        schema = json.loads((Path(profiles.__file__).resolve().parents[1] / "schemas" / "test-case-index.schema.json")
+                            .read_text(encoding="utf-8"))
+        allowed = schema["properties"]["generation_profile"]["properties"]
+        self.assertEqual({"granularity": list(profiles.GRANULARITIES), "modality": list(profiles.MODALITIES),
+                          "design_scope": list(profiles.DESIGN_SCOPES)},
+                         {axis: allowed[axis]["enum"] for axis in profiles.AXES})
+
+    def test_a_run_started_with_a_preset_only_records_every_axis(self) -> None:
+        def preset_only(pack):
+            pack["profile"] = {"preset": "risk-focused"}  # no axis key: must not fall back to FULL
+        run = PackRun("logistics-storage", preset_only)
+        self.addCleanup(run.close)
+        run.start()
+        recorded = __import__("json").loads((run.run_dir / "run.json").read_text(encoding="utf-8"))["profile"]
+        self.assertEqual({"granularity": "LEGACY", "modality": "UNSPECIFIED", "design_scope": "RISK_FOCUSED"}, recorded)
+
     def test_the_instructions_normalization_carries_the_profile(self) -> None:
         request = {"profile": {"preset": "balanced"}}
         self.assertEqual([], instructions.validate_request(request, None))
@@ -81,6 +109,24 @@ class ProfileContractTests(unittest.TestCase):
         self.assertEqual("EXPLICIT", effective["provenance"]["profile.modality"])
         self.assertEqual([], instructions.validate_request({"profile": {"preset": "hybrid"}}, None))
         self.assertTrue(instructions.validate_request({"profile": {"design_scope": "IMPACTED"}}, None))
+
+
+    def test_design_scope_is_an_explicit_axis_like_the_others(self) -> None:
+        effective = instructions.effective_request({}, {"design_scope": "risk_focused"},
+                                                   default_output_dir=__import__("pathlib").Path("."))
+        self.assertEqual(("RISK_FOCUSED", "EXPLICIT"),
+                         (effective["profile"]["design_scope"], effective["provenance"]["profile.design_scope"]))
+        import workflow
+        from unittest import mock
+        with mock.patch.object(workflow, "generate", return_value={}) as generate:
+            workflow.main(["gen", "--input-file", "x.md", "--design-scope", "RISK_FOCUSED"])
+        self.assertEqual("RISK_FOCUSED", generate.call_args.kwargs["explicit"]["design_scope"])
+
+    def test_the_host_is_told_every_implemented_preset_and_value(self) -> None:
+        order = instructions.normalization_order({"path": "x.md", "digest": "d", "text": ""}, {}, command="gen")
+        text = __import__("json").dumps(order, ensure_ascii=False)
+        for value in (*profiles.PRESETS, *profiles.GRANULARITIES, *profiles.MODALITIES[1:], *profiles.DESIGN_SCOPES):
+            self.assertIn(value, text)
 
 
 class ConsolidatedMaterializationTests(unittest.TestCase):
@@ -231,6 +277,69 @@ class AdrCarriesConsolidationTests(unittest.TestCase):
 
     def test_a_case_without_consolidation_gets_none(self) -> None:
         self.assertEqual((None, None), self.carried({}, [{"claim_id": "C1", "step_refs": [1]}]))
+
+
+AUDIT_REASON = "a trilha de auditoria tem risco menor neste piloto controlado"
+
+
+def declare_out_of_scope(design_scope, reason=AUDIT_REASON):
+    """DI1 (audit trail, ALREADY_COVERED by T6) left out on purpose, under the given design scope."""
+    def mutate(pack):
+        pack["profile"] = {"design_scope": design_scope}
+        for dimension in pack["stages"]["expansion"]["dimensions"]:
+            for candidate in dimension.get("candidates", []):
+                if candidate["key"] == "DI1":
+                    candidate.pop("covered_by", None)
+                    candidate.update(disposition="OUT_OF_SCOPE", reason=reason)
+    return mutate
+
+
+class RiskFocusedScopeTests(unittest.TestCase):
+    """Front T end to end: a RISK_FOCUSED run may leave an expansion candidate out only when it says
+    why, and says so everywhere a reader looks; a FULL run refuses the same declaration; the authority's
+    claims stay covered either way."""
+
+    def run_pack(self, mutate=None):
+        run = PackRun("logistics-storage", mutate)
+        self.addCleanup(run.close)
+        return run
+
+    def test_a_declared_exclusion_is_listed_in_index_catalog_and_report(self) -> None:
+        import pipeline
+        full = self.run_pack()
+        full.finalize(("JSON",))
+        focused = self.run_pack(declare_out_of_scope("RISK_FOCUSED"))
+        focused.finalize(("JSON",))
+        index = focused.output("test-cases.json")
+        self.assertEqual("RISK_FOCUSED", index["generation_profile"]["design_scope"])
+        self.assertEqual([("DATA_INTEGRITY", "DI1", AUDIT_REASON)],
+                         [(e["dimension"], e["key"], e["reason"]) for e in index["scope_exclusions"]])
+        # only the candidate left: every case, and so every claim witness, is still there
+        self.assertEqual(sorted(c["title"] for c in full.output("test-cases.json")["test_cases"]),
+                         sorted(c["title"] for c in index["test_cases"]))
+        self.assertNotIn("scope_exclusions", full.output("test-cases.json"))
+        pipeline.render_run(focused.run_dir, ["HTML", "OPERATIONAL"])
+        output = focused.artifacts / "output"
+        catalog = (output / "operational-scenarios.md").read_text(encoding="utf-8")
+        report = (output / "report.html").read_text(encoding="utf-8")
+        self.assertIn("Escopo declarado: focado em risco", catalog)
+        self.assertIn(AUDIT_REASON, catalog)
+        self.assertIn('class="scope-banner"', report)
+        self.assertIn(AUDIT_REASON, report)
+
+    def test_a_full_scope_run_refuses_the_same_exclusion(self) -> None:
+        run = self.run_pack(declare_out_of_scope("FULL"))
+        run.start()
+        run.submit("design")
+        with self.assertRaisesRegex(StageError, "OUT_OF_SCOPE, but this run's design scope is FULL"):
+            run.submit("expansion")
+
+    def test_an_exclusion_without_a_real_reason_is_refused(self) -> None:
+        run = self.run_pack(declare_out_of_scope("RISK_FOCUSED", reason="menos importante agora"))
+        run.start()
+        run.submit("design")
+        with self.assertRaisesRegex(StageError, "at least five words"):
+            run.submit("expansion")
 
 
 if __name__ == "__main__":
