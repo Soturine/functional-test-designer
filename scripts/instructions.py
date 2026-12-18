@@ -24,6 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import execution_policy
 import profiles
 from common import USER_POST_GENERATION_ACTIONS, normalize_post_generation
 
@@ -36,7 +37,7 @@ DEFAULT_OUTPUT = ("JSON", "MARKDOWN", "HTML")
 STRATEGIES = ("MULTI_AGENT_PER_SOURCE", "MULTI_AGENT_BATCHED", "SEQUENTIAL")
 REQUEST_KEYS = {
     "schema_version", "input_file", "scope_root", "sources", "source_order", "output", "reading",
-    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation", "profile",
+    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation", "profile", "stage_models",
 }
 
 OUTPUT_KEYS = {"formats", "diagnostics", "locale", "output_dir"}
@@ -194,6 +195,8 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
             "output": "{formats?, diagnostics?, locale?, output_dir?} — only what the file actually asks for",
             "reading": "{strategy? (%s), worker_model?, concurrency?} — only when the file states a preference" % "/".join(STRATEGIES),
             "guidance": "[text] — any other user guidance, in the user's words",
+            "stage_models": "optional {design?|expansion?|procedures?: model name or 'inherit'} — only when the user "
+                            "asks for a model per stage ('use opus for the design'); never chosen by you",
             "profile": "optional {preset? (legacy | standard | atomic | balanced | manual-compact), granularity? "
                        "(LEGACY | ATOMIC | BALANCED | CONSOLIDATED), modality? (MANUAL | ASSISTED | AUTOMATED | MIXED), "
                        "design_scope? (FULL)} — only what the user actually asks for, in any wording ('vou executar "
@@ -280,6 +283,7 @@ def validate_request(request: dict[str, Any], input_doc: dict[str, Any] | None) 
         if not all(isinstance(item, str) for item in request.get(key) or []):
             errors.append(f"{key} must be a list of strings")
     errors += profiles.validate(request.get("profile"))
+    errors += execution_policy.validate(request.get("stage_models"))
     return errors
 
 
@@ -316,11 +320,18 @@ def effective_request(
     profile, profile_provenance = profiles.layer(
         {"preset": explicit.get("profile"), **{axis: explicit.get(axis) for axis in profiles.AXES}}, request.get("profile"))
     provenance.update(profile_provenance)
+    stage_models = {**(request.get("stage_models") or {}), **(explicit.get("stage_models") or {})}
+    if execution_policy.validate(stage_models):
+        raise ValueError("; ".join(execution_policy.validate(stage_models)))
+    if stage_models:  # per stage: an explicit request wins over the file
+        provenance.update({f"stage_models.{stage}": "EXPLICIT" if stage in (explicit.get("stage_models") or {})
+                           else "INSTRUCTIONS" for stage in stage_models})
     return {
         "formats": formats, "diagnostics": bool(diagnostics), "locale": locale,
         "output_dir": str(output_dir), "reading": effective_reading,
         "post_generation": normalize_post_generation(after), "provenance": provenance,
         "profile": profile,
+        **({"stage_models": stage_models} if stage_models else {}),
     }
 
 

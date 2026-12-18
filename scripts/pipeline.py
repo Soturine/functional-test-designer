@@ -43,6 +43,7 @@ from common import (  # noqa: E402
 import design as design_stage  # noqa: E402
 import expansion as expansion_stage  # noqa: E402
 import instructions as instructions_stage  # noqa: E402
+import execution_policy  # noqa: E402
 import profiles as profiles_stage  # noqa: E402
 import procedures as procedure_stage  # noqa: E402
 import reading as reading_stage  # noqa: E402
@@ -253,7 +254,7 @@ def start_run(
     diagnostics: bool = False, source_order: list[list[str]] | None = None,
     clarifications: list[dict[str, Any]] | None = None, reading: dict[str, Any] | None = None,
     normalized_request: dict[str, Any] | None = None, supersedes: str | None = None,
-    profile: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None, stage_models: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Lock scope, read sources, index authority and issue the design work order.
 
@@ -374,6 +375,8 @@ def start_run(
         **({"supersedes": supersedes} if supersedes else {}),
         # front T: recorded only when it is not the legacy default, so legacy runs stay byte-identical
         **({"profile": dict(profile)} if not profiles_stage.is_default(profile) else {}),
+        # DGF-07: the model the user requested per stage, only when one was requested
+        **({"stage_models": execution_policy.effective(stage_models)} if execution_policy.effective(stage_models) else {}),
         **locale_info,
     }
     write_json(run_dir / "run.json", run)
@@ -545,7 +548,8 @@ def _all_tests(run_dir: Path) -> list[dict[str, Any]]:
     return tests
 
 
-def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool = False) -> dict[str, Any]:
+def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool = False,
+                 execution: dict[str, Any] | None = None) -> dict[str, Any]:
     """Validate one model stage against runtime-owned facts and record it. With `check` (DF-09
     preflight) the same validation runs and nothing is recorded: no stage file, no rejection
     count, no advance, so a batch can be checked before it is submitted."""
@@ -558,6 +562,7 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         raise IntegrityError(f"stage {stage} is not the next stage (next: {state.get('next_stage')})")
     if not isinstance(payload, dict):
         raise ValueError("stage payload must be a JSON object")
+    execution = execution_policy.check_execution(execution)
     verify_manifest(run_dir / "run-manifest.json", require_publication=False)
     _check_official_stage_files(run_dir)
     _check_sources_unchanged(run, source_state["records"])
@@ -643,7 +648,11 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     following = {"design": "expansion", "expansion": "procedures", "procedures": "finalize"}[stage]
     seconds = state.get("stage_seconds", {})
     seconds[stage] = round(time.time() - _epoch(started), 3)
-    _save_state(run_dir, next_stage=following, stage_seconds=seconds, stage_started_at=now())
+    executed = state.get("stage_execution", {})
+    if execution:  # DGF-10: what the host reports actually ran this stage, next to what was requested
+        executed[stage] = {**execution, "requested": run.get("stage_models", {}).get(stage, execution_policy.INHERIT)}
+    _save_state(run_dir, next_stage=following, stage_seconds=seconds, stage_started_at=now(),
+                **({"stage_execution": executed} if executed else {}))
     order = _work_order(run_dir)
     return {"stage": stage, "recorded": True, "next_stage": following, "work_order": str(order),
             "warnings": result.get("warnings", [])}
@@ -1515,6 +1524,9 @@ def finalize_run(run_dir: Path, formats: Any = None, baseline: dict[str, Any] | 
         "runtime_source_rereads": 0,
         "source_integrity_checks": state.get("integrity_checks", 0),
     })
+    if state.get("stage_execution") or run.get("stage_models"):
+        metrics.update({"stage_models_requested": run.get("stage_models", {}),
+                        "stage_execution": state.get("stage_execution", {})})
     metrics.update({"stage_seconds": state.get("stage_seconds", {}), "stage_rejections": state.get("rejections", {}),
                     "authority_identifiers": len(source_state["authority_index"]),
                     "test_assets_discovered": len(source_state["test_assets"]),
@@ -1751,6 +1763,8 @@ def _work_order(run_dir: Path) -> Path:
     }
     if run.get("source_order"):
         order["source_order"] = run["source_order"]
+    if stage in MODEL_STAGES and execution_policy.guidance(run.get("stage_models"), stage):
+        order["model_policy"] = execution_policy.guidance(run.get("stage_models"), stage)
     if stage in MODEL_STAGES and profiles_stage.guidance(run.get("profile")):
         order["generation_profile"] = profiles_stage.guidance(run.get("profile"))
     if run.get("clarifications"):
@@ -1893,6 +1907,8 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--reading-model", help="preferred lightweight worker model, e.g. haiku")
     start.add_argument("--reading-concurrency", type=int, help="bounded concurrent reading tasks")
     start.add_argument("--supersedes", help="an earlier run id this run explicitly revises (never modified)")
+    start.add_argument("--stage-model", action="append", default=[], metavar="STAGE=MODEL",
+                       help="request a model for a model stage (design, expansion, procedures); repeatable")
     submit = commands.add_parser("submit", help="submit one model stage payload")
     submit.add_argument("--run", required=True, type=Path)
     submit.add_argument("--stage", required=True, choices=sorted(MODEL_STAGES))
@@ -1900,6 +1916,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="preflight: run the same validation and record nothing (exit 1 with every problem)")
     submit.add_argument("--file", required=True, type=Path, action="append",
                         help="stage payload; repeat to merge batch files (e.g. one per Scenario Family)")
+    submit.add_argument("--executed-by", metavar="MODEL", help="the model that actually ran this stage (recorded)")
+    submit.add_argument("--agents", type=int, help="with --executed-by: how many agents ran it")
     final = commands.add_parser("finalize", help="validate, persist canonical state and publish")
     final.add_argument("--run", required=True, type=Path)
     final.add_argument("--formats", help="defaults to the formats requested at start")
@@ -1926,10 +1944,14 @@ def main(argv: list[str] | None = None) -> int:
                 source_order=[group.split(",") for group in args.order],
                 reading={"strategy": args.reading_strategy, "worker_model": args.reading_model,
                         "concurrency": args.reading_concurrency}, supersedes=args.supersedes,
+                stage_models=execution_policy.parse_pairs(args.stage_model),
             )
         elif args.command == "submit":
+            if args.agents is not None and not args.executed_by:
+                parser.error("--agents needs --executed-by")
             result = submit_stage(args.run, args.stage, merge_payloads([read_json(path) for path in args.file]),
-                                  check=args.check)
+                                  check=args.check,
+                                  execution={"model": args.executed_by, "agents": args.agents} if args.executed_by else None)
         elif args.command == "finalize":
             result = finalize_run(args.run, args.formats, read_json(args.baseline) if args.baseline else None)
             result.pop("metrics", None)

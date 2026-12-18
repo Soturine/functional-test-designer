@@ -45,6 +45,7 @@ class PackRun:
             artifact_root=self.artifacts, run_id=self.pack["name"], locale=self.pack.get("locale"),
             request_text=self.pack.get("request", ""), reading={"strategy": "SEQUENTIAL"},
             profile=self.pack.get("profile"),
+            stage_models=self.pack.get("stage_models"),
         )
         self.run_dir = Path(result["run_dir"])
         return result
