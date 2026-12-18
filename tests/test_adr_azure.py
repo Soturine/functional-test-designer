@@ -137,7 +137,7 @@ class GuardedPublicationTests(AdrAzureTestCase):
         writes_before = len(self.azure.writes())
         self.assertEqual("APPROVAL_REQUIRED", pub.apply(self.plan_path(), self.azure)["status"])
         self.assertEqual(writes_before, len(self.azure.writes()))
-        result = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        result = pub.apply(self.plan_path(), self.azure, confirmation=ado.approval_phrase(json.loads(self.plan_path().read_text(encoding="utf-8"))))
         self.assertEqual("APPLIED", result["status"])
         self.assertEqual(before + 1, len(self.azure.items))  # only TC-013 is new
         updated = self.azure.items[self.work_item["canonical:TC-002"]]

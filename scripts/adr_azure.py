@@ -409,7 +409,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
         execution_evidence_writes=0, execution_evidence_deletes=0)
     plan["operation"] = "ADR_PUBLICATION_PLAN"
     destination = path.parent / "publication-plan.json"
-    write_json(destination, plan)
+    write_json(destination, ado.seal_plan(plan))
     return {"plan": str(destination), "summary": plan["summary"], "preview": preview(plan),
             "approval_phrase": ado.approval_phrase(plan), "remote_writes": 0}
 

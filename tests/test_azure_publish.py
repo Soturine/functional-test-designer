@@ -218,11 +218,32 @@ class ApplyTests(PublisherTestCase):
         self.assertEqual(("APPROVAL_REQUIRED", 0), (result["status"], result["writes"]))
         wrong = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Billing / Release")
         self.assertEqual("APPROVAL_REQUIRED", wrong["status"])
+        # PM-03: the destination alone no longer approves; the phrase names this plan's digest
+        unbound = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        self.assertEqual("APPROVAL_REQUIRED", unbound["status"])
+        self.assertEqual([], self.azure.writes())
+
+    def test_a_plan_changed_after_prepare_or_never_sealed_is_refused_before_any_read(self) -> None:
+        self.prepare()
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertRegex(ado.approval_phrase(plan), r"^PUBLISH Shop / Release #[0-9a-f]{12}$")
+        phrase = ado.approval_phrase(plan)
+        tampered = json.loads(json.dumps(plan))
+        tampered["operations"]["test_cases"][0]["payload"]["title"] = "edited after the preview"
+        unsealed = {k: v for k, v in plan.items() if k != "plan_digest"}
+        for code, document in (("PLAN_CHANGED", tampered), ("PLAN_UNBOUND", unsealed)):
+            self.plan_path().write_text(json.dumps(document), encoding="utf-8")
+            for phase in (lambda: pub.apply(self.plan_path(), self.azure, confirmation=phrase, approved=True),
+                          lambda: pub.verify(self.plan_path(), self.azure),
+                          lambda: pub.recover(self.plan_path(), self.azure, approved=True)):
+                with self.subTest(code), self.assertRaises(ado.PublicationError) as caught:
+                    phase()
+                self.assertEqual(code, caught.exception.code)
         self.assertEqual([], self.azure.writes())
 
     def test_the_typed_target_phrase_approves_and_multi_suite_cases_reuse_one_work_item(self) -> None:
         self.prepare()
-        result = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        result = pub.apply(self.plan_path(), self.azure, confirmation=ado.approval_phrase(json.loads(self.plan_path().read_text(encoding="utf-8"))))
         self.assertEqual("APPLIED", result["status"])
         package = json.loads((self.run.artifacts / "output" / "azure" / "azure-export-package.json").read_text(encoding="utf-8"))
         self.assertEqual(len(package["test_cases"]), self.azure.calls.count("create_test_case"))

@@ -42,7 +42,7 @@ import azure_export  # noqa: E402
 import pipeline  # noqa: E402
 from integrations.azure_devops import (  # noqa: E402
     AzureCliCredential, EnvironmentCredential, InteractiveCredential, PublicationError, RestAzureRemote,
-    apply_publication_plan, approval_phrase, build_publication_plan, load_integration_state,
+    apply_publication_plan, approval_phrase, build_publication_plan, check_plan_seal, seal_plan, load_integration_state,
     persist_integration_state, publication_preview, record_verification, recovery_preview, verify_publication,
 )
 
@@ -114,6 +114,7 @@ def recover(plan_path: Path, remote: Any, *, approved: bool = False) -> dict[str
     Never writes remotely. Continue the remaining operations with a new prepare and approval."""
     plan_path = Path(plan_path)
     plan = read_json(plan_path)
+    check_plan_seal(plan)
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
     digest = file_digest(plan_path)
     with state_lock(run_dir, "recover"):
@@ -252,7 +253,7 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
                                   include_blocked=include_blocked, uncertain_keys=uncertain_creates(run_dir),
                                   layout=layout, **reconcile)
     destination = package_path.parent / "publication-plan.json"
-    write_json(destination, plan)
+    write_json(destination, seal_plan(plan))
     return {"plan": str(destination), "summary": plan["summary"], "preview": publication_preview(plan),
             "approval_phrase": approval_phrase(plan), "remote_writes": 0}
 
@@ -260,6 +261,7 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
 def apply(plan_path: Path, remote: Any, *, confirmation: str | None = None, approved: bool = False) -> dict[str, Any]:
     """Write the prepared plan after digest, target and version checks and explicit approval."""
     plan = read_json(Path(plan_path))
+    check_plan_seal(plan)
     with state_lock(run_of_plan(plan_path, plan["source"]["run_id"]), "apply"):
         if plan.get("operation") == "ADR_PUBLICATION_PLAN":
             import adr_azure
@@ -291,6 +293,7 @@ def verify(plan_path: Path, remote: Any) -> dict[str, Any]:
     """Read-back after apply: every managed field and placement of the plan against the remote.
     Writes `publication-verification.json` next to the plan; performs no remote write."""
     plan = read_json(Path(plan_path))
+    check_plan_seal(plan)
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
     with state_lock(run_dir, "verify"):
         mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))

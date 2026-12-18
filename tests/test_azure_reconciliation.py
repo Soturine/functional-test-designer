@@ -407,7 +407,7 @@ class VerifiedConvergenceTests(Base):
         for op in plan["operations"]["test_cases"]:
             op["content_hash"] = "an-older-definition"
         old_plan = self.plan_path.with_name("old-plan.json")
-        old_plan.write_text(json.dumps(plan), encoding="utf-8")
+        old_plan.write_text(json.dumps(ado.seal_plan(plan)), encoding="utf-8")  # a genuine older plan, sealed by its prepare
         self.transform_without_revision(**{"System.Title": "transformed"})
         pub.verify(old_plan, self.azure)
         self.assertNotIn("verification", self.mapping()["test_cases"][self.key])

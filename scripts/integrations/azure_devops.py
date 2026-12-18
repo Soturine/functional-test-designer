@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol
 
-from common import write_text_atomic
+from common import stable_digest, write_text_atomic
 
 
 class AzureTransport(Protocol):
@@ -1318,8 +1318,34 @@ def reconciliation_lines(plan: dict[str, Any]) -> list[str]:
     return [f"{label:<24}{count}" for label, count in extra if count]
 
 
+PLAN_SEAL = "plan_digest"
+
+
+def plan_seal(plan: dict[str, Any]) -> str:
+    """PM-03: the digest of everything a plan would do (target, selection, every operation and
+    payload). Prepare stores it in the plan; the approval phrase quotes it."""
+    return stable_digest({key: value for key, value in plan.items() if key != PLAN_SEAL})
+
+
+def seal_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    plan[PLAN_SEAL] = plan_seal(plan)
+    return plan
+
+
+def check_plan_seal(plan: dict[str, Any]) -> None:
+    """Fail closed when the plan on disk is not the one prepare wrote and the preview showed."""
+    if not plan.get(PLAN_SEAL):
+        raise PublicationError("PLAN_UNBOUND", "this plan carries no digest (prepared by an older FTD); prepare again")
+    if plan[PLAN_SEAL] != plan_seal(plan):
+        raise PublicationError("PLAN_CHANGED", "the plan changed after prepare, so it is not the plan that was "
+                                               "previewed and approved; prepare again")
+
+
 def approval_phrase(plan: dict[str, Any]) -> str:
-    return f"PUBLISH {plan['target']['project']['name']} / {plan['target']['plan']['name']}"
+    """The typed approval names the destination and the exact plan (its digest prefix): approving
+    one preview never approves another plan for the same destination."""
+    phrase = f"PUBLISH {plan['target']['project']['name']} / {plan['target']['plan']['name']}"
+    return f"{phrase} #{plan[PLAN_SEAL][:12]}" if plan.get(PLAN_SEAL) else phrase
 
 
 def apply_publication_plan(
