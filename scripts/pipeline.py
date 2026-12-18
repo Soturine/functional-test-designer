@@ -1497,6 +1497,10 @@ def finalize_run(run_dir: Path, formats: Any = None, baseline: dict[str, Any] | 
     canonical = build_canonical(run_dir, comparison)
     if not profiles_stage.is_default(run.get("profile")):  # bound to the fingerprint, export and resume
         canonical["index"]["generation_profile"] = dict(run["profile"])
+        excluded = [{k: c[k] for k in ("dimension", "key", "description", "reason")}
+                    for c in _result(run_dir, "expansion")["candidates"] if c["disposition"] == "OUT_OF_SCOPE"]
+        if run["profile"].get("design_scope") == "RISK_FOCUSED":  # declared, listed, never hidden
+            canonical["index"]["scope_exclusions"] = excluded
     if baseline is not None:
         report = benchmark.compare_with_baseline(canonical, baseline)
         canonical["index"]["baseline_comparison"] = {"status": "APPLIED", **report["counts"]}

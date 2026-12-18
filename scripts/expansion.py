@@ -62,7 +62,7 @@ FAILURE_SURFACES = {
     "CONCURRENCY": "several actors or processes changing related data at once",
     "RACE_CONDITION": "outcome depending on the timing of competing operations",
 }
-CANDIDATE_DISPOSITIONS = {"MATERIALIZED", "ALREADY_COVERED", "QUESTION_REQUIRED", "NOT_APPLICABLE"}
+CANDIDATE_DISPOSITIONS = {"MATERIALIZED", "ALREADY_COVERED", "QUESTION_REQUIRED", "NOT_APPLICABLE", "OUT_OF_SCOPE"}
 EXPANSION_BASES = {"DERIVED", "CHARACTERIZATION", "EXPLORATORY"}
 ASSET_DISPOSITIONS = {
     "ALREADY_COVERED_BY", "PROMOTE_DERIVED", "PROMOTE_CHARACTERIZATION", "QUESTION_REQUIRED",
@@ -326,6 +326,12 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
                 entry["reason"] = _text(candidate.get("reason"))
                 if not entry["reason"]:
                     errors.append(f"{label} is NOT_APPLICABLE without a reason")
+            elif disposition == "OUT_OF_SCOPE":  # front T: only a declared risk-focused scope may leave one out
+                entry["reason"] = _text(candidate.get("reason"))
+                if (context.get("profile") or {}).get("design_scope") != "RISK_FOCUSED":
+                    errors.append(f"{label} is OUT_OF_SCOPE, but this run's design scope is FULL")
+                elif len(entry["reason"].split()) < 5:
+                    errors.append(f"{label} is OUT_OF_SCOPE: say in at least five words which risk makes it lower priority")
             candidates.append(entry)
     missing = [dimension for dimension in DIMENSIONS if dimension not in records]
     if missing:
@@ -663,5 +669,7 @@ def dimension_summary(records: dict[str, Any], candidates: list[dict[str, Any]])
             "already_covered": sum(item["disposition"] == "ALREADY_COVERED" for item in own),
             "question_required": sum(item["disposition"] == "QUESTION_REQUIRED" for item in own),
             "not_applicable": sum(item["disposition"] == "NOT_APPLICABLE" for item in own),
+            # front T: present only under a declared risk-focused scope, so full-scope summaries are unchanged
+            **({"out_of_scope": n} if (n := sum(item["disposition"] == "OUT_OF_SCOPE" for item in own)) else {}),
         })
     return summary

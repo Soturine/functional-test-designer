@@ -52,6 +52,7 @@ LABELS = {
         "open_group": "Ver Test Cases", "modal_prev": "Anterior", "modal_next": "Próximo", "requirement_filter": "Requisito",
         "request_contract": "Contrato da requisição", "execution_variants": "Variantes de execução",
         "state_contract": "Restauração de estado", "rc_method": "Método", "rc_endpoint": "Endpoint",
+        "scope_banner": "Escopo declarado: focado em risco. Esta suíte não declara cobertura completa; {n} candidato(s) de expansão ficaram fora de propósito:",
         "consolidation": "Verificações julgadas separadamente", "continue_after_failure": "Continuar após uma verificação reprovada",
         "check_step": "passo",
         "rc_parameters": "Parâmetros", "rc_body": "Corpo", "rc_fixture_pool": "Massa de fixtures",
@@ -120,6 +121,7 @@ LABELS = {
         "open_group": "View Test Cases", "modal_prev": "Previous", "modal_next": "Next", "requirement_filter": "Requirement",
         "request_contract": "Request contract", "execution_variants": "Execution variants",
         "state_contract": "State restoration", "rc_method": "Method", "rc_endpoint": "Endpoint",
+        "scope_banner": "Declared scope: risk-focused. This suite does not claim full coverage; {n} expansion candidate(s) were left out on purpose:",
         "consolidation": "Checks judged separately", "continue_after_failure": "Continue after a failed check",
         "check_step": "step",
         "rc_parameters": "Parameters", "rc_body": "Body", "rc_fixture_pool": "Fixture pool",
@@ -438,6 +440,10 @@ def render_expansion_catalog(index: dict[str, Any], cases: list[dict[str, Any]])
     """Review projection of the second pass: it links canonical Test Cases, nothing more."""
     labels = labels_for(index)
     lines = [f"# {labels['catalog']}", "", labels["catalog_intro"], ""]
+    if "scope_exclusions" in index:  # front T: a declared risk-focused scope is stated first, never implied
+        lines += [f"> {labels['scope_banner'].format(n=len(index['scope_exclusions']))}", ""]
+        lines += [f"- {item['dimension']} / {item['key']}: {item['description']} — {item['reason']}"
+                  for item in index["scope_exclusions"]] + [""]
     for item in index.get("expansion_summary", []):
         own = [case for case in cases if case.get("expansion_dimension") == item["dimension"]]
         lines.append(
@@ -1361,8 +1367,13 @@ def render_report(output_dir: Path, destination: Path | None = None, artifact_fo
         f'<dt>{esc(code)} &mdash; {esc(label)}</dt><dd>{esc(description)}</dd>'
         for code, (label, description) in EXPANSION_DIMENSION_INFO.get(language, EXPANSION_DIMENSION_INFO["en"]).items()
     )
+    scope_items = "".join("<li>" + esc(f"{i['dimension']} / {i['key']}: {i['description']} — {i['reason']}") + "</li>"
+                          for i in index.get("scope_exclusions", []))
+    scope_html = (
+        f'<div class="scope-banner" role="note"><p>{esc(labels["scope_banner"].format(n=len(index["scope_exclusions"])))}</p>'
+        f'<ul>{scope_items}</ul></div>' if "scope_exclusions" in index else "")
     expansion_html = (
-        expansion_help +
+        scope_html + expansion_help +
         (f'<div class="table-wrap"><table><thead><tr><th>{esc(labels["dimension"])}</th><th>{esc(labels["candidates"])}</th>'
         f'<th>{esc(labels["materialized"])}</th><th>{esc(labels["covered"])}</th><th>{esc(labels["question_required"])}</th>'
         f'<th>{esc(labels["not_applicable"])}</th></tr></thead><tbody>{expansion_rows}</tbody></table></div>'

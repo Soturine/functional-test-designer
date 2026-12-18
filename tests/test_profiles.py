@@ -63,12 +63,15 @@ class ProfileContractTests(unittest.TestCase):
         self.assertEqual(("ATOMIC", "EXPLICIT_PRESET"), (effective["granularity"], provenance["profile.granularity"]))
 
     def test_unimplemented_or_unknown_requests_are_refused_not_narrowed(self) -> None:
-        for request in ({"preset": "risk-focused"}, {"preset": "hybrid"}, {"design_scope": "IMPACTED"},
+        for request in ({"design_scope": "IMPACTED"},
                         {"granularity": "TINY"}, {"preset": "detailed"}, {"surprise": 1}):
             with self.subTest(request=request):
                 self.assertTrue(profiles.validate(request))
         with self.assertRaises(profiles.ProfileError):
-            profiles.layer({"preset": "risk-focused"}, None)
+            profiles.layer({"design_scope": "IMPACTED"}, None)
+        # front T: hybrid and risk-focused are implemented presets now
+        self.assertEqual({"granularity": "BALANCED", "modality": "MIXED"}, profiles.from_preset("hybrid"))
+        self.assertEqual({"design_scope": "RISK_FOCUSED"}, profiles.from_preset("risk-focused"))
 
     def test_the_instructions_normalization_carries_the_profile(self) -> None:
         request = {"profile": {"preset": "balanced"}}
@@ -76,7 +79,8 @@ class ProfileContractTests(unittest.TestCase):
         effective = instructions.effective_request(request, {"modality": "MANUAL"}, default_output_dir=__import__("pathlib").Path("."))
         self.assertEqual({"granularity": "BALANCED", "modality": "MANUAL", "design_scope": "FULL"}, effective["profile"])
         self.assertEqual("EXPLICIT", effective["provenance"]["profile.modality"])
-        self.assertTrue(instructions.validate_request({"profile": {"preset": "hybrid"}}, None))
+        self.assertEqual([], instructions.validate_request({"profile": {"preset": "hybrid"}}, None))
+        self.assertTrue(instructions.validate_request({"profile": {"design_scope": "IMPACTED"}}, None))
 
 
 class ConsolidatedMaterializationTests(unittest.TestCase):

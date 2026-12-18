@@ -26,8 +26,8 @@ from typing import Any
 
 GRANULARITIES = ("LEGACY", "ATOMIC", "BALANCED", "CONSOLIDATED")
 MODALITIES = ("UNSPECIFIED", "MANUAL", "ASSISTED", "AUTOMATED", "MIXED")
-DESIGN_SCOPES = ("FULL",)
-NOT_YET = {"design_scope": ("RISK_FOCUSED", "IMPACTED")}
+DESIGN_SCOPES = ("FULL", "RISK_FOCUSED")
+NOT_YET = {"design_scope": ("IMPACTED",)}
 CONSOLIDATION_KINDS = {"BALANCED": ("SAME_ACTION_OBSERVATIONS",),
                        "CONSOLIDATED": ("SAME_ACTION_OBSERVATIONS", "SHARED_SETUP_SEQUENCE")}
 DEFAULT = {"granularity": "LEGACY", "modality": "UNSPECIFIED", "design_scope": "FULL"}
@@ -36,11 +36,12 @@ PRESETS = {
     "atomic": {"granularity": "ATOMIC"},
     "balanced": {"granularity": "BALANCED"},
     "manual-compact": {"granularity": "CONSOLIDATED", "modality": "MANUAL"},
+    # one canonical design; consolidated cases are the manual view, the handoff's per-claim checks the FTE view
+    "hybrid": {"granularity": "BALANCED", "modality": "MIXED"},
+    # every authority obligation stays covered; only expansion candidates may be declared OUT_OF_SCOPE
+    "risk-focused": {"design_scope": "RISK_FOCUSED"},
 }
-PRESETS_NOT_YET = {
-    "risk-focused": "a focused scope needs an inventory of what it leaves out, which is not implemented yet",
-    "hybrid": "separate manual and automation views of one design are not implemented yet",
-}
+PRESETS_NOT_YET: dict[str, str] = {}
 AXES = tuple(DEFAULT)
 
 
@@ -52,7 +53,7 @@ def _value(axis: str, raw: Any) -> str:
     value = str(raw).strip().upper().replace("-", "_")
     allowed = {"granularity": GRANULARITIES, "modality": MODALITIES, "design_scope": DESIGN_SCOPES}[axis]
     if value in NOT_YET.get(axis, ()):
-        raise ProfileError(f"{axis} {value} is not implemented yet; FULL keeps every obligation in scope")
+        raise ProfileError(f"{axis} {value} is not implemented yet; FULL or RISK_FOCUSED (declared exclusions)")
     if value not in allowed:
         raise ProfileError(f"{axis} must be one of {list(allowed)} (got {raw!r})")
     return value
@@ -140,6 +141,14 @@ def guidance(profile: dict[str, Any] | None) -> dict[str, Any] | None:
         ]
     else:
         rules.append("ATOMIC: one claim per Test Case unless the case explains an indivisible contract (the legacy rule).")
+    if profile.get("design_scope") == "RISK_FOCUSED":
+        rules.append("RISK_FOCUSED scope: every claim of the authority is still covered and all 17 dimensions are "
+                     "evaluated. An expansion candidate you decide not to materialize for risk reasons gets the "
+                     "disposition OUT_OF_SCOPE with a reason (at least five words, saying which risk makes it "
+                     "lower priority). It is listed in the suite and the reports: the suite does not claim full coverage.")
+    if profile["modality"] == "MIXED" and granularity in CONSOLIDATION_KINDS:
+        rules.append("Hybrid views: a person runs each consolidated case once; an automated executor (FTE) runs each "
+                     "check of it on its own from the handoff. Write every check so it stands alone for that executor.")
     if profile["modality"] != "UNSPECIFIED":
         rules.append(f"Modality {profile['modality']}: write steps and data so that executor can run them; it changes "
                      "ergonomics, never the oracle.")
