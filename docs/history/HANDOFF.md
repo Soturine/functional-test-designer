@@ -1,6 +1,6 @@
 # HANDOFF — PR #8 post-v2.8 hardening (updated at the session 3 transfer, 2026-12-18)
 
-> **The evolution is not complete.** The v2.9.0 release candidate (`4252592`) was qualified but **not approved** by the owner: it is a preserved checkpoint and evidence, not a declaration of completion. Current status, reconciliation of A–R, T01–T13, PM-01–40, DGF-01–14 and controls, blockers and the next step: **ledger [S.9](post-v2.8-maintenance-publication-hardening.md#s9-session-3-after-the-release-candidate--owner-response-work-done-reconciliation-transfer-2026-12-18)**. No merge, tag or final release without the owner's final approval.
+> **The evolution is not complete.** The v2.9.0 release candidate (`4252592`) was qualified but **not approved** by the owner: it is a preserved checkpoint and evidence, not a declaration of completion. Current status, reconciliation of A–R, T01–T13, PM-01–40, DGF-01–14 and controls, blockers: **ledger [S.9](post-v2.8-maintenance-publication-hardening.md#s9-session-3-after-the-release-candidate--owner-response-work-done-reconciliation-transfer-2026-12-18)**. Latest work and the next step: **ledger [S.10](post-v2.8-maintenance-publication-hardening.md#s10-session-4-2026-12-18--front-t-modes-finished-t12-panel)**. No merge, tag or final release without the owner's final approval.
 
 This file states where the work stands and how to continue on another machine. Session 1 ran on the first machine; session 2 continued on a second one (ledger S.6–S.7). It does not replace the sources of truth:
 
@@ -79,7 +79,7 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-**At the transfer (authoritative):** ledger S.9 "Next concrete step": check CI; finish the front T modes (end-to-end OUT_OF_SCOPE test, docs); T12 optional panel; Q/R dedup and strategy reuse; then full matrix on 3.11 and 3.12 and a refreshed RC for the owner. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.10). S.9's CI check, front T modes and T12 panel are done in S.10; what remains is Q/R dedup and strategy reuse, then full matrix on 3.11 and 3.12 and a refreshed RC for the owner. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
 
 **Resume on another machine:**
 
@@ -91,7 +91,7 @@ git log --oneline -12   # HEAD should match the remote SHA in the PR #8 descript
 cd tests && python -X utf8 -m unittest test_profiles test_expansion test_render test_regression_firewall test_instructions
 ```
 
-Then read this file, ledger S.9, and continue with its next step.
+Then read this file, ledger S.9 and S.10, and continue with the latest next step.
 
 Session 3 status: the v2.9.0 release candidate is qualified (section 1). Nothing is tagged, released or merged. After the owner approves: (1) set the CHANGELOG date and the README/README.pt-BR "Published version" and `--branch v2.9.0` lines; (2) merge PR #8 into `develop`, then follow the repository's usual develop→main flow; (3) tag `v2.9.0` on the merged commit and publish the GitHub release from `docs/v2.9.0/release-notes.md`. Open items that need a real host, a live organization or owner decisions: the Q/R measured baseline, PM-30 provider semantics, T04/T07/T10, DGF-04 licensing, an opt-in single primary placement, and a 3.11 CI job.
 

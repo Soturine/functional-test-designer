@@ -973,3 +973,48 @@ No full matrix was run after the RC (CANCELLED by the transfer; planned at the n
 **Next concrete step:** (1) check CI for `c20dbcf`…`4e078b4`; (2) finish the front T modes: an end-to-end test where a RISK_FOCUSED run declares an OUT_OF_SCOPE candidate (index, catalog and HTML banner) and one where a FULL run is refused for it; docs in `references/`, entrypoints and CHANGELOG; (3) T12 optional panel (`scripts/panel.py`, offline single HTML generated from `profiles.py`, with a drift test); (4) Q/R: dedup duplicate content in reading, strategy reuse; (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes now outdated) for the owner.
 
 **Pending decisions:** owner — authorize installing a local runtime and downloading a model (unblocks real local inference), a disposable Azure DevOps organization, DGF-04 licensing, a 3.11 CI job, the single primary placement, final approval. Human — an unfamiliar reviewer for T07/T13. Technical — the S.4 writer escaping contract.
+
+### S.10 Session 4 (2026-12-18) — front T modes finished, T12 panel
+
+Resumed from `16b2ced`, the transfer checkpoint. CI on `16b2ced` passes (ubuntu-latest, windows-latest), and that run includes `c20dbcf`…`4e078b4`, so S.9 step (1) is closed.
+
+**Step (2) — front T modes.** The end-to-end tests asked for in S.9 found two real defects in `4e078b4`. That commit's 140 targeted tests had no end-to-end run of a non-FULL scope.
+
+| Finding | Effect before the fix | Fix |
+|---|---|---|
+| `start_run` stored the profile as requested. | A partial profile was stored half-specified. `{"design_scope": "RISK_FOCUSED"}` crashed the design guidance (`KeyError: 'granularity'`). A preset-only `{"preset": ...}` was read as the default by `is_default`, so it silently ran as FULL/LEGACY. | `profiles.effective()` completes the profile from the default and validates it before anything is written. `run.json` records every axis. |
+| `generation_profile.design_scope` in `test-case-index.schema.json` accepted only `FULL`. | A RISK_FOCUSED run could not finalize. | The enum adds `RISK_FOCUSED`. A drift test makes the schema enums equal `profiles.py`. |
+| The host normalization prompt listed the presets and values by hand (without `hybrid`, `risk-focused` or `RISK_FOCUSED`). | The host was never told these modes exist. | The prompt is generated from `profiles.py`. A test checks that every preset and value appears. |
+| No `--design-scope` CLI option. | The axis could be set only through a preset or the instructions file. | Added, with dispatch parity. |
+
+New tests in `RiskFocusedScopeTests` (pack `logistics-storage`):
+- A RISK_FOCUSED run declares one OUT_OF_SCOPE candidate. It appears in `index.scope_exclusions`, in the scope banner of the catalog and in the `scope-banner` of `report.html`. The test cases are otherwise the same as the FULL run.
+- A FULL run refuses the same exclusion.
+- A reason under five words is refused.
+
+`entrypoints/gen.md` lost the stale "refused for now" sentence. Its hybrid description was corrected against `profiles.guidance`: one consolidated case for a person, each check on its own for the FTE. The `profiles.py` docstring was also corrected, and the CHANGELOG RC section has an entry. `docs/v2.9.0/release-notes.md` still says the two presets are not implemented; it is refreshed with the RC in step (5).
+
+**Step (3) — T12 panel.** `scripts/panel.py` writes one offline HTML file to `ftd-output/ftd-panel.html`. The page has no logic of its own. Python computes all 720 combinations from `profiles.layer` and `profiles.guidance` (preset or none, times an override or none per axis). For each one it stores the effective value per axis, what decided it, the rules the design agent is told, a CLI line and an instructions line. The page only looks the combination up.
+
+It also has:
+- an execution selection for the handoff, built from `execution_selection.MODES`;
+- copy buttons, with a fallback message when the clipboard is blocked;
+- "remember" through `localStorage` only, with a stated fallback;
+- native radios and selects, `:focus-visible`, an `aria-live` status, advanced options collapsed and a `noscript` path;
+- a CSP of `default-src 'none'`.
+
+`tests/test_panel.py` covers:
+- drift: every preset, axis value and selection is offered and explained, and the embedded table equals the runtime's;
+- the bridge: every one of the 720 CLI lines goes through `workflow.main`'s own parser, and every instructions line through `validate_request` and `effective_request`, to the profile shown. Every handoff command parses with `handoff.main`;
+- safety: no network primitive, no `innerHTML`, no external `src`/`href`;
+- the command writes one file only.
+
+A headless Edge `--dump-dom` of the generated page shows the outputs filled for the default state, and `node --check` passes on the inline script. Not qualified: clicking through other states in a real browser, screen-reader output, and a host-native interactive menu. The page is 336 KB because the 720 combinations are precomputed. That is accepted to keep the page free of logic.
+
+**Evidence (Python 3.11.18, isolated uv venv):**
+- 176 OK: `test_profiles`, `test_instructions`, `test_workflow`, `test_docs`, `test_expansion`, `test_render`, `test_regression_firewall`;
+- after the panel and the doc edits: 69 OK on 3.11 and on 3.12.10 (`test_panel`, `test_profiles`, `test_docs`, `test_instructions`).
+
+The full matrix has not been rerun: that is step (5).
+
+**Next concrete step:** (4) Q/R: dedup duplicate content in reading, and strategy reuse; (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes) for the owner. S.9's pending decisions are unchanged.
