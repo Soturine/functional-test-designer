@@ -1,4 +1,4 @@
-# HANDOFF — PR #8 post-v2.8 hardening (updated in session 2, 2026-12-17)
+# HANDOFF — PR #8 post-v2.8 hardening (updated in session 3, 2026-12-18)
 
 This file states where the work stands and how to continue on another machine. Session 1 ran on the first machine; session 2 continued on a second one (ledger S.6–S.7). It does not replace the sources of truth:
 
@@ -17,6 +17,7 @@ It lives in `docs/history/` because the repository root is reserved for entry-po
 | Base | `develop`; tag `v2.8.0` = `788f444` |
 | Last commit fully qualified locally on 3.11 **and** green in CI | `9c71382`/`e083f59` (812 OK, 6/6 packs on 3.11; CI pass) and `362ea15` on 3.11 (817 OK, 6/6), whose CI Windows run failed (fixed in `2a5d39e`, see S.6) |
 | Latest implementation commit, qualified | `e86b026` (PM-01): 825 OK and 6/6 packs on 3.11 (Windows 10); CI pass on Ubuntu and Windows (3.12) |
+| Session 3 qualification | `ad62179` (front T slice 1): full suite on 3.11 = 851 run, 1 error (a test stub missing the new `step_text` keyword, fixed in `2623820`); packs 6/6 PASS. Later commits: targeted modules only (firewall, Azure modules, handoff, profiles, docs), all OK |
 | HEAD | the commit that updates this file (documentation only) |
 
 Session 2 commits (oldest first): `7084a89` addendum rev. 1 · `e6a1c00` addendum rev. 2 · `362ea15` PM-29 structure-aware comparison and UNVERIFIABLE never rewrites · `03abf3d` PM-29 in three-way · `2a5d39e` HTML canonical form independent of the CPython patch · `e86b026` PM-01 adoption compares before it writes · then the ledger S.7 audit and this update.
@@ -24,6 +25,13 @@ Session 2 commits (oldest first): `7084a89` addendum rev. 1 · `e6a1c00` addendu
 Not committed on purpose: personal `.claude/skills/`, virtual environments, caches, scratch logs and snapshot worktrees.
 
 ## 2. What changed (summary; detail in ledger S.2)
+
+Session 3 (ledger S.2 rows PM-03, PM-11, PM-34 and section S.8):
+
+- **Front T:** `scripts/profiles.py` (presets and axes; the default is byte-identical). `BALANCED`/`CONSOLIDATED` consolidated cases are materialized directly, with one check per claim (own failure domain, expected result and step). `--publish-consolidated` (opt-in, fake provider). `handoff.py --execution-selection full|critical|smoke|impacted` with an inventory of the excluded cases.
+- **PM-03:** sealed plan (`plan_digest`), the phrase `PUBLISH <project> / <plan> #<digest12>`, `PLAN_CHANGED`/`PLAN_UNBOUND`. The preview lists each UPDATE's fields and steps (mapping `step_hashes`).
+- **PM-11:** `publication-snapshot-<digest>.json` before the first write; `SNAPSHOT_FAILED` stops before writing.
+- **PM-34:** order preserved by construction (append only), now tested; placement inflation measured.
 
 Session 2 (detail in S.2 rows PM-29 and PM-01, and S.6):
 
@@ -67,6 +75,10 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
+Session 3 status: items 1–5 below are done except the Q/R measured baseline (needs a real host). Next: (a) a full 3.11 matrix on the current HEAD and CI; (b) directive sections O/P (modes, local models) and the remaining front T items (ADR path carrying `consolidation`, the `risk-focused`/`hybrid` presets, T01–T13 status); (c) release preparation for the owner's approval.
+
+Session 2 list (kept for reference):
+
 1. If the branch moved after `e86b026`, rerun the affected modules and CI. Otherwise the gates are green (ledger S.6).
 2. **PM-39/40** (journal recovery, atomic local state, H01–H08). Note: an adopt-only operation now journals `adopt_test_case`; recovery must accept it.
 3. **The S.4 writer finding** (step text escaped only for XML inside `isformatted="true"`): needs a versioned contract and a named firewall allowance before the writer changes. Session 2 made Verify, three-way and adoption refuse to *certify* such text, but the runner still renders it lossy.
@@ -75,7 +87,8 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 5. Owner decisions pending
 
-- (Session 2, ledger S.7) The name of an execution-selection option (`--selection` is taken in `/ftd-azure-publish`), and whether a compact or grouped view may be published to Azure or stays a local manual plan until a live organization is qualified.
+- (Session 2, resolved in session 3 under the owner's standing instruction) The option is `--execution-selection` on the handoff, and consolidated publication is opt-in (`--publish-consolidated`), qualified with the fake provider only.
+- (Session 3) An opt-in single primary Azure placement (today 0–2 extra placements per pack, from execution views).
 - (Session 2) Whether a provider-side attribute addition, if a live organization ever shows one, should be added to the representation allowlist. Until then such cases read UNVERIFIABLE, never VERIFIED.
 
 - Add a Python 3.11 CI job? (Roughly doubles CI minutes. Today 3.11 is qualified only locally on Windows.)
