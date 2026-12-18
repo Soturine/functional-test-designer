@@ -28,12 +28,13 @@ def _hash(payload: dict[str, Any]) -> str:
 AZURE_WORK_ITEM_CONTRACT_VERSION = 2
 
 
-def publication_hash(payload: dict[str, Any], export_key: str) -> str:
+def publication_hash(payload: dict[str, Any], export_key: str, *, step_text: str = "html") -> str:
     """The synchronization hash of what Azure actually receives — the emitted Work Item fields —
     not of the internal payload, so any change in the published representation reads as UPDATE
-    and an unchanged one stays UNCHANGED."""
+    and an unchanged one stays UNCHANGED. `step_text="legacy"` only recognizes a hash written
+    before the step-text escaping fix (see work_item_fields)."""
     return _hash({"contract_version": AZURE_WORK_ITEM_CONTRACT_VERSION,
-                  "fields": work_item_fields(payload, export_key)})
+                  "fields": work_item_fields(payload, export_key, step_text=step_text)})
 
 
 def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
@@ -471,11 +472,20 @@ def read_ftd_metadata(description: str) -> dict[str, Any] | None:
     return json.loads(_html.unescape(re.sub(r"<[^>]*>", "", match.group(1))).strip())
 
 
-def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
+def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str = "html") -> dict[str, Any]:
     """Azure Test Case fields from a mapped payload. Identity is the local mapping, never the
     title; the export key is added as a non-secret provenance tag. No custom Azure field and no
-    System.State mapping: the FTD status travels in the description and as FTD_* tags."""
+    System.State mapping: the FTD status travels in the description and as FTD_* tags.
+
+    Step text lives in `parameterizedString isformatted="true"`, which the runner renders as HTML
+    after the XML layer is decoded: it is escaped for HTML first, then for XML, so the runner shows
+    the source text literally ("<b>", "&amp;"). Text without &, < or > is byte-identical to the
+    earlier writer, so only cases with such text change hash (one UPDATE, reason
+    STEP_TEXT_ESCAPING). `step_text="legacy"` reproduces the earlier single escape for that check."""
     import html as _html
+
+    def step_text_of(value: str) -> str:
+        return _html.escape(value) if step_text == "legacy" else _html.escape(_html.escape(value, quote=False))
 
     def section(title: str, items: list[str]) -> str:
         return f"<h3>{_html.escape(title)}</h3><ul>" + "".join(f"<li>{_html.escape(str(i))}</li>" for i in items) + "</ul>" if items else ""
@@ -507,8 +517,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str) -> dict[str, Any]
             ftd_metadata(payload, export_key), sort_keys=True, separators=(",", ":"), ensure_ascii=False)) + "</pre>",
     ])
     steps = "".join(
-        f'<step id="{n}" type="ValidateStep"><parameterizedString isformatted="true">{_html.escape(s["action"])}'
-        f'</parameterizedString><parameterizedString isformatted="true">{_html.escape(s.get("expected_result") or "")}'
+        f'<step id="{n}" type="ValidateStep"><parameterizedString isformatted="true">{step_text_of(s["action"])}'
+        f'</parameterizedString><parameterizedString isformatted="true">{step_text_of(s.get("expected_result") or "")}'
         f"</parameterizedString><description/></step>"
         for n, s in enumerate(payload.get("steps", []), 2))
     tags = [MANAGED_TAG, f"ftd-key:{export_key}", *status_tags(payload), *payload.get("tags", [])]
@@ -627,7 +637,12 @@ def build_publication_plan(
             elif prior.get("content_hash") == content_hash:
                 operations.append({**entry, "action": "UNCHANGED", "work_item_id": work_item_id})
             else:
-                operations.append({**entry, "action": "UPDATE", "work_item_id": work_item_id, "expected_rev": int(current["rev"])})
+                # S.4: published by the earlier step-text writer and otherwise unchanged
+                escaping = fields is None and prior.get("content_hash") == publication_hash(payload, key, step_text="legacy")
+                if escaping:
+                    reconciliation.setdefault("step_text_escaping", []).append(key)
+                operations.append({**entry, "action": "UPDATE", "work_item_id": work_item_id, "expected_rev": int(current["rev"]),
+                                   **({"reason": "STEP_TEXT_ESCAPING"} if escaping else {})})
         elif len(by_key.get(key, [])) > 1:
             reconciliation["duplicate_keys"].append(key)
             operations.append({**entry, "action": "CONFLICT", "reason": "DUPLICATE_FTD_KEY",
@@ -1289,6 +1304,7 @@ def reconciliation_lines(plan: dict[str, Any]) -> list[str]:
     extra = [("CREATE test plan", int(bool(r.get("create_plan")))), ("ADOPT by ftd-key", len(r.get("adopted", []))),
              ("REBASE unmanaged edit", len(r.get("rebased", []))), ("RENAME suites", r.get("rename_suites", 0)),
              ("REPAIR failed read-back", len(r.get("verify_repairs", []))),
+             ("UPDATE step-text escaping", len(r.get("step_text_escaping", []))),
              ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
              ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
     return [f"{label:<24}{count}" for label, count in extra if count]

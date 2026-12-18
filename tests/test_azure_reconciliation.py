@@ -421,9 +421,9 @@ class VerifiedConvergenceTests(Base):
         self.assertEqual(writes, len(self.azure.writes()))
 
 
-def _steps(*pairs: tuple[str, str]) -> str:
+def _steps(*pairs: tuple[str, str], step_text: str = "html") -> str:
     payload = {"title": "t", "steps": [{"action": a, "expected_result": e} for a, e in pairs]}
-    return ado.work_item_fields(payload, "k")["Microsoft.VSTS.TCM.Steps"]
+    return ado.work_item_fields(payload, "k", step_text=step_text)["Microsoft.VSTS.TCM.Steps"]
 
 
 class RepresentationAwareComparisonTests(unittest.TestCase):
@@ -481,18 +481,26 @@ class RepresentationAwareComparisonTests(unittest.TestCase):
                 ("list flattened", "<ul><li>one</li><li>two</li></ul>", "<p>one</p><p>two</p>"),
                 ("pre indentation", "<pre>a\n    b</pre>", "<pre>a\nb</pre>")):
             self.assertEqual("UNVERIFIABLE", compare("System.Description", expected, actual), name)
-        flag = self.base.replace('isformatted="true"', 'isformatted="false"', 1)
-        child = self.base.replace("</step>", "<description>x</description></step>", 1)
+        plain = 'isformatted="true">Open the list'  # a step text without &, < or >
+        flag = self.base.replace(plain, plain.replace("true", "false"))
+        child = self.base.replace("<description/></step>", "<description>x</description></step>", 1)
         for name, actual in (("isformatted flipped", flag), ("extra step child", child)):
+            self.assertNotEqual(self.base, actual, name)
             self.assertEqual("UNVERIFIABLE", self.verdict(actual), name)
+        # with "&" in the text the flag changes what a runner shows: a material change
+        self.assertEqual("MATERIAL_MISMATCH", self.verdict(self.base.replace('isformatted="true"', 'isformatted="false"', 1)))
 
     def test_text_a_parser_would_drop_still_counts(self) -> None:
-        """Steps text is rendered as HTML (ledger S.4), and an unterminated "<word" is dropped by
-        the parser on both sides: a change inside it must not read as representation."""
-        before, after = _steps(("if n<limit go", "ok")), _steps(("if n<lomit go", "ok"))
-        self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", before, after))
-        tagged = _steps(("type <b> key", "ok")), _steps(("type <i> key", "ok"))
-        self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", *tagged))
+        """Step text is rendered as HTML (ledger S.4). The fixed writer escapes it for HTML, so text
+        that looks like markup is plain text and a change in it is material. Content in the earlier
+        single-escaped form still contains markup a parser may drop (an unterminated "<word"): a
+        change inside it must not read as representation."""
+        compare = ado.compare_field
+        self.assertEqual("MATERIAL_MISMATCH", compare("Microsoft.VSTS.TCM.Steps", _steps(("if n<limit go", "ok")),
+                                                      _steps(("if n<lomit go", "ok"))))
+        for before, after in (("if n<limit go", "if n<lomit go"), ("type <b> key", "type <i> key")):
+            legacy = [_steps((text, "ok"), step_text="legacy") for text in (before, after)]
+            self.assertEqual("UNVERIFIABLE", compare("Microsoft.VSTS.TCM.Steps", *legacy), before)
 
     def test_equal_bytes_do_not_certify_an_unreadable_steps_document(self) -> None:
         self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", "<steps><step", "<steps><step"))
@@ -510,6 +518,33 @@ class RepresentationAwareComparisonTests(unittest.TestCase):
         self.assertNotEqual(self.base, renumbered)
         self.assertEqual("REPRESENTATION_ONLY", self.verdict(renumbered))  # step numbering is representation
         self.assertEqual("MATERIAL_MISMATCH", compare("System.Description", "<p>a b</p>", "<p>a  b</p>"))
+
+
+class StepTextEscapingTests(Base):
+    """Ledger S.4: the runner renders step text as HTML; it must show the source text literally."""
+
+    def test_markup_and_entities_in_step_text_render_as_written(self) -> None:
+        for text in ("Type <b> in the field", "Show &amp; literally", "a < b & c > d", 'Quote "x" and \'y\''):
+            steps = ado.parse_steps(_steps((text, "ok")))
+            self.assertIsNotNone(steps, text)
+            self.assertEqual(text, steps[0][0][1], text)  # rendered action == source text
+
+    def test_text_without_ampersand_or_angle_brackets_is_byte_identical(self) -> None:
+        for text in ('Type "500" and save', "Open the list", "Don't skip"):
+            self.assertEqual(_steps((text, "ok"), step_text="legacy"), _steps((text, "ok")), text)
+
+    def test_a_case_published_by_the_earlier_writer_gets_one_explained_update(self) -> None:
+        legacy_fields = ado.work_item_fields
+        payload_with_markup = lambda payload: {**payload, "steps": [{**payload["steps"][0],
+                                               "action": payload["steps"][0]["action"] + " <b>"}] + payload["steps"][1:]}
+        with mock.patch.object(ado, "map_test_case", side_effect=lambda case, real=ado.map_test_case: payload_with_markup(real(case))):
+            with mock.patch.object(ado, "work_item_fields", side_effect=lambda p, k, step_text="html": legacy_fields(p, k, step_text="legacy")):
+                self.publish()
+            plan = self.prepare()
+        escaping = [op for op in plan["operations"]["test_cases"] if op.get("reason") == "STEP_TEXT_ESCAPING"]
+        self.assertEqual(len(plan["operations"]["test_cases"]), len(escaping))
+        self.assertEqual(sorted(op["export_key"] for op in escaping), sorted(plan["reconciliation"]["step_text_escaping"]))
+        self.assertIn("UPDATE step-text escaping", plan["preview"] if isinstance(plan.get("preview"), str) else ado.publication_preview(plan))
 
 
 class RepresentationAwareVerifyTests(Base):
