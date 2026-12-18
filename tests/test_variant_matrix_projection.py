@@ -68,6 +68,47 @@ class VariantMatrixProjectionTests(unittest.TestCase):
         self.assertNotIn("Variant matrix rows", other)
 
 
+class AdrProjectionTests(unittest.TestCase):
+    """After an ADR round the Azure packages keep the declared rows: an untouched case and a case
+    the round updated (TC-002 in round 1) both still describe the rows they judge."""
+
+    def test_rounds_keep_the_rows_in_delta_and_effective_packages(self) -> None:
+        import adr
+        import adr_azure
+        import adr_support as fx
+        run = PackRun("saas-accounts", add_matrix_authority)
+        self.addCleanup(run.close)
+        run.through("expansion")
+        payload = deepcopy(run.pack["stages"]["procedures"])
+        payload["variant_matrices"] = [{
+            "name": "Invitation configurations", "axes": ["Input channel", "Dropdown selection"],
+            "rows": [{"values": ["Member page", "New"], "cases": ["T1", "T2"],
+                      "evidence": {"source": SOURCE, "reference": "member page"}}]}]
+        pipeline.submit_stage(run.run_dir, "procedures", payload)
+        pipeline.finalize_run(run.run_dir, ["HTML", "JSON", "MARKDOWN"])
+        corpus = run.root / "docs" / "adr"
+        fx.write_corpus(corpus)
+        adr_id = adr.start_adr(run.run_dir, corpus)["adr_run_id"]
+        adr.submit_analysis(run.run_dir, adr_id, fx.analysis())
+        adr.submit_procedures(run.run_dir, adr_id, fx.procedures())
+        adr.finalize_adr(run.run_dir, adr_id)
+
+        expected = {c["case_id"]: c["variant_rows"] for c in handoff.build_handoff(run.run_dir, adr_id)["test_cases"]
+                    if c.get("variant_rows")}
+        self.assertEqual({"TC-001", "TC-002"}, set(expected))
+        _, effective, _, _ = adr_azure._selected(run.run_dir, adr_id, "effective")
+        by_id = {r["local_id"]: r for r in effective["test_cases"]}
+        self.assertNotIn("adr", by_id["TC-001"])  # untouched: still the canonical record, rows included
+        self.assertEqual(expected["TC-001"], by_id["TC-001"]["variant_rows"])
+        self.assertEqual(expected["TC-002"], by_id["TC-002"]["variant_rows"])
+        self.assertFalse(any("variant_rows" in r for cid, r in by_id.items() if cid not in expected))
+        _, delta, _, _ = adr_azure._selected(run.run_dir, adr_id, "delta")
+        updated = {r["local_id"]: r for r in delta["test_cases"]}
+        self.assertEqual("UPDATE", updated["TC-002"]["adr"]["action"])
+        self.assertEqual(["TC-001"], updated["TC-002"]["variant_rows"][0]["judged_with"])
+        self.assertNotIn("variant_rows", updated["TC-013"])
+
+
 class NoMatrixTests(unittest.TestCase):
     def test_a_run_without_matrices_has_no_new_keys(self) -> None:
         run = PackRun("saas-accounts")

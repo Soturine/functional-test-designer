@@ -23,7 +23,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, normalize_identifier, read_json, stable_digest, write_json
+from common import (artifact_root_of, file_digest, normalize_identifier, read_json, stable_digest,
+                    variant_rows_by_case, write_json)
 import azure_export
 import pipeline
 from integrations import azure_devops as ado
@@ -59,6 +60,17 @@ def effective_canonical(run_dir: Path, document: dict[str, Any]) -> dict[str, An
                  coverage_points=document["coverage_points"], scenarios=document["scenarios"])
     active = [c for c in document["cases"] if document["case_states"][c["id"]]["state"] == "ACTIVE"]
     return {**canonical, "index": index, "cases": active, "questions": {"questions": document["questions"]}}
+
+
+def attach_variant_rows(run_dir: Path, records: list[dict[str, Any]]) -> None:
+    """T04: the declared matrix rows of the canonical run reach every ADR record of a case they
+    name, as the canonical export and the FTE handoff show them. Without this a round would drop
+    the matrix section from a case's Azure description. Rows are never re-declared or expanded."""
+    canonical = pipeline.read_canonical(Path(run_dir) / "canonical-suite.json")
+    rows = variant_rows_by_case(canonical["index"].get("variant_matrices"))
+    for record in records:
+        if rows.get(record["local_id"]):
+            record["variant_rows"] = rows[record["local_id"]]
 
 
 def effective_suites(run_dir: Path, document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -98,6 +110,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
                             for d in analysis["decisions"] if d["id"] in entry["decisions"] for p in d["provenance"]],
         }
         records.append(record)
+    attach_variant_rows(run_dir, records)
     keys = {r["export_key"] for r in records}
     suites = [{**s, "test_case_refs": [k for k in s["test_case_refs"] if k in keys]} for s in effective_suites(run_dir, document)]
     suites = [s for s in suites if s["test_case_refs"]]
@@ -155,6 +168,7 @@ def build_effective_package(run_dir: Path, document: dict[str, Any]) -> dict[str
                                 for d in last["decisions"] if d in decisions for p in decisions[d].get("provenance", [])],
             }
         records.append(record)
+    attach_variant_rows(run_dir, records)
     retired = [{"export_key": state["export_key"], "local_id": cid, "state": state["state"],
                 "remote_action": "NONE_KEEP_HISTORY"} for cid, state in states.items() if state["state"] != "ACTIVE"]
     return {

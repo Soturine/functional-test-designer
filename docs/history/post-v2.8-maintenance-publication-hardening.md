@@ -1465,3 +1465,29 @@ The guard was narrowed to what it protects against, and it now covers more:
 1. Update the owner-facing status (S.9 successor) and the PR description.
 2. Continue the remaining scope (PM-22/23/26/33 remainders, T11).
 3. Run the final full matrix before the RC.
+
+### S.31 T04 rows survive ADR rounds; PM-26, PM-23 and T11 reconciled
+
+**Regression found and fixed (T04 after an ADR round).** Since S.25, the canonical Azure export adds a "Variant matrix rows" section to the description of each case a declared row names. The ADR delta and effective packages built their records without the rows. So a first effective publication after a round, or an UPDATE in a delta, would rewrite those descriptions without the section, even for cases no round touched. The FTE handoff already read the matrices from the canonical run for ADR rounds.
+
+`adr_azure.attach_variant_rows` now gives both packages the rows from the canonical index, with the same rule as the canonical export and the handoff: declared rows only, never re-declared or expanded. The effective-suite document is unchanged, so every existing effective digest stays valid.
+
+A new test in `test_variant_matrix_projection` runs a canonical run with a matrix, then ADR round 1, which updates TC-002 and creates TC-013. It checks three things:
+- the untouched TC-001 keeps its canonical record with its rows;
+- the updated TC-002 keeps its rows in both packages;
+- the new TC-013 gets none.
+
+Python 3.11: 73 OK across the T04 projection, the ADR Azure effective and delta packages, the regression firewall and v2.6.0 checks, the offline guard and docs.
+
+**Reconciliation, no code change:**
+
+| Item | Status | Evidence and what is open |
+| --- | --- | --- |
+| PM-26 | PARTIAL | The mechanical part already exists: each affected case needs an action, a cited decision and a reason; an unchanged-definition action cannot change the case digest; each round reports `unaffected_cases` and `unaffected_cases_changed`; `case_history` keeps one entry per case per round. Missing: an independent semantic review of completeness, which needs a reviewer or an evaluation corpus (NOT_RUN). No review credit exists in the model that could be carried over by mistake. |
+| PM-23 | PARTIAL | S.12 read-back mismatch detection (QUALIFIED with the fake provider), plus PM-16 audited associations (S.20). Open: an independent review of locale and provider rendering. |
+| T11 | PARTIAL | The rules are generic, and the packs cover `en`, `es` and the default locale. Adversarial and broader multi-language corpora need authored semantic content (NOT_RUN). |
+
+**Next concrete step:**
+1. The remaining mechanical parts of PM-04, PM-12, PM-17, PM-28, PM-31, PM-32 and PM-33.
+2. The PM-13 audit.
+3. The final full matrix and the RC.
