@@ -1487,7 +1487,39 @@ Python 3.11: 73 OK across the T04 projection, the ADR Azure effective and delta 
 | PM-23 | PARTIAL | S.12 read-back mismatch detection (QUALIFIED with the fake provider), plus PM-16 audited associations (S.20). Open: an independent review of locale and provider rendering. |
 | T11 | PARTIAL | The rules are generic, and the packs cover `en`, `es` and the default locale. Adversarial and broader multi-language corpora need authored semantic content (NOT_RUN). |
 
+**Correction:** PM-13 is already QUALIFIED locally (S.15, `9a2bab6`); S.9's NOT_QUALIFIED row is superseded.
+
+### S.32 PM-33 execution plan in the FTE handoff; READMEs updated
+
+**PM-33, FTE projection.** `handoff.execution_order` projects the canonical plan into the handoff. The package carries `execution_plan` with `unplanned` and `retired_in_plan`, and each placed case carries `execution_order`:
+- the phase (a recommended order) and its number;
+- whether the phase is parallel;
+- its `mandatory_predecessors`: declared, evidenced dependencies on active cases only.
+
+ADR rounds do not re-declare the plan:
+- a case a round created is listed as unplanned and gets no position;
+- a predecessor that is no longer active is named under `retired_predecessors`, never dropped silently.
+
+A new rule tells the executor that phases are a recommended order and dependencies are mandatory. A run without a plan keeps its handoff unchanged. Azure suite order stays outside this projection, as S.14 states. Documented as rule 8 in `references/execution-handoff.md`. `tests/test_execution_plan_handoff.py` has 3 tests: canonical plus ADR round 1, a retired predecessor, and no plan.
+
+**READMEs (EN and PT-BR).** A new "Generation profiles" section covers:
+- the presets and their meaning;
+- the axis options;
+- fixture meaning beside the step;
+- `--derive-from` with a new `--run-id`;
+- the same keys in `instructions.md`.
+
+Other additions:
+- **Azure:** the opt-in presentation options (`--setup-step`, `--title-reason`, `--procedure-notes`, `--localized-context`, `--wrapped-metadata`, `--publish-consolidated`, `--strict`);
+- **ADR:** reopen, abandon and read-only comparison;
+- **Advanced:** the panel, the ADR round commands, and the handoff's matrix rows and execution plan.
+
+Every flag was checked against the CLI parsers. No natural-language profile selection is claimed, because none is documented.
+
+Python 3.11: 105 OK across the handoff, T04 projection, procedures, docs, offline guard and firewall modules.
+
+**Status:** PM-33 is still PARTIAL. Local projection is QUALIFIED, from the procedures stage through the index, Markdown and the handoff. Human execution and real FTE consumption are NOT_RUN.
+
 **Next concrete step:**
-1. The remaining mechanical parts of PM-04, PM-12, PM-17, PM-28, PM-31, PM-32 and PM-33.
-2. The PM-13 audit.
-3. The final full matrix and the RC.
+1. The remaining mechanical parts of PM-04, PM-12, PM-17, PM-28, PM-31 and PM-32.
+2. The final full matrix and the RC.

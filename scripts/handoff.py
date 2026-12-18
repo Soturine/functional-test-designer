@@ -111,6 +111,27 @@ def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[st
     }
 
 
+def execution_order(plan: dict[str, Any] | None, states: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """PM-33: the canonical execution plan as an executor reads it. Phase order is a recommended
+    sequence; a declared dependency is a mandatory predecessor with its evidence. After ADR rounds
+    the plan is not re-declared: a case it does not place is listed as unplanned (no position is
+    invented), and a predecessor that is no longer active is named apart, never silently dropped."""
+    if not plan:
+        return {}, {}
+    active = {cid for cid, state in states.items() if state.get("state", "ACTIVE") == "ACTIVE"}
+    placed = {cid for phase in plan["phases"] for cid in phase["cases"]}
+    per_case: dict[str, Any] = {}
+    for number, phase in enumerate(plan["phases"], 1):
+        for cid in phase["cases"]:
+            needs = [d for d in plan["dependencies"] if d["after"] == cid]
+            per_case[cid] = {"phase": phase["name"], "phase_number": number, "parallel": phase["parallel"],
+                             "mandatory_predecessors": [d["before"] for d in needs if d["before"] in active],
+                             **({"retired_predecessors": [d["before"] for d in needs if d["before"] not in active]}
+                                if any(d["before"] not in active for d in needs) else {})}
+    summary = {**plan, "unplanned": sorted(active - placed), "retired_in_plan": sorted(placed - active)}
+    return summary, per_case
+
+
 def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | None = None,
                   declaration: dict[str, Any] | None = None) -> dict[str, Any]:
     """The handoff of a validated run: the canonical suite, or the effective suite of a finalized
@@ -127,9 +148,12 @@ def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | Non
     cases = [handoff_case(c, states[c["id"]], questions, document["case_history"].get(c["id"], []), states)
              for c in document["cases"]]
     rows = variant_rows_by_case(matrices)
+    plan, order = execution_order(canonical["index"].get("execution_plan"), states)
     for item in cases:
         if rows.get(item["case_id"]):
             item["variant_rows"] = rows[item["case_id"]]
+        if order.get(item["case_id"]):
+            item["execution_order"] = order[item["case_id"]]
         if item["lineage"]["state"] != "ACTIVE":
             item["execution"]["eligibility"] = "BLOCKED"
             item["execution"]["retired"] = True
@@ -144,8 +168,11 @@ def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | Non
                   "a BLOCKED or retired case is not executed as a normative check",
                   "configuration_applicability null means FTD stated none; do not fan out"]
         + (["a variant matrix row is a declared, evidenced combination: run only the rows listed, each listed "
-            "case keeps its own verdict, never fan out other combinations"] if matrices else []),
+            "case keeps its own verdict, never fan out other combinations"] if matrices else [])
+        + (["execution_plan phases are a recommended order; a mandatory predecessor is a declared, evidenced "
+            "dependency; an unplanned case has no declared position and no assumed predecessor"] if plan else []),
         **({"variant_matrices": matrices} if matrices else {}),
+        **({"execution_plan": plan} if plan else {}),
         "test_cases": cases,
     }
     package["package_digest"] = stable_digest({k: v for k, v in package.items() if k != "producer"})

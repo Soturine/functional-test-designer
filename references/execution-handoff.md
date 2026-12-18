@@ -34,6 +34,13 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
    combinations: run only those rows, and keep a separate verdict for each case listed in a row
    (`judged_with` names the others). Never fan out to combinations that are not listed. An
    `execution_variants[].oracle` (PM-38) says how a variant is judged; it is never an outcome.
+8. `execution_plan` and `execution_order` (PM-33, only when the run declares a plan): phases give a
+   recommended order, and a case in a `parallel` phase may run alongside the others of that phase.
+   `mandatory_predecessors` are declared, evidenced dependencies that must pass first. ADR rounds do
+   not re-declare the plan. A case a round created is listed in `execution_plan.unplanned`, with no
+   position and no assumed predecessor. A predecessor that is no longer active appears under
+   `retired_predecessors`; the executor decides how to restore that state instead of running a
+   retired case.
 
 ## Shape
 
@@ -42,8 +49,9 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
 | `schema` | `ftd-execution-handoff/1` |
 | `producer` | `release`, `generator`, `public_schema_version`, `internal_schema_version`, `skill_commit` |
 | `source` | `run_id`, `canonical_digest`, `adr_run_id`, `effective_digest` |
-| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants` (with an optional `oracle`), `variant_rows` (T04, optional), `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, declared{…}, maintenance[]}` |
+| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants` (with an optional `oracle`), `variant_rows` (T04, optional), `execution_order{phase, phase_number, parallel, mandatory_predecessors, retired_predecessors?}` (PM-33, optional), `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, declared{…}, maintenance[]}` |
 | `variant_matrices` | (T04, optional) the run's declared matrices `{name, axes, rows[{values, cases, evidence}]}` |
+| `execution_plan` | (PM-33, optional) the canonical plan `{phases[{name, cases, parallel}], dependencies[{before, after, reason, evidence}], unplanned, retired_in_plan}` |
 | `package_digest` | stable digest of the package without `producer` |
 
 Compatibility: fields may be added within `/1`; none is removed, renamed or given another meaning
