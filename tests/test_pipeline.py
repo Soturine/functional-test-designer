@@ -6,8 +6,9 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from support import ROOT, PackRun, load_pack
+from support import ROOT, PackRun, load_pack, procedure
 
 import benchmark
 import pipeline
@@ -326,3 +327,20 @@ class EvidenceLineRangeTests(unittest.TestCase):
         with self.assertRaises(StageError) as caught:
             run.submit("design")
         self.assertIn("src/invitations.py:4-400 is not a valid line range", " ".join(caught.exception.errors))
+
+    def test_procedures_reuse_the_snapshot_for_vocabulary_and_line_range_checks(self) -> None:
+        run = PackRun("saas-accounts")
+        self.addCleanup(run.close)
+        run.through("expansion")
+        payload = run.pack["stages"]["procedures"]
+        procedure(run.pack, "T1")["evidence_refs"].append({
+            "source": "src/invitations.py", "reference": "seat check", "line_start": 4, "line_end": 6,
+        })
+        evidence = run.run_dir / "evidence"
+        catalog = json.loads((evidence / "source-catalog.json").read_text(encoding="utf-8"))
+        snapshot = evidence / next(entry["text_ref"] for entry in catalog["sources"]
+                                   if entry["path"] == "src/invitations.py")
+        read_text = Path.read_text
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=read_text) as reads:
+            self.assertTrue(pipeline.submit_stage(run.run_dir, "procedures", payload, check=True)["valid"])
+        self.assertEqual(1, sum(call.args[0] == snapshot for call in reads.call_args_list))

@@ -580,6 +580,21 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     base = {"locale": run["output_locale"], "source_records": records,
             "authority_index": source_state["authority_index"], "authority_texts": list(texts.values()),
             "profile": run.get("profile")}
+    evidence_dir = run_dir / "evidence"
+    catalog = {entry["path"]: entry for entry in read_json(evidence_dir / "source-catalog.json")["sources"]}
+    line_sources = {str(ref.get("source", "")) for ref in sources.walk_refs(payload) if ref.get("line_start") is not None}
+    range_paths = {path: evidence_dir / catalog[path]["text_ref"] for path in line_sources
+                   if path not in texts and catalog.get(path, {}).get("text_ref")}
+    range_snapshots = set(range_paths.values())
+    snapshots: dict[Path, str] = {}
+
+    def snapshot_text(path: Path) -> str:
+        if path not in range_snapshots:
+            return path.read_text(encoding="utf-8")
+        if path not in snapshots:
+            snapshots[path] = path.read_text(encoding="utf-8")
+        return snapshots[path]
+
     try:
         if stage == "design":
             reconciled = run_dir / "stages" / "reading.reconciliation.json"
@@ -591,9 +606,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         elif stage == "expansion":
             design = _result(run_dir, "design")
             asset_sources = {asset["source"] for asset in source_state["test_assets"]}
-            catalog = {e["path"]: e for e in read_json(run_dir / "evidence" / "source-catalog.json")["sources"]}
             asset_texts = {
-                source: (run_dir / "evidence" / catalog[source]["text_ref"]).read_text(encoding="utf-8")
+                source: snapshot_text(evidence_dir / catalog[source]["text_ref"])
                 for source in asset_sources if catalog.get(source, {}).get("text_ref")}
             normalized_path = run_dir / "normalized-request.json"
             guidance = (instructions_stage.guidance_items(read_json(normalized_path))
@@ -610,20 +624,18 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
             design, expanded = _result(run_dir, "design"), _result(run_dir, "expansion")
             tests = [*design["tests"], *expanded["tests"]]
             questions = [*design["questions"], *expanded["questions"]]
-            snapshots = sorted((run_dir / "evidence" / "text").glob("*.txt"))
+            snapshot_paths = sorted((evidence_dir / "text").glob("*.txt"))
             result = procedure_stage.validate_procedures(payload, {
                 **base, "tests": tests, "question_keys": [q["key"] for q in questions],
                 "source_tokens": procedure_stage.source_vocabulary(
-                    path.read_text(encoding="utf-8") for path in snapshots),
+                    snapshot_text(path) for path in snapshot_paths),
                 "blocking_by_test": _blocking_by_test(tests, questions),
                 "blocking_questions": {q["key"] for q in questions if q["blocking"]},
             })
         # Line ranges are checked against each cited source's own run snapshot (implementation,
         # context and test evidence included), not only against functional authority.
-        catalog = {e["path"]: e for e in read_json(run_dir / "evidence" / "source-catalog.json")["sources"]}
-        ref_texts = {**{path: (run_dir / "evidence" / entry["text_ref"]).read_text(encoding="utf-8")
-                        for path, entry in catalog.items() if entry.get("text_ref")}, **texts}
-        ref_errors, checked = sources.check_source_refs(workspace, records, ref_texts, [payload])
+        ref_texts = {source: snapshot_text(path) for source, path in range_paths.items()}
+        ref_errors, checked = sources.check_source_refs(workspace, records, {**ref_texts, **texts}, [payload])
         if ref_errors:
             raise StageError(stage, ref_errors)
     except StageError:
