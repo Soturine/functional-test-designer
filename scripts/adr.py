@@ -823,6 +823,7 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
         document["decisions"] = [d for d in document["decisions"] if d["id"] != decision["id"]] + [decision]
     document["adr_requirements"] += analysis["new_requirements"]
     document["coverage_points"] += built["new_coverage_points"]
+    supersede_obligations(document, analysis, adr_id)
     document["scenarios"] += built["new_scenarios"]
     for case in document["cases"]:
         for scenario in document["scenarios"]:
@@ -926,6 +927,58 @@ def _uncovering_authority(point: dict[str, Any], analysis: dict[str, Any], lost:
     if asking:
         return {"reason": "AWAITING_QUESTION", "question_refs": asking}
     return None
+
+
+SUPERSEDING = {"CHANGES", "SUPERSEDES"}
+
+
+def supersede_obligations(document: dict[str, Any], analysis: dict[str, Any], adr_id: str) -> None:
+    """PM-15: an APPROVED decision that changes or supersedes an earlier decision versions the coverage
+    points that decision created. The point's original `statement` is never rewritten. A new entry in
+    `statement_versions` records the decision, its wording, which witnesses this round migrated and
+    which still describe the old rule, and the point's `effective_statement` follows the decision.
+    A point whose witnesses were not migrated is not credited as current coverage
+    (`effective_unmigrated_points`)."""
+    index = witness_index(document)
+    defined: dict[str, set[str]] = {}
+    for entry in analysis["test_cases"]:
+        if entry["action"] in DEFINING_ACTIONS:
+            for decision_id in entry["decisions"]:
+                defined.setdefault(decision_id, set()).add(entry["id"])
+    for decision in analysis["decisions"]:
+        if decision.get("status") != "APPROVED" or decision.get("relationship") not in SUPERSEDING:
+            continue
+        replaced = set((decision.get("previous_authority") or {}).get("decisions") or [])
+        for point in document["coverage_points"]:
+            current = point.get("effective_decision") or point.get("adr_decision")
+            if not current or current not in replaced:
+                continue
+            witnesses = active_witnesses(document, point, index)
+            migrated = sorted(witnesses & defined.get(decision["id"], set()))
+            pending = sorted(witnesses - set(migrated))
+            point.setdefault("statement_versions", []).append({
+                "adr_run_id": adr_id, "decision": decision["id"], "replaces": current,
+                "relationship": decision["relationship"], "statement": decision["statement"],
+                "migrated_witnesses": migrated, "pending_witnesses": pending,
+                "migration": "MIGRATED" if migrated and not pending else "PARTIAL" if migrated else "NOT_MIGRATED"})
+            point["effective_statement"], point["effective_decision"] = decision["statement"], decision["id"]
+
+
+def unmigrated_points(document: dict[str, Any]) -> list[str]:
+    """Points whose latest version still has witnesses describing the superseded rule."""
+    return [p["id"] for p in document["coverage_points"]
+            if p.get("statement_versions") and p["statement_versions"][-1]["migration"] != "MIGRATED"]
+
+
+def obligation_warnings(document: dict[str, Any], adr_id: str) -> list[str]:
+    """Said at finalize while the round can still be redone, never silently."""
+    return [f"OBLIGATION_NOT_MIGRATED: {p['id']} now states {p['effective_decision']}, but "
+            f"{p['statement_versions'][-1]['pending_witnesses'] or 'no witness'} still describe "
+            f"{p['statement_versions'][-1]['replaces']}; UPDATE them under the new decision, or cover the point "
+            "with a case that observes it, before crediting it as current coverage"
+            for p in document["coverage_points"]
+            if p.get("statement_versions") and p["statement_versions"][-1]["adr_run_id"] == adr_id
+            and p["statement_versions"][-1]["migration"] != "MIGRATED"]
 
 
 def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], analysis: dict[str, Any],
@@ -1136,7 +1189,7 @@ def finalize_adr(run_dir: Path, adr_id: str, *, check: bool = False) -> dict[str
     document, delta, before = _checked_effective(run_dir, adr_id, lineage, base, analysis, built, entries)
     if check:
         return {"adr_run_id": adr_id, "stage": "finalize", "valid": True, "recorded": False,
-                "warnings": dropped_claims(built)}
+                "warnings": dropped_claims(built) + obligation_warnings(document, adr_id)}
     lookups = read_json(round_dir / "lookups.json")["lookups"] if (round_dir / "lookups.json").is_file() else []
     metrics = round_metrics(base, document, analysis, built, entries, lookups, delta)
     write_json(round_dir / "effective-suite.json", document)
@@ -1155,7 +1208,7 @@ def finalize_adr(run_dir: Path, adr_id: str, *, check: bool = False) -> dict[str
     mark_current_adr(run_dir, adr_id, document)
     return {"adr_run_id": adr_id, "status": "FINALIZED", "effective_digest": document["effective_digest"],
             "outputs": outputs, "metrics": metrics, "live_azure_calls": 0, "azure_writes": 0,
-            "warnings": dropped_claims(built)}
+            "warnings": dropped_claims(built) + obligation_warnings(document, adr_id)}
 
 
 def _complete_pointer(run_dir: Path, adr_id: str) -> dict[str, Any]:
@@ -1213,6 +1266,7 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "effective_review_cases": sum(c["status"] == "NEEDS_REVIEW" for c in active),
         "effective_blocked_cases": sum(str(c["status"]).startswith("BLOCKED") for c in active),
         "effective_uncovered_points": sum(bool(p.get("uncovered")) for p in document["coverage_points"]),
+        "effective_unmigrated_points": len(unmigrated_points(document)),
     }
 
 

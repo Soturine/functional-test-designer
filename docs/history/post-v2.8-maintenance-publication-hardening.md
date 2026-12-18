@@ -1259,3 +1259,21 @@ Python 3.11: 120 OK across the ADR modules, `test_azure_effective` and `test_wor
 **Observed and not changed.** In the `saas-accounts` ADR fixture, the canonical Question Q-003 lists TC-012 in `related_test_cases`, while TC-012 does not list Q-003. The canonical stage writes that pair. A read-only two-way consistency report on the canonical suite is a candidate for PM-20 or DGF follow-up; it is not fixed silently here.
 
 **Next concrete step:** PM-15 (supersession of coverage obligations), PM-37, PM-38, then T09 and T04.
+
+### S.21 PM-15 versioned coverage obligations
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-15: typed version/supersession of coverage obligations | IMPLEMENTED (local) for ADR-created points · PARTIAL for canonical requirement points | `adr.supersede_obligations` runs in `build_effective`. An APPROVED CHANGES/SUPERSEDES decision whose `previous_authority.decisions` names a point's current decision appends to `statement_versions`: decision, replaced decision, relationship, wording, `migrated_witnesses` (active witnesses this round defined under the decision), `pending_witnesses`, and `migration` MIGRATED/PARTIAL/NOT_MIGRATED. It sets `effective_statement`/`effective_decision`; `statement` is never rewritten. Finalize (also `--check`) warns `OBLIGATION_NOT_MIGRATED`, and `effective_unmigrated_points` counts the points not credited. Canonical requirement points are not versioned automatically, since one requirement can hold several clauses and guessing which one changed would invent meaning. DF-17 `keeps_literals` still forces their stale wording to be rewritten or justified. An agent-declared mapping for them is the remaining part. |
+
+The fixture reproduced the defect. Before this change, CP-009 kept ADR-007's "keep seven days" wording as TC-013's current obligation after ADR-008 changed it to a fixed cutoff.
+
+`test_adr_obligations` (4 tests):
+- the real round keeps the old statement, sets the effective wording, and records MIGRATED with TC-013 and no warning;
+- PARTIAL and NOT_MIGRATED warn and are counted;
+- a SUPERSEDES chain follows `effective_decision`;
+- draft, ADDS_BEHAVIOR and unrelated decisions leave points byte-identical.
+
+Python 3.11: 138 OK across the ADR, Azure-effective, workflow and docs modules.
+
+**Next concrete step:** PM-37 (wrapped metadata rendering), PM-38 (variant-specific conditional oracles), then T09 and T04.
