@@ -1,6 +1,6 @@
 # HANDOFF — PR #8 post-v2.8 hardening
 
-**Session 5 (2026-12-18), ledger S.17–S.35.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` (954 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local:
+**Session 5 (2026-12-18), ledger S.17–S.36.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` (954 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local:
 
 | Front | Items |
 | --- | --- |
@@ -89,7 +89,7 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.35; last fully qualified commit `5b8e5ab`: 954 OK on 3.11 and 3.12, packs 6/6; the `3e288c2` matrix had one guard failure, fixed in S.30). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.36; last fully qualified commit `5b8e5ab`: 954 OK on 3.11 and 3.12, packs 6/6; the `3e288c2` matrix had one guard failure, fixed in S.30). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
 
 **Resume on another machine:**
 

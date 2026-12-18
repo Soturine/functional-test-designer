@@ -518,6 +518,8 @@ def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
     optional = {key: payload[key] for key in ("blocking_question_refs", "maintenance") if payload.get(key)}
     if setup_step_of(payload):  # opt-in --setup-step: runner step N is canonical step N - 1
         optional["runner_step_offset"] = 1
+    if cleanup_step_of(payload):  # and the last runner step is the declared cleanup, not a canonical step
+        optional["runner_trailing_steps"] = 1
     return {**optional,
         "schema": FTD_METADATA_VERSION, "export_key": export_key, "source_kind": payload.get("source_kind"),
         "status": payload.get("status"),
@@ -533,6 +535,41 @@ def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
 
 SETUP_STEP_EXPECTED = ("Every precondition holds and each test datum exists as described. If not, stop: the case "
                        "is blocked, not failed.")
+# runner wording of the setup and cleanup steps; English is the default and stays byte-identical
+RUNNER_LABELS = {
+    "en": {"before": "Before running: ", "data": "Test data: ", "variants": "Variants (PM-38): ",
+           "expected": SETUP_STEP_EXPECTED, "cleanup": "After running, restore the environment: ",
+           "cleaned": "The environment is restored as described and ready for the next execution. Record a cleanup "
+                      "problem separately; it does not change this case's verdict."},
+    "pt": {"before": "Antes de executar: ", "data": "Dados de teste: ", "variants": "Variantes (PM-38): ",
+           "expected": "Todas as pré-condições valem e cada dado de teste existe como descrito. Se não, pare: o caso "
+                       "está bloqueado, não reprovado.",
+           "cleanup": "Depois de executar, restaure o ambiente: ",
+           "cleaned": "O ambiente está restaurado como descrito e pronto para a próxima execução. Registre um "
+                      "problema de limpeza à parte; ele não muda o veredito deste caso."},
+    "es": {"before": "Antes de ejecutar: ", "data": "Datos de prueba: ", "variants": "Variantes (PM-38): ",
+           "expected": "Todas las precondiciones se cumplen y cada dato de prueba existe como se describe. Si no, "
+                       "deténgase: el caso está bloqueado, no fallido.",
+           "cleanup": "Después de ejecutar, restaure el entorno: ",
+           "cleaned": "El entorno está restaurado como se describe y listo para la siguiente ejecución. Registre un "
+                      "problema de limpieza aparte; no cambia el veredicto de este caso."},
+}
+
+
+def _runner_labels(payload: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    language = locale_language(payload.get("context_locale", "en"))
+    return language, RUNNER_LABELS.get(language, RUNNER_LABELS["en"])
+
+
+def cleanup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
+    """PM-32, with `--setup-step`: a last runner step with the case's declared cleanup, so the
+    tester who prepared the state also sees how to restore it. Only when cleanup is declared; it
+    is never invented, and the oracle steps before it keep their numbers."""
+    if not payload.get("setup_step") or not payload.get("cleanup"):
+        return None
+    _, labels = _runner_labels(payload)
+    return {"action": labels["cleanup"] + "; ".join(str(c) for c in payload["cleanup"]),
+            "expected_result": labels["cleaned"]}
 
 
 def setup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
@@ -540,19 +577,20 @@ def setup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
     definition of every fixture the steps name, because the runner does not show the description."""
     if not payload.get("setup_step"):
         return None
+    language, labels = _runner_labels(payload)
     preconditions = [str(p) for p in payload.get("preconditions") or []]
     data = [f"{row.get('name')}: {row.get('description')}"
-            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, "en"))
+            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, language))
             for row in payload.get("test_data") or []]
     questions = {q.get("id"): q.get("question") for q in payload.get("question_details") or []}
-    judged = [f"{v.get('kind')}: {v.get('description')} — {variant_oracle_text(v, 'en', questions)}"
+    judged = [f"{v.get('kind')}: {v.get('description')} — {variant_oracle_text(v, language, questions)}"
               for v in (payload.get("execution") or {}).get("variants", []) if v.get("oracle")]
     if not preconditions and not data and not judged:
         return None
-    parts = (["Before running: " + "; ".join(preconditions)] if preconditions else []) + \
-        (["Test data: " + "; ".join(data)] if data else []) + \
-        (["Variants (PM-38): " + "; ".join(judged)] if judged else [])
-    return {"action": " ".join(parts), "expected_result": SETUP_STEP_EXPECTED}
+    parts = ([labels["before"] + "; ".join(preconditions)] if preconditions else []) + \
+        ([labels["data"] + "; ".join(data)] if data else []) + \
+        ([labels["variants"] + "; ".join(judged)] if judged else [])
+    return {"action": " ".join(parts), "expected_result": labels["expected"]}
 
 
 def read_ftd_metadata(description: str) -> dict[str, Any] | None:
@@ -680,7 +718,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         "<h3>FTD metadata</h3><pre>" + FTD_METADATA_VERSION + " "
         + _html.escape(metadata_text(ftd_metadata(payload, export_key), payload)) + "</pre>",
     ])
-    runner_steps = ([setup_step_of(payload)] if setup_step_of(payload) else []) + list(payload.get("steps", []))
+    runner_steps = ([setup_step_of(payload)] if setup_step_of(payload) else []) + list(payload.get("steps", [])) \
+        + ([cleanup_step_of(payload)] if cleanup_step_of(payload) else [])
     steps = "".join(
         f'<step id="{n}" type="ValidateStep"><parameterizedString isformatted="true">{step_text_of(s["action"])}'
         f'</parameterizedString><parameterizedString isformatted="true">{step_text_of(s.get("expected_result") or "")}'

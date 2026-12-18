@@ -1731,3 +1731,19 @@ Guards (offline, docs, firewall) OK.
 3. SQLite only if entries reach a size where JSON lookup is measurably slow.
 
 **Next concrete step:** real-host controlled trials (owner authorization of 2026-12-18) with synthetic packs (S.36).
+
+### S.36 PM-32 runner cleanup step and localized runner steps; PM-17 status
+
+**PM-32 (manual execution experience).** The runner only shows Steps. With `--setup-step`:
+- Preparation (S.9) was already visible.
+- A case that declares `cleanup` now also gets a last runner step listing it, so whoever prepared the state sees how to restore it. A cleanup problem is recorded apart and does not change the verdict.
+- Cleanup is never invented: no declared cleanup means no step.
+- The oracle steps keep their numbers. `FTD_METADATA_V1` adds `runner_trailing_steps: 1`, next to `runner_step_offset: 1`, for executors.
+
+With `--localized-context`, the setup and cleanup steps follow the run's language (EN, PT, ES), and fixture details and variant oracles too. Before this they were always English; English text stays byte-identical. The mapper is the one Prepare, Apply and Verify share (PM-04), so read-back verification covers the new step.
+
+Control: a new `test_azure_publish` test exercises the shared mapper, the metadata, the absence of the step without cleanup, PT localization and unchanged English. Python 3.11: 124 OK across Azure publish, fixtures, variant oracles, reconciliation, wrapped metadata and ADR Azure; guards OK.
+
+Status: PM-32 is IMPLEMENTED (local, fake provider). A human runner pass is NOT_RUN and needs a reviewer.
+
+**PM-17** was already QUALIFIED locally in S.16 (`a0cbf05`), so S.9's PARTIAL row is superseded. Remaining partial PMs: PM-04, PM-12, PM-22, PM-23, PM-26, PM-28, PM-31 and PM-33.

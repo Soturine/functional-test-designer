@@ -317,7 +317,8 @@ class ApplyTests(PublisherTestCase):
         op = next(o for o in plan["operations"]["test_cases"] if o["payload"].get("test_data"))
         item = self.azure.items[self.work_item_of(op["export_key"])]
         rendered, _ = ado.parse_steps(item["fields"]["Microsoft.VSTS.TCM.Steps"])
-        self.assertEqual(len(op["payload"]["steps"]) + 1, len(rendered))
+        trailing = 1 if op["payload"].get("cleanup") else 0  # the declared cleanup closes the runner steps
+        self.assertEqual(len(op["payload"]["steps"]) + 1 + trailing, len(rendered))
         self.assertTrue(rendered[0][1].startswith("Before running: ") or rendered[0][1].startswith("Test data: "))
         for row in op["payload"]["test_data"]:
             self.assertIn(row["name"], rendered[0][1])
@@ -330,6 +331,30 @@ class ApplyTests(PublisherTestCase):
         self.assertEqual(0, json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"])
         self.prepare()  # switching it off is a visible, approval-gated update, never silent
         self.assertGreater(json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"], 0)
+
+    def test_the_setup_step_closes_with_the_declared_cleanup_and_follows_the_run_language(self) -> None:
+        """PM-32: preparation, action, observation and cleanup are all visible in the runner; the
+        cleanup step exists only when the case declares cleanup, and oracle steps keep their numbers.
+        The mapper is the one Prepare, Apply and Verify share (PM-04)."""
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        base = next(o for o in plan["operations"]["test_cases"] if o["payload"].get("test_data"))["payload"]
+        payload = {**base, "cleanup": ["Delete INVITATION_A.", "Free the seat of ACCOUNT_A."]}
+        fields = ado.work_item_fields(payload, "canonical:TC-X")
+        rendered, _ = ado.parse_steps(fields["Microsoft.VSTS.TCM.Steps"])
+        self.assertEqual(len(base["steps"]) + 2, len(rendered))
+        self.assertEqual("After running, restore the environment: Delete INVITATION_A.; Free the seat of ACCOUNT_A.",
+                         rendered[-1][1])
+        self.assertEqual(base["steps"][-1]["action"], rendered[-2][1])  # the oracle keeps its number
+        metadata = ado.read_ftd_metadata(fields["System.Description"])
+        self.assertEqual((1, 1), (metadata["runner_step_offset"], metadata["runner_trailing_steps"]))
+        plain = ado.read_ftd_metadata(ado.work_item_fields({**base, "cleanup": []}, "canonical:TC-X")["System.Description"])
+        self.assertNotIn("runner_trailing_steps", plain)
+        localized = {**payload, "context_locale": "pt-BR"}
+        self.assertTrue(ado.setup_step_of(localized)["expected_result"].startswith("Todas as pré-condições"))
+        self.assertTrue(ado.cleanup_step_of(localized)["action"].startswith("Depois de executar"))
+        self.assertIsNone(ado.cleanup_step_of({**payload, "setup_step": False}))
+        self.assertEqual(ado.SETUP_STEP_EXPECTED, ado.setup_step_of(payload)["expected_result"])  # English unchanged
 
     def work_item_of(self, key: str) -> int:
         state = json.loads((self.run.run_dir / "integration-state" / "azure-devops.json").read_text(encoding="utf-8"))
