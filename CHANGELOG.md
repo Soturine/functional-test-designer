@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 - release candidate (date set on the owner's approval)
 
-Post-v2.8.0 maintenance and publication hardening (PR #8). Tracked item by item in [docs/history/post-v2.8-maintenance-publication-hardening.md](docs/history/post-v2.8-maintenance-publication-hardening.md).
+Post-v2.8.0 maintenance and publication hardening (PR #8). Release notes: [docs/v2.9.0/release-notes.md](docs/v2.9.0/release-notes.md); migration: [docs/migrations/v2.9.0.md](docs/migrations/v2.9.0.md). Tracked item by item in [docs/history/post-v2.8-maintenance-publication-hardening.md](docs/history/post-v2.8-maintenance-publication-hardening.md).
 
 - **Generation profiles (front T, slice 1):** `--profile` / `--granularity` / `--modality` on `ftd-gen` and the same keys in the instructions file. `BALANCED` and `CONSOLIDATED` let the design agent write a consolidated Test Case directly, with one check per claim (own failure domain, expected result and step), so coverage, oracles and traceability stay per claim. The default output is unchanged (regression firewall). Azure publication of consolidated cases needs `--publish-consolidated` (fake-provider qualified, live NOT_RUN). An ADR update keeps a case's checks only where its claims are still exercised, and withdraws the consolidation when fewer than two remain.
 - **Execution selection (front T):** `handoff.py --execution-selection full|critical|smoke|impacted [--declaration]` writes a separate handoff with only the selected cases and an inventory of every excluded case and why. `critical` comes from the agent-authored priority, `impacted` from a finalized ADR round's history, `smoke` from the agent's declared membership. The full handoff and the canonical suite are unchanged.
