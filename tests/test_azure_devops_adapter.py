@@ -37,7 +37,6 @@ class FakeTransport:
 
 class AzureDevOpsAdapterTests(unittest.TestCase):
     def test_preview_is_idempotent_and_never_writes_without_approval(self) -> None:
-        payload = map_test_case(case())
         initial = build_preview([case()], {}, project="P", plan="Plan", suite="Suite")
         mapping = {"test_cases": {"TC-001": {
             "external_id": "100", "content_hash": initial["create"][0]["content_hash"],

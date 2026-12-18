@@ -3,7 +3,6 @@ nothing here reruns a benchmark, calls a model or contacts Azure."""
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 import unittest

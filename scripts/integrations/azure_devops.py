@@ -94,10 +94,6 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-RISK_SUITE_TAGS = (
-    "negative", "operator-error", "adversarial", "resilience", "fault-injection",
-    "recovery", "concurrency", "e2e", "cross-cutting", "security", "data-integrity",
-)
 
 
 def build_group_suite_mapping(groups: list[dict[str, Any]]) -> dict[str, Any]:
@@ -106,8 +102,7 @@ def build_group_suite_mapping(groups: list[dict[str, Any]]) -> dict[str, Any]:
     Each group is `{"suite": name, "suite_type": optional, "export_keys": [...]}`.
     One export key may belong to several groups without being cloned — this is the
     generic Azure-side placement mechanism `ftd-azure` uses for requirement-by-
-    requirement organization, and the same one `build_suite_mapping` below uses for
-    risk-tag static suites. Callers (e.g. azure_export.py) decide what a "group" means
+    requirement organization. Callers (e.g. azure_export.py) decide what a "group" means
     in their own domain; this function only owns the Azure suite-membership shape.
     """
     memberships: dict[str, list[dict[str, Any]]] = {}
@@ -124,54 +119,6 @@ def build_group_suite_mapping(groups: list[dict[str, Any]]) -> dict[str, Any]:
         "memberships": [{"local_id": key, "suites": suites} for key, suites in memberships.items()],
         "suite_members": {name: list(dict.fromkeys(keys)) for name, keys in suite_members.items()},
         "canonical_test_cases": len(memberships), "cloned_test_cases": 0,
-    }
-
-
-def build_suite_mapping(
-    cases: list[dict[str, Any]],
-    *,
-    requirement_suite: str,
-    risk_suites: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Place one canonical Test Case in several organizational views without cloning it.
-
-    Azure DevOps suites are folders over the same work item. A requirement-backed
-    case belongs to its requirement suite and may also appear in a risk-oriented
-    static suite; the semantic Test Case is never duplicated to achieve that.
-    """
-    risk_suites = risk_suites or {tag: f"Operational {tag}" for tag in RISK_SUITE_TAGS}
-    unsupported = sorted(set(risk_suites) - set(RISK_SUITE_TAGS))
-    if unsupported:
-        raise ValueError("Unsupported risk suite tags: " + ", ".join(unsupported))
-    suites: dict[str, list[str]] = {}
-    memberships: list[dict[str, Any]] = []
-    for case in cases:
-        local_id = str(case["id"])
-        tags = [str(value).strip().casefold() for value in case.get("tags", [])]
-        targets = []
-        if case.get("requirement_refs"):
-            targets.append({"suite": requirement_suite, "suite_type": "REQUIREMENT_BASED"})
-        for tag in RISK_SUITE_TAGS:
-            if tag in tags and tag in risk_suites:
-                targets.append({
-                    "suite": risk_suites[tag], "suite_type": "STATIC", "tag": tag,
-                })
-        if not targets:
-            targets.append({"suite": requirement_suite, "suite_type": "REQUIREMENT_BASED"})
-        for target in targets:
-            suites.setdefault(target["suite"], []).append(local_id)
-        memberships.append({
-            "local_id": local_id,
-            "requirement_refs": list(case.get("requirement_refs", [])),
-            "suites": targets,
-        })
-    return {
-        "requirement_suite": requirement_suite,
-        "memberships": memberships,
-        "suite_members": {name: sorted(dict.fromkeys(ids)) for name, ids in sorted(suites.items())},
-        "canonical_test_cases": len({item["local_id"] for item in memberships}),
-        "suite_placements": sum(len(item["suites"]) for item in memberships),
-        "cloned_test_cases": 0,
     }
 
 
@@ -234,22 +181,6 @@ def apply_preview(preview: dict[str, Any], transport: AzureTransport, *, approve
     results = [transport.create_test_case(item["payload"]) for item in preview["create"]]
     results.extend(transport.update_test_case(item["external_id"], item["payload"]) for item in preview["update"])
     return results
-
-
-def write_fallback_export(root: Path, preview: dict[str, Any]) -> list[Path]:
-    destination = root / "exports" / "azure-devops"
-    destination.mkdir(parents=True, exist_ok=True)
-    documents = {
-        "import-plan.json": {"target": preview["target"], "operation": "preview-only"},
-        "test-case-payloads.json": {"create": preview["create"], "update": preview["update"]},
-        "mapping-preview.json": preview,
-    }
-    paths = []
-    for name, document in documents.items():
-        path = destination / name
-        write_text_atomic(path, json.dumps(document, indent=2) + "\n")
-        paths.append(path)
-    return paths
 
 
 def _integration_state_path(run_dir: Path) -> Path:

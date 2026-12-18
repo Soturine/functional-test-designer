@@ -1878,3 +1878,47 @@ Not done:
 - other packs and locales;
 - Codex as the generating host. FTD's Codex path would need `codex exec` with workspace-write, and its own usage was limited by the owner's request;
 - human review.
+
+### S.41 Execution observations: two producer/consumer gaps reported by FTE PR #6; cleanup pass
+
+**Source.** The executor's PR #6 (`feat/v0.3.0-execution-integration`, `references/ftd-compatibility.md` observations 3-4, `docs/implementation-ledger.md` FTD29-11) qualified its use of the project context against FTD `d39ce14` and reported two gaps in `project_context.contribute`.
+
+**Reproduced on the current code before the fix** (script against a finalized `saas-accounts` run):
+1. An EVIDENCE observation whose statement holds `https://qa-user:s3cretpass@staging.example.test/...` was **accepted**: `SECRET` matched only `key: value` forms.
+2. A RESULT with no `result` at all ("runner exited 0") was **accepted**.
+3. A RESULT `PASS` with `verification_level: CLAIM_ONLY` was **accepted** as well.
+
+**Fix** (`scripts/project_context.py`):
+- **Credentials in URLs.** `URL_CREDENTIALS` (`scheme://user:secret@`) is checked over the whole observation, the same pattern the executor applies on its side. URLs without credentials and email addresses are still accepted (negative controls).
+- **RESULT needs a verification level.** A RESULT must carry `result.status` (the executor's vocabulary: PASS, FAIL, BLOCKED, ERROR, INCONCLUSIVE, ABORTED, MANUAL_REQUIRED, SKIPPED, NOT_RUN) and `result.verification_level` (ASSERTION_VERIFIED, RUNNER_ONLY, CLAIM_ONLY, NONE, UNVERIFIED). Any other kind that carries a `result` is checked against the same vocabularies.
+- **A declaration on its own is not proof.** A PASS or FAIL must be ASSERTION_VERIFIED **and** list `attempt_statuses`, the attempts that produced it. The attempts keep the runner's own words (`failed`, `passed`), so FTD refuses only a contradiction (a PASS ending in a failed attempt, a FAIL ending in a passed one) and maps nothing. Even an accepted verdict is stored with `result_standing`, which records who declared it, what FTD checked, and that FTD did not observe the execution itself. A verdict that is not ASSERTION_VERIFIED belongs to the executor as INCONCLUSIVE; FTD does not record it as a result.
+- **Unchanged:** an observation still never edits a requirement, rule or oracle (the context bytes are identical before and after), still binds to export key and definition digest, is still written once, and a DISCREPANCY still requires review. `ftd-execution-handoff/1` is untouched.
+
+**Qualification:**
+- `test_project_context`: 12/12, with two new tests:
+  - three credential-URL forms are refused, including one inside a nested `evidence.url`;
+  - every refusal reason for a RESULT is exercised;
+  - accepted: a verified PASS with `["FAIL","PASS"]`, a verified FAIL with the runner's `["failed"]`, and an INCONCLUSIVE/RUNNER_ONLY.
+- **Compatibility with the executor:** FTE's own round trip, `qualification/ftd-compat/observation_roundtrip.py` from PR #6 head `3db19e1`, was run against this FTD working tree. Its result is identical to the one PR #6 recorded against `d39ce14`:
+  - discrepancy, impediment and verified result were accepted, idempotent, with fields preserved;
+  - the ADR-bound observation was refused;
+  - the context was unchanged;
+  - `matches_expectation: true`.
+
+  The fix found one compatibility trap before it shipped: FTE sends runner-native attempt words (`failed`), which a strict equality with `FAIL` would have refused.
+- Contract updated in `references/execution-handoff.md` (Optional project context) and the CHANGELOG.
+
+**Cleanup pass** (owner's request: dead code, lost imports, duplication, unnecessary gates, intuitiveness). Tools: pyflakes and vulture in a separate lint venv; every candidate was confirmed with a repository-wide grep before removal.
+- **Removed dead code:**
+  - `integrations/azure_devops.build_suite_mapping` and its `RISK_SUITE_TAGS` (superseded by `build_group_suite_mapping`, no caller);
+  - `write_fallback_export` (no caller);
+  - `common.require` (no caller);
+  - unused imports in `azure_export`, `adr_render` and `handoff`, and in five tests and one fixture script;
+  - two dead test variables.
+- **Latent hazard removed:** loop variables named `text` shadowed the imported `common.text` function in `procedures.validate_procedures` and `challenge.segment_seed`. Neither function calls `text()` today, so there was no bug, but the variables were renamed.
+- **Kept on purpose:**
+  - vocabulary tuples flagged as unused (`STATES`, `ELIGIBILITY`, `READING_STATUSES`, ...): they document enums;
+  - the legacy `apply_preview` (it has tested approval semantics);
+  - the side-effect imports marked `noqa`.
+- **Gates:** none removed. The one that cost the real-host trials a detour, `--input-file` must be named `instructions.md`/`.txt`, is intentional: the name marks the file as guidance, never authority. Its message used to say only "rename your file". An agent will not rename a user's file, so in S.38 it copied the file outside the workspace. The message now offers the non-destructive option: an unchanged copy named `instructions.md` beside the original.
+- **SKILL.md:** not rewritten. It is calibrated by the activation tests, and the trials showed the agent finds profiles and `--derive-from` through the `/ftd-gen` entrypoint it loads. Repeating them in SKILL.md would only add context to every run.

@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import adr  # noqa: E402
 import adr_support as fx  # noqa: E402
 import handoff  # noqa: E402
 import project_context as pc  # noqa: E402
@@ -169,6 +168,55 @@ class ObservationTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(pc.ContextError, message):
                 pc.contribute(self.path, {**self.observation, **change})
         self.assertFalse((self.path.parent / "observations").exists())
+
+    def test_credentials_inside_a_url_are_refused_and_plain_urls_are_not(self) -> None:
+        for statement in ("Fetched https://qa-user:s3cretpass@staging.example.test/api/invites",
+                          "db at postgres://svc:hunter2hunter2@db.example.test:5432/app",
+                          "FTP://reader:pw12345@files.example.test/export.csv"):
+            with self.subTest(statement=statement), self.assertRaisesRegex(pc.ContextError, "credential"):
+                pc.contribute(self.path, {**self.observation, "kind": "EVIDENCE", "statement": statement})
+        with self.assertRaisesRegex(pc.ContextError, "credential"):  # anywhere in the observation, not only the statement
+            pc.contribute(self.path, {**self.observation, "kind": "EVIDENCE", "statement": "see link",
+                                      "evidence": {"url": "https://u:p4ssw0rd@ci.example.test/run/7"}})
+        self.assertFalse((self.path.parent / "observations").exists())
+        for statement in ("Fetched https://staging.example.test/api/invites?page=2 as invitee@example.test",
+                          "The page at http://localhost:8080/members listed 3 members"):
+            with self.subTest(statement=statement):
+                pc.contribute(self.path, {**self.observation, "kind": "EVIDENCE", "statement": statement})
+
+    def test_a_result_must_be_verified_and_show_the_attempts_behind_it(self) -> None:
+        verified = {"status": "PASS", "verification_level": "ASSERTION_VERIFIED", "attempt_statuses": ["FAIL", "PASS"]}
+        result = {**self.observation, "kind": "RESULT", "statement": "Assertions held on the second attempt."}
+        for row, message in ((None, "result row"),
+                             ({"status": "PASS"}, "verification_level"),
+                             ({"status": "PASS", "verification_level": "RUNNER_ONLY",
+                               "attempt_statuses": ["PASS"]}, "must be ASSERTION_VERIFIED"),
+                             ({"status": "FAIL", "verification_level": "CLAIM_ONLY",
+                               "attempt_statuses": ["FAIL"]}, "must be ASSERTION_VERIFIED"),
+                             ({"status": "PASS", "verification_level": "ASSERTION_VERIFIED"}, "a verification level alone"),
+                             ({**verified, "attempt_statuses": ["PASS", "FAIL"]}, "cannot end in a 'FAIL'"),
+                             ({**verified, "status": "FAIL", "attempt_statuses": ["failed", "passed"]},
+                              "cannot end in a 'passed'"),
+                             ({**verified, "status": "GREEN"}, "result.status must be")):
+            with self.subTest(message=message), self.assertRaisesRegex(pc.ContextError, message):
+                pc.contribute(self.path, {**result, **({"result": row} if row is not None else {})})
+        with self.assertRaisesRegex(pc.ContextError, "verification_level must be"):
+            pc.contribute(self.path, {**self.observation, "kind": "EVIDENCE", "statement": "x",
+                                      "result": {"status": "PASS", "verification_level": "TRUST_ME"}})
+        self.assertFalse((self.path.parent / "observations").exists())
+
+        before = self.path.read_bytes()
+        record = json.loads(pc.contribute(self.path, {**result, "result": verified}).read_text(encoding="utf-8"))
+        self.assertEqual("EXECUTION_OBSERVATION", record["authority"])
+        self.assertIn("not_observed_by_ftd", record["result_standing"])  # FTD records a declaration, not proof
+        self.assertEqual("synthetic-executor", record["result_standing"]["declared_by"])
+        self.assertEqual(before, self.path.read_bytes())  # a result never edits approved knowledge
+        # attempts keep the runner's own words, as FTE sends them
+        pc.contribute(self.path, {**result, "statement": "Verified failure on the oracle step.",
+                                  "result": {**verified, "status": "FAIL", "attempt_statuses": ["failed"]}})
+        # a weaker level is fine when the result does not claim a verdict
+        pc.contribute(self.path, {**result, "statement": "Runner green, assertions not verified.",
+                                  "result": {"status": "INCONCLUSIVE", "verification_level": "RUNNER_ONLY"}})
 
     def test_the_handoff_contract_is_unchanged(self) -> None:
         package = handoff.build_handoff(self.run.run_dir)

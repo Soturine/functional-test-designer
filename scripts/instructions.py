@@ -77,7 +77,8 @@ def resolve_input_file(explicit: str | Path | None, *, workspace: Path, skill_ro
         if path.name.casefold() not in INPUT_NAMES:
             raise InstructionsError(
                 f"--input-file must point to a file named {names} (or a directory containing one); "
-                f"got {path.name!r}. Rename your guidance file to instructions.md or instructions.txt."
+                f"got {path.name!r}. Ask the user to rename it, or, without touching their file, pass an unchanged "
+                "copy named instructions.md placed beside it (the name marks the file as guidance, never authority)."
             )
         if not path.is_file():
             raise InstructionsError(f"input file not found: {path}")

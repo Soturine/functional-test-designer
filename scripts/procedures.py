@@ -551,9 +551,9 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                 errors.append(
                     f"{label} step {number} expected result names nothing specific ({expected!r}); say which "
                     "state, message, record, counter or outcome becomes observable")
-            for part, text in (("action", action), ("expected result", expected)):
-                if malformed_prose(text):
-                    errors.append(f"{label} step {number} {part} is truncated or unbalanced: {text[-60:]!r}")
+            for part, prose in (("action", action), ("expected result", expected)):
+                if malformed_prose(prose):
+                    errors.append(f"{label} step {number} {part} is truncated or unbalanced: {prose[-60:]!r}")
             if expected and ACTION_ECHO.search(expected):
                 errors.append(
                     f"{label} step {number} expected result only says the action happened; state what becomes "

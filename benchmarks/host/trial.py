@@ -166,7 +166,7 @@ def workspace(pack: dict[str, Any], root: Path) -> Path:
 
 
 def prompt(variant: str, locale: str | None, extra: str = "") -> str:
-    return (f"/ftd:gen --input-file ./instructions.md --output json,md --output-dir ./ftd-output"
+    return ("/ftd:gen --input-file ./instructions.md --output json,md --output-dir ./ftd-output"
             + (f" --locale {locale}" if locale else "") + (f" {extra}" if extra else "") + "\n\n"
             "This is an unattended benchmark run: never stop to ask the user anything. When FTD would ask, record "
             "the Question in the suite as FTD's rules say and continue. Run the FTD scripts with `python` from "

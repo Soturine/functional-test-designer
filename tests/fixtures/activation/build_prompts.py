@@ -1,7 +1,7 @@
 # Builds the blind skill-selection prompts of docs/v2.7.0/activation.md.
 # Usage (from this folder): python build_prompts.py <SKILL.md> [new] [selection-set.md|holdout-set.md] [prefix]
 # `new` reads new_description.txt (the candidate description) as a second variant.
-import json, random, sys, re
+import random, sys, re
 old = re.search(r"^description: (.*)$", open(sys.argv[1], encoding="utf-8").read(), re.M).group(1)
 new = open("new_description.txt", encoding="utf-8").read().strip() if len(sys.argv) > 2 else None
 others = {

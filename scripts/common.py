@@ -370,11 +370,6 @@ def jaccard(left: Any, right: Any) -> float:
     return len(a & b) / len(a | b)
 
 
-def require(condition: bool, errors: list[str], message: str) -> None:
-    if not condition:
-        errors.append(message)
-
-
 class StageError(ValueError):
     """A stage payload violates a framework invariant; the message lists every problem."""
 

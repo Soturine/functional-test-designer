@@ -102,7 +102,7 @@ def table() -> dict[str, Any]:
             "instructions": "Generation profile: " + json.dumps(requested, ensure_ascii=False) if requested else "",
         }
     return {"axes": list(profiles.AXES), "entries": entries, "rules": rules,
-            "selections": {mode: f"python scripts/handoff.py --run <run>"
+            "selections": {mode: "python scripts/handoff.py --run <run>"
                                  + ("" if mode == "full" else f" --execution-selection {mode}")
                            for mode in execution_selection.MODES}}
 

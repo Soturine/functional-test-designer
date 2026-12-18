@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import adr  # noqa: E402
 import adr_azure  # noqa: E402
 import adr_cases  # noqa: E402
-from adr_support import ADR_FILE, AdrRun, analysis, procedures, reviews, write_corpus  # noqa: E402
+from adr_support import AdrRun, analysis, procedures, reviews, write_corpus  # noqa: E402
 from common import StageError  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
 

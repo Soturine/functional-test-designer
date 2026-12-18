@@ -32,8 +32,7 @@ from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS, state_contract
 import pipeline
 from integrations import azure_manual_import as manual
 from integrations.azure_devops import (
-    build_group_suite_mapping, build_preview, load_integration_state, persist_integration_state,
-    write_fallback_export,
+    build_group_suite_mapping, build_preview, load_integration_state,
 )
 
 UNASSIGNED = "Unassigned"

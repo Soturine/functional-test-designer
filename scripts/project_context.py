@@ -26,8 +26,15 @@ deterministic, needs no dependency, and is optional: nothing in generation reads
 
 Contributions from an executor (FTE) are separate files under `<context>/observations/`. Each is
 bound to a case's export key and definition digest, written once by content digest (no
-overwrite), and refused if it carries credential-like text. An observation that disagrees with an
-oracle is a DISCREPANCY to review: it never edits a requirement, rule or oracle.
+overwrite), and refused if it carries credential-like text (including credentials inside a URL).
+An observation that disagrees with an oracle is a DISCREPANCY to review: it never edits a
+requirement, rule or oracle.
+
+A RESULT carries `result.status` and `result.verification_level`. A PASS or FAIL must be
+ASSERTION_VERIFIED and must show the attempts that produced it (`attempt_statuses`, in the
+runner's own words; a PASS cannot end in a failed attempt, nor a FAIL in a passed one). Anything
+weaker is INCONCLUSIVE on the executor's side, never a result here. Even then the level is the executor's declaration: FTD did not watch the execution,
+so the record says what FTD checked and that the execution itself was not observed.
 
     python scripts/project_context.py build --run <run> [--adr <adr-id>] [--project <id>] [--output <dir>]
     python scripts/project_context.py check --context <file> --workspace <dir>
@@ -71,6 +78,13 @@ INSTRUCTION_LIKE = re.compile(
     r"(?i)\b(?:ignore|disregard|forget)\b.{0,40}\b(?:previous|prior|above|all)\b.{0,20}\b(?:instructions?|rules?)\b"
     r"|\bignore (?:as|todas as) instru[cç][oõ]es\b|\bignora (?:las|todas las) instrucciones\b"
     r"|\b(?:system prompt|you are now|as an ai)\b|\bmark (?:every|all) tests? as passed\b")
+# The result vocabulary of ftd-execution-observation/1, shared with the executor (FTE)
+RESULT_STATUSES = ("PASS", "FAIL", "BLOCKED", "ERROR", "INCONCLUSIVE", "ABORTED", "MANUAL_REQUIRED", "SKIPPED",
+                   "NOT_RUN")
+VERIFICATION_LEVELS = ("ASSERTION_VERIFIED", "RUNNER_ONLY", "CLAIM_ONLY", "NONE", "UNVERIFIED")
+VERDICTS = ("PASS", "FAIL")
+PASSED_ATTEMPT = {"pass", "passed"}
+URL_CREDENTIALS = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@", re.I)
 SECRET = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*\S{6,}"
                     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b")
 
@@ -290,20 +304,64 @@ def contribute(context_path: Path, observation: dict[str, Any]) -> Path:
         errors.append("statement is required")
     if not observation.get("observed_by"):
         errors.append("observed_by names the executor that observed it")
-    if SECRET.search(json.dumps(observation, ensure_ascii=False)):
+    flat = json.dumps(observation, ensure_ascii=False)
+    if SECRET.search(flat) or URL_CREDENTIALS.search(flat):
         errors.append("the observation looks like it carries a credential; remove it before recording")
+    errors += _result_problems(observation)
     if errors:
         raise ContextError("; ".join(errors))
     record = {**observation, "authority": "EXECUTION_OBSERVATION",
               "requires_review": observation["kind"] == "DISCREPANCY",
               "effect": "none: an observation never edits a requirement, rule or oracle; a DISCREPANCY goes to "
                         "review (an ADR round or a new run)"}
+    if observation["kind"] == "RESULT":
+        record["result_standing"] = {
+            "declared_by": observation["observed_by"],
+            "checked_by_ftd": ["status and verification level vocabulary",
+                               "a PASS or FAIL is ASSERTION_VERIFIED with an attempt trace consistent with it"],
+            "not_observed_by_ftd": "the execution itself: the verification level is the executor's declaration"}
     digest = stable_digest(record)
     path = Path(context_path).parent / "observations" / f"{Path(context_path).stem}--{digest[:16]}.json"
     if path.is_file() and read_json(path) != record:
         raise ContextError(f"{path.name} already holds a different observation")
     write_json(path, record)
     return path
+
+
+def _result_problems(observation: dict[str, Any]) -> list[str]:
+    """A RESULT must say how it was verified, and a verdict must show the attempts behind it: a level
+    on its own is a declaration, not evidence of an execution."""
+    result = observation.get("result")
+    if observation.get("kind") != "RESULT":
+        if result is None:
+            return []
+        if not isinstance(result, dict):
+            return ["result must be an object"]
+        problems = []
+        if result.get("status") not in (None, *RESULT_STATUSES):
+            problems.append(f"result.status must be one of {RESULT_STATUSES}")
+        if result.get("verification_level") not in (None, *VERIFICATION_LEVELS):
+            problems.append(f"result.verification_level must be one of {VERIFICATION_LEVELS}")
+        return problems
+    if not isinstance(result, dict):
+        return ["a RESULT carries the executor's result row: result.status and result.verification_level"]
+    status, level = result.get("status"), result.get("verification_level")
+    problems = []
+    if status not in RESULT_STATUSES:
+        problems.append(f"result.status must be one of {RESULT_STATUSES}")
+    if level not in VERIFICATION_LEVELS:
+        problems.append(f"a RESULT needs result.verification_level, one of {VERIFICATION_LEVELS}")
+    if status in VERDICTS:
+        if level != "ASSERTION_VERIFIED":
+            problems.append(f"a {status} must be ASSERTION_VERIFIED; a runner exit code or a claim is INCONCLUSIVE")
+        attempts = result.get("attempt_statuses")
+        if not isinstance(attempts, list) or not attempts:
+            problems.append(f"a {status} needs result.attempt_statuses, the attempts that produced it: a "
+                            "verification level alone does not show an execution")
+        elif (str(attempts[-1]).strip().lower() in PASSED_ATTEMPT) != (status == "PASS"):
+            # attempts keep the runner's own words (`passed`, `failed`, `timedOut`): only a contradiction is refused
+            problems.append(f"a {status} cannot end in a {attempts[-1]!r} attempt")
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:

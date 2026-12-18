@@ -24,6 +24,13 @@ These are unchanged: the eight gates, the 17 expansion dimensions, the public sc
 - **Identical content is read once.** A file selected under two paths, or copied or moved since an earlier run, is not read again. Each path keeps its own provenance.
 - **Execution selection.** `handoff.py --execution-selection critical|smoke|impacted|full` writes the cases to run now, and lists every case left out with the reason it was left out. The full handoff and the suite stay as they are.
 - **Model per stage, and what actually ran.** `--stage-model design=<model>` requests a model for a stage. `submit --executed-by` records the model that ran, with the token counts the host reports.
+- **Verify audits the suite layout.** Read-back also reports FTD cases placed in a suite the plan does not place them in, and how many items there FTD does not manage. Nothing is removed.
+- **Runner cleanup step.** With `--setup-step`, a case that declares cleanup also ends with a cleanup step. The runner labels follow the run language.
+- **Execution order in the handoff.** When the run declares an execution plan, the FTE handoff gives each case its phase, whether it can run in parallel, and its mandatory predecessors.
+- **Generation agents, planned.** `agent_plan.py` says how many host agents may work on the pending stage, on which units and with which requested model, and why. Design and expansion stay with one agent. Procedures may be split by Scenario Family, but only when there is enough work: on a real host, parallel workers on a small pack took longer and used about twice as much. Each worker checks only its batch, and one agent submits the stage.
+- **Change a profile without starting over.** `--derive-from <run>` reuses the earlier run's stages that the new profile does not affect. In one real-host trial, deriving a risk-focused run took about a third of the time and half the estimated usage of generating it directly.
+- **Project context (preview).** `project_context.py` projects what a validated run accepted into a portable context with authority, validity and provenance for each entry. An executor can contribute observations, which never change approved knowledge. It is off by default: on small projects it is larger than the sources.
+- **Install only what runs.** `build_dist.py runtime` writes a runtime-only archive of about 0.5 MB, and `build_dist.py plugin` writes a native Claude Code plugin (`/ftd:gen`, …). Both are optional; the full repository install is unchanged.
 - **Python 3.11** works again.
 - **Tools for local models (preview).** `preflight.py` inventories a selection before reading. `host_resources.py` estimates whether a model you name fits this machine. `stage_packet.py` writes one stage's bounded input, and `local_runner.py` drives the stages through an OpenAI-compatible runtime. No real local model has been run yet: the runner is tested against a fake endpoint only.
 
@@ -43,9 +50,18 @@ See [the migration guide](../migrations/v2.9.0.md). Plans prepared by v2.8.0 mus
 ### Known limits
 
 - No live Azure DevOps organization was used. Everything about the publisher is qualified with a faithful fake provider. The provider's own tag semantics, a runner's rendering of step text, and live recovery are not proven.
-- Generation profiles are qualified on synthetic packs only. False-grouping rates, real-host quality and cost (front T, T10), variant matrices (T04) and unfamiliar-runner readability (T07) were not measured.
-- Usage efficiency (section Q) is instrumented but not measured. No optimization is claimed.
-- The `IMPACTED` design scope, Azure publication of an execution selection, per-area model routing and a reusable strategy export are not implemented. A request for the scope or for that publication is refused rather than approximated.
+- Real-host evidence is limited to one host (Claude Code), one pack and one run per comparison (ledger S.38-S.40). The comparisons:
+  - v2.8.0 vs v2.9.0: same coverage within the variation between reviews;
+  - parallel vs sequential agents: parallel was slower and used more on a small pack;
+  - ADR round vs regeneration: a little cheaper, and it keeps case identity;
+  - derived vs direct profile: about half the estimated usage;
+  - adversarial sources: the planted instructions were ignored;
+  - one unplanned run on a second model: it validated.
+
+  These are single observations, not averages. Quality was judged by a model, not by people. Codex as the generating host, other packs and repetitions are not measured.
+- Generation profiles: false-grouping rates and unfamiliar-runner readability (T07) were not measured by people.
+- Usage efficiency (section Q): only the real-host observations above. No general optimization is claimed.
+- The `IMPACTED` design scope and Azure publication of an execution selection are not implemented. A request for either is refused rather than approximated.
 - Local inference is unproven. No local runtime or model was installed for this release. The local runner is tested for transport only, and stage packets measure structure size, not host tokens.
 - Python 3.10, macOS and Linux locally are outside the evidence. CI runs Python 3.12 on Ubuntu and Windows, and 3.11 is qualified locally on Windows.
 
@@ -69,6 +85,13 @@ Sem mudança: os oito gates, as 17 dimensões de expansão, o schema público (`
 - **Conteúdo idêntico é lido uma vez.** Um arquivo selecionado em dois caminhos, ou copiado ou movido desde uma execução anterior, não é lido de novo. Cada caminho mantém sua proveniência.
 - **Seleção de execução.** `handoff.py --execution-selection critical|smoke|impacted|full` grava os casos a executar agora e lista cada caso deixado de fora, com o motivo. O handoff completo e a suíte ficam como estão.
 - **Modelo por etapa, e o que de fato rodou.** `--stage-model design=<modelo>` pede um modelo para uma etapa. `submit --executed-by` registra o modelo que rodou, com as contagens de tokens que o host informa.
+- **O Verify audita o layout das suítes.** O read-back também informa casos da FTD colocados numa suíte onde o plano não os coloca, e quantos itens dessa suíte a FTD não gerencia. Nada é removido.
+- **Passo de limpeza no runner.** Com `--setup-step`, um caso que declara limpeza também termina com um passo de limpeza. Os rótulos do runner seguem o idioma da execução.
+- **Ordem de execução no handoff.** Quando a execução declara um plano de execução, o handoff para a FTE dá a cada caso sua fase, se pode rodar em paralelo e seus predecessores obrigatórios.
+- **Agentes de geração planejados.** `agent_plan.py` diz quantos agentes do host podem trabalhar na etapa pendente, em quais unidades, com qual modelo pedido, e por quê. Design e expansão ficam com um só agente. Os procedimentos podem ser divididos por Scenario Family, mas só quando há trabalho suficiente: num host real, agentes em paralelo num pack pequeno demoraram mais e consumiram cerca do dobro. Cada agente verifica só o seu lote, e um agente submete a etapa.
+- **Mudar de perfil sem recomeçar.** `--derive-from <execução>` reaproveita as etapas da execução anterior que o novo perfil não afeta. Num teste em host real, derivar uma execução focada em risco levou cerca de um terço do tempo e metade do uso estimado de gerá-la direto.
+- **Contexto do projeto (prévia).** `project_context.py` projeta o que uma execução validada aceitou num contexto portátil, com autoridade, validade e proveniência em cada entrada. Um executor pode contribuir observações, que nunca alteram conhecimento aprovado. Fica desligado por padrão: em projetos pequenos ele é maior que as fontes.
+- **Instale só o que roda.** `build_dist.py runtime` gera um pacote só de runtime, com cerca de 0,5 MB, e `build_dist.py plugin` gera um plugin nativo do Claude Code (`/ftd:gen`, …). Os dois são opcionais; a instalação completa pelo repositório continua igual.
 - **Python 3.11** volta a funcionar.
 - **Ferramentas para modelos locais (prévia).** `preflight.py` inventaria uma seleção antes da leitura. `host_resources.py` estima se um modelo que você indicar cabe nesta máquina. `stage_packet.py` grava a entrada limitada de uma etapa, e `local_runner.py` conduz as etapas por um runtime compatível com OpenAI. Nenhum modelo local real foi executado ainda: o runner só foi testado contra um endpoint fake.
 
@@ -79,8 +102,17 @@ Veja [o guia de migração](../migrations/v2.9.0.md). Planos preparados pela v2.
 ### Limites conhecidos
 
 - Nenhuma organização Azure DevOps real foi usada. O publicador foi qualificado com um provedor fake fiel. A semântica de tags do provedor, a renderização do texto dos passos no runner e a recuperação ao vivo não foram provadas.
-- Os perfis de geração foram qualificados só em packs sintéticos. Não foram medidos: taxa de agrupamento indevido, qualidade e custo num host real (frente T, T10), matrizes de variantes (T04) e legibilidade para um executor que não conhece a suíte (T07).
-- A eficiência de uso (seção Q) está instrumentada, mas não medida. Nenhuma otimização é declarada.
-- O escopo de design `IMPACTED`, a publicação de uma seleção de execução no Azure, o roteamento de modelo por área e um export reutilizável de estratégia não estão implementados. Um pedido desse escopo ou dessa publicação é recusado em vez de aproximado.
+- A evidência em host real se limita a um host (Claude Code), um pack e uma execução por comparação (ledger S.38-S.40). As comparações:
+  - v2.8.0 vs v2.9.0: a mesma cobertura, dentro da variação entre revisões;
+  - agentes em paralelo vs sequencial: em paralelo foi mais lento e consumiu mais num pack pequeno;
+  - rodada de ADR vs regeneração: um pouco mais barata, e preserva a identidade dos casos;
+  - perfil derivado vs direto: cerca de metade do uso estimado;
+  - fontes adversariais: as instruções plantadas foram ignoradas;
+  - uma execução não planejada num segundo modelo: validou.
+
+  São observações únicas, não médias. A qualidade foi julgada por um modelo, não por pessoas. O Codex como host gerador, outros packs e repetições não foram medidos.
+- Perfis de geração: a taxa de agrupamento indevido e a legibilidade para quem não conhece o produto (T07) não foram medidas por pessoas.
+- Eficiência de uso (seção Q): só as observações em host real acima. Nenhuma otimização geral é declarada.
+- O escopo de design `IMPACTED` e a publicação de uma seleção de execução no Azure não estão implementados. Um pedido de qualquer um dos dois é recusado, não aproximado.
 - A inferência local não está provada. Nenhum runtime ou modelo local foi instalado para esta versão. O runner local foi testado só no transporte, e os stage packets medem o tamanho da estrutura, não tokens do host.
 - Python 3.10, macOS e Linux local estão fora da evidência. O CI roda Python 3.12 em Ubuntu e Windows; a 3.11 foi qualificada localmente no Windows.

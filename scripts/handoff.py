@@ -30,7 +30,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import adr  # noqa: E402
 import execution_selection  # noqa: E402
-from common import artifact_root_of, provenance, read_json, stable_digest, variant_rows_by_case, write_json  # noqa: E402
+from common import artifact_root_of, provenance, stable_digest, variant_rows_by_case, write_json  # noqa: E402
 
 HANDOFF_SCHEMA = "ftd-execution-handoff/1"
 ELIGIBILITY = ("ELIGIBLE", "EXPLORATORY_ONLY", "REVIEW_REQUIRED", "BLOCKED")

@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, fixture_details, read_json, step_data_label, step_fixtures, write_json
+from common import artifact_root_of, file_digest, fixture_details, step_data_label, step_fixtures, write_json
 
 LABELS = {
     "en": {

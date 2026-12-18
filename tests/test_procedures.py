@@ -290,7 +290,6 @@ class UbiquitousProcedureTests(unittest.TestCase):
                                                   "detail": "the evidence names no locator for the invite form"}]
         run = self.reach_procedures(unknown_selector)
         run.submit("procedures")
-        pipeline_result = run.submit  # noqa: F841 - procedures accepted; finalize to read the case
         import pipeline
         pipeline.finalize_run(run.run_dir, ["JSON"])
         case = run.output("test-cases/TC-001.json")
