@@ -41,7 +41,9 @@ class EffectivePublicationTests(unittest.TestCase):
         (cls.fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
         cls.fixture.round(fx.round2_analysis(), fx.round2_procedures())
         (cls.fixture.corpus / fx.ROUND3_FILE).write_text(fx.ROUND3_TEXT, encoding="utf-8")
-        cls.last = cls.fixture.round(fx.round3_analysis(), fx.round3_procedures())["adr_run_id"]
+        procedures = fx.round3_procedures()
+        procedures["procedures"][0]["notes"] = ["Keep the invitation page open while recording the result."]
+        cls.last = cls.fixture.round(fx.round3_analysis(), procedures)["adr_run_id"]
         cls.document = adr.load_effective(cls.fixture.run_dir, cls.last)
 
     @classmethod
@@ -101,6 +103,23 @@ class EffectivePublicationTests(unittest.TestCase):
         self.publish("grouped")
         self.assertGreater(self.azure.calls.count("create_suite"), 0)
         self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+
+    def test_procedure_notes_plan_round_trips_for_delta_and_effective(self) -> None:
+        for selection in ("delta", "effective"):
+            with self.subTest(selection=selection):
+                self.prepare_result = workflow.dispatch(
+                    "ftd-azure-publish", phase="prepare", run_dir=str(self.fixture.run_dir), remote=self.azure,
+                    adr=self.last, selection=selection, layout="root-only", procedure_notes=True, **TARGET)
+                plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+                self.assertTrue(plan["source"]["options"]["procedure_notes"])
+                self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+                self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+                mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+                wid = int(mapping["adr:TC-015"]["external_id"])
+                self.assertIn("<li>Keep the invitation page open while recording the result.</li>",
+                              self.azure.items[wid]["fields"]["System.Description"])
+                repeated = self.prepare(selection=selection, procedure_notes=True)
+                self.assertEqual(0, repeated["summary"]["update_test_cases"])
 
     def test_effective_publication_adds_current_context_to_existing_items(self) -> None:
         self.publish()

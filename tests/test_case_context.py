@@ -6,23 +6,30 @@ so every published representation and synchronization hash stays as it was."""
 from __future__ import annotations
 
 import json
+import io
 import sys
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import azure_export as az  # noqa: E402
+import workflow  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
-from support import PackRun  # noqa: E402
+from integrations.azure_manual_import import case_rows, import_options  # noqa: E402
+from support import PackRun, procedure  # noqa: E402
+
+
+PROCEDURE_NOTE = "Observe the <status> panel & record the displayed time."
 
 
 class CaseContextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.pack = PackRun("saas-accounts")
+        cls.pack = PackRun("saas-accounts", lambda data: procedure(data, "T2").update(notes=[PROCEDURE_NOTE]))
         cls.pack.finalize(("JSON",))
 
     @classmethod
@@ -42,6 +49,23 @@ class CaseContextTests(unittest.TestCase):
         text = self.description(preview, "TC-002")
         self.assertNotIn("What is missing before execution", text)
         self.assertNotIn("<h3>Priority</h3>", text)
+
+    def test_procedure_notes_are_opt_in_escaped_and_separate_from_readiness(self) -> None:
+        before = self.description(self.preview(case_context=True), "TC-002")
+        self.assertNotIn("Procedure notes", before)
+        after = self.description(self.preview(case_context=True, procedure_notes=True), "TC-002")
+        section = ("<h3>Procedure notes (context, not evidence of execution)</h3><ul>"
+                   "<li>Observe the &lt;status&gt; panel &amp; record the displayed time.</li></ul>")
+        self.assertIn(section, after)
+        self.assertEqual(before, after.replace(section, ""))
+        self.assertNotIn("Procedure notes", self.description(self.preview(procedure_notes=True), "TC-001"))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, workflow.main(["azure", "--run", str(self.pack.run_dir), "--procedure-notes"]))
+        package = self.pack.output("azure/azure-export-package.json")
+        case = next(record for record in package["test_cases"] if record["local_id"] == "TC-002")
+        self.assertEqual([PROCEDURE_NOTE], case["procedure_notes"])
+        row = case_rows(case, None, import_options(area_path="Project"))[0]
+        self.assertIn(section, row["Description"])
 
     def test_a_case_says_what_is_missing_and_why_it_has_its_priority(self) -> None:
         case = self.pack.output("test-cases/TC-002.json")

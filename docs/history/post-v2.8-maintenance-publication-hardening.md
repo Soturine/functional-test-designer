@@ -1109,3 +1109,14 @@ Resumed at `2f6e7e2` (equal to the remote; CI pass), on the owner's continuation
 6. then a full matrix on 3.11 and 3.12 and a refreshed RC at the next significant milestone.
 
 Owner decisions and blockers are unchanged from S.9.
+
+### S.12 Continuation checkpoint — procedure notes and Azure presentation
+
+Resumed on the existing PR #8 branch at `fe1ecf2`, matching the live draft PR against `develop` (`788f444`). GitHub Actions run `50298297114` succeeded at that HEAD. The interrupted PM-14 work was present in `scripts/azure_export.py` and `scripts/integrations/azure_devops.py`. The supplied session log matched the working diff. Personal `.claude/skills/` was outside the checkpoint.
+
+| Item | Status | Evidence and remaining criteria |
+| --- | --- | --- |
+| PM-14 procedure notes | QUALIFIED (local slice) / PARTIAL (overall) | Optional `procedure_notes` in the canonical package, preview and manual CSV; finalized ADR delta/effective selections bind the option in the publication plan. The renderer keeps notes in their own description section and escapes HTML. Existing readiness notes use the existing case-context path. Export options share one canonical read. 25 tests passed on Windows/Python 3.12 (`test_case_context`, `test_azure_effective`, `test_title_reason`), including simulated Apply/Verify and no-op reprepare. Live rendering and a human runner walkthrough are NOT_RUN. |
+| PM-35 title reason | PARTIAL at `fe1ecf2` | The existing tests cover opt-in, precedence, identity conventions and length. The remaining criterion is localization of the reason; the current implementation emits English. |
+
+Last fully qualified checkpoint: `28a77c3`. The complete Python matrix, domain packs and live Azure were not part of this slice. Next: localize the PM-35 suffix, then calibrate PM-22 and advance PM-33/T04. Continue Q/R scale and reuse qualification alongside these local slices. Other S.9–S.11 dispositions remain in force.

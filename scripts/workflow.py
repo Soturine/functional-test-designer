@@ -327,12 +327,14 @@ def dispatch(intent: str, **request: Any) -> Any:
             selection = request.get("selection") or "delta"
             case_context = bool(request.get("case_context"))
             question_details = bool(request.get("question_details"))
-            if not adr_id and (selection != "delta" or case_context or question_details):
+            procedure_notes = bool(request.get("procedure_notes"))
+            if not adr_id and (selection != "delta" or case_context or question_details or procedure_notes):
                 raise ValueError("effective selection and publication context flags require a finalized ADR")
             remote = request.get("remote") or azure_publish.remote_for(str(target["organization"] or ""), request.get("auth", ""))
             return azure_publish.prepare(_run_dir(request), target, remote, adr=adr_id, review=request.get("review"),
                                          selection=selection, layout=request.get("layout") or "grouped",
-                                         case_context=case_context, question_details=question_details)
+                                         case_context=case_context, question_details=question_details,
+                                         procedure_notes=procedure_notes)
         if phase in {"apply", "verify"}:
             path = Path(request["plan_file"])
             plan = read_json(path)
@@ -347,7 +349,7 @@ def dispatch(intent: str, **request: Any) -> Any:
         requirement_mapping=request.get("requirement_mapping"),
         target={key: request.get(key) for key in ("project", "plan", "suite")},
         manual_import=request.get("manual_import"), question_details=bool(request.get("question_details")),
-        case_context=bool(request.get("case_context")),
+        case_context=bool(request.get("case_context")), procedure_notes=bool(request.get("procedure_notes")),
     )
 
 
@@ -487,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     azure.add_argument("--output", default="json")
     azure.add_argument("--chaos-id", action="append", default=None)
     azure.add_argument("--canonical-only", action="store_true")
+    azure.add_argument("--procedure-notes", action="store_true",
+                       help="add procedure notes to the Azure description (PM-14)")
     azure_export.add_manual_import_arguments(azure)
     args = parser.parse_args(argv)
     try:
@@ -518,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             result = azure_export.convert_run(
                 pipeline.resolve_run(args.run, args.output_dir), chaos_ids=[] if args.canonical_only else args.chaos_id,
                 output=args.output, manual_import=azure_export.manual_import_request(args),
+                procedure_notes=args.procedure_notes,
             )
     except (ValueError, OSError) as exc:
         errors = getattr(exc, "errors", None) or [str(exc)]
