@@ -483,6 +483,10 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
     for field in ("execution_variants", "request_contract"):
         if procedure.get(field):
             case[field] = procedure[field]
+    if case.get("execution_variants"):  # PM-38: a new Question's key becomes its id
+        case["execution_variants"] = [
+            {**v, "oracle": {**v["oracle"], "question": question_ids.get(v["oracle"]["question"], v["oracle"]["question"])}}
+            if (v.get("oracle") or {}).get("question") else v for v in case["execution_variants"]]
     if design.get("dimension"):
         case["expansion_dimension"] = design["dimension"]
     elif (previous or {}).get("expansion_dimension"):

@@ -415,6 +415,36 @@ FIXTURE_DETAIL_LABELS = {
 }
 
 
+# PM-38: how each execution variant is judged, in the run's language. A variant without an oracle
+# renders exactly as before.
+VARIANT_ORACLE_TEXT = {
+    "en": {"SAME": "Judged by the case's expected results.", "VARIANT_SPECIFIC": "Expected for this variant: {expected} "
+           "Fails when: {fails_when}", "INFORMATIONAL": "Recorded, not judged: {reason}",
+           "BLOCKED": "Not judged until {question} is answered."},
+    "pt": {"SAME": "Avaliada pelos resultados esperados do caso.", "VARIANT_SPECIFIC": "Esperado nesta variante: "
+           "{expected} Falha quando: {fails_when}", "INFORMATIONAL": "Registrada, sem julgamento: {reason}",
+           "BLOCKED": "Sem julgamento até a resposta de {question}."},
+    "es": {"SAME": "Se evalúa con los resultados esperados del caso.", "VARIANT_SPECIFIC": "Esperado en esta variante: "
+           "{expected} Falla cuando: {fails_when}", "INFORMATIONAL": "Se registra, sin juzgar: {reason}",
+           "BLOCKED": "Sin juzgar hasta que se responda {question}."},
+}
+
+
+def variant_oracle_text(variant: dict[str, Any], locale: str | None = "en",
+                        questions: dict[str, str] | None = None) -> str | None:
+    """The judgment of one execution variant, or None when it declares none. A blocking Question is
+    shown with its full text when the caller has it."""
+    oracle = variant.get("oracle")
+    if not oracle:
+        return None
+    phrases = VARIANT_ORACLE_TEXT.get(str(locale or "en").split("-")[0].lower(), VARIANT_ORACLE_TEXT["en"])
+    question = oracle.get("question") or ""
+    if question and (questions or {}).get(question):
+        question = f"{question} ({questions[question]})"
+    return phrases[oracle["judgment"]].format(expected=oracle.get("expected", ""), fails_when=oracle.get("fails_when", ""),
+                                              reason=oracle.get("reason", ""), question=question)
+
+
 STEP_DATA_LABEL = {"en": "Data in this step", "pt": "Dados neste passo", "es": "Datos en este paso"}
 
 

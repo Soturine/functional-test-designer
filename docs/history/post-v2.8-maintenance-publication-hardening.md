@@ -1293,3 +1293,26 @@ Python 3.11: 138 OK across the ADR, Azure-effective, workflow and docs modules.
 Python 3.11: 175 OK across the Azure modules and docs. A narrow-viewport check in a real Azure page is NOT_RUN (live Azure BLOCKED).
 
 **Next concrete step:** PM-38 (variant-specific conditional oracles), then T09 and T04.
+
+### S.23 PM-38 variant-specific conditional oracles
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-38: runner-visible variant instructions and conditional oracles | IMPLEMENTED (local, fake provider) | `procedures.check_variant_oracle`: optional `oracle` per execution variant. `SAME` is the default. `VARIANT_SPECIFIC` requires `expected` and `fails_when` (an observed divergence fails). `INFORMATIONAL` requires a `reason` (recorded, not judged). `BLOCKED` requires a `question` that the case cites in an unknown, so only that variant's judgment waits and the others stay judgeable. Outcome-like keys (`result`, `outcome`, `verdict`, `status`, `observed`, `passed`, `failed`) are refused on the variant and on the oracle, so nothing is pre-recorded. Question keys become final ids in the canonical build and in ADR assembly. `common.variant_oracle_text` (en/pt/es) feeds Markdown, HTML, the Azure description (in the PM-27 context language when opted in, with the full question text when `--question-details` supplies it) and the opt-in `--setup-step` runner step. The handoff carries the oracle unchanged for the FTE. A variant without an oracle keeps its exact shape. Schema: `execution_variants[].oracle`. |
+
+`test_variant_oracles` (7 tests):
+- the VARIANT_SPECIFIC oracle reaches Markdown, the description and the setup step;
+- BLOCKED becomes the final Q-id that the case also references, with the full question text;
+- BLOCKED without the case citing the question is refused;
+- an outcome on the variant or the oracle is refused;
+- incomplete judgments are refused;
+- the shape stays unchanged without an oracle;
+- pt and es text.
+
+Python 3.11: 286 OK across procedures, challenge, organization, regression firewall, Azure, ADR and docs.
+
+**Limit.** A post-suite (`challenge`) variant cannot be checked against the case's questions (its validator has no question context), so BLOCKED there only requires a non-empty question. Recorded, not hidden.
+
+**Remaining PM-38 gap:** a real runner and a person judging variants (NOT_RUN, BLOCKED: no live Azure).
+
+**Next concrete step:** T09 (profile-change recomputation of affected dependencies only), then T04 (Azure/FTE projection of variant matrices). Full matrix at the end of this batch (since `5b8e5ab`: S.18–S.23).

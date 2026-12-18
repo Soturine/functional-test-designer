@@ -930,8 +930,10 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
             "failure_domain": test["failure_domain"],
             "source_identifiers": [identifier_titles.get(i, i) for i in test["identifiers"]],
         }
-        if procedure.get("execution_variants"):
-            case["execution_variants"] = procedure["execution_variants"]
+        if procedure.get("execution_variants"):  # PM-38: a blocking question key becomes its id
+            case["execution_variants"] = [
+                {**v, "oracle": {**v["oracle"], "question": question_id.get(v["oracle"]["question"], v["oracle"]["question"])}}
+                if (v.get("oracle") or {}).get("question") else v for v in procedure["execution_variants"]]
         if procedure.get("request_contract"):
             case["request_contract"] = procedure["request_contract"]
         if test.get("dimension"):

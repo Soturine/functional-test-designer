@@ -19,7 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import fixture_details, step_data_label, step_fixtures, write_text_atomic  # noqa: E402
+from common import fixture_details, step_data_label, step_fixtures, variant_oracle_text, write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
 
@@ -855,7 +855,9 @@ def _execution_context_markdown(case: dict[str, Any], labels: dict[str, str]) ->
             f"- **{name}:** {value}" for name, value in _contract_rows(case, labels)))
     if case.get("execution_variants"):
         sections.append(f"## {labels['execution_variants']}\n" + "\n".join(
-            f"- **{v['kind']}:** {v['description']}" for v in case["execution_variants"]))
+            f"- **{v['kind']}:** {v['description']}"
+            + (f" — {variant_oracle_text(v, labels.get('_language'))}" if v.get("oracle") else "")
+            for v in case["execution_variants"]))
     if case.get("state_contract"):
         shown = case.get("restoration") or case["state_contract"]
         sections.append(f"## {labels['state_contract']}\n{shown} — {labels[shown]}")
@@ -875,7 +877,9 @@ def _execution_context_html(case: dict[str, Any], labels: dict[str, str]) -> str
             f"<dt>{esc(name)}</dt><dd>{esc(value)}</dd>" for name, value in _contract_rows(case, labels)) + "</dl></section>")
     if case.get("execution_variants"):
         parts.append(f"<section><h3>{esc(labels['execution_variants'])}</h3><ul>" + "".join(
-            f"<li><strong>{esc(v['kind'])}:</strong> {esc(v['description'])}</li>" for v in case["execution_variants"])
+            f"<li><strong>{esc(v['kind'])}:</strong> {esc(v['description'])}"
+            + (f"<br>{esc(variant_oracle_text(v, labels.get('_language')))}" if v.get("oracle") else "")
+            + "</li>" for v in case["execution_variants"])
             + "</ul></section>")
     if case.get("state_contract"):
         parts.append(f"<p class=\"muted\"><strong>{esc(labels['state_contract'])}:</strong> "

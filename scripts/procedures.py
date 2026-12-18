@@ -591,7 +591,8 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             })
         case_text = " ".join([*preconditions, *(s["action"] for s in normalized_steps)])
         variants = check_execution_variants(item.get("execution_variants"), label,
-                                            {row["name"] for row in normalized_data}, case_text, locale, errors)
+                                            {row["name"] for row in normalized_data}, case_text, locale, errors,
+                                            {u["question"] for u in unknowns if u.get("question")})
         contract = check_request_contract(item.get("request_contract"), label, designed_numbers, errors)
         defined = {row["name"] for row in normalized_data}
         check_fixture_coverage(normalized_data, unknowns, context.get("profile"), label, errors)
@@ -817,8 +818,57 @@ def validate_variant_matrices(raw: Any, by_ref: dict[str, dict[str, Any]],
     return matrices
 
 
+# PM-38: how a variant is judged. SAME is the default when a variant has no oracle, so older payloads
+# keep their bytes. An outcome is recorded by whoever runs the case, never written in its design.
+VARIANT_JUDGMENTS = ("SAME", "VARIANT_SPECIFIC", "INFORMATIONAL", "BLOCKED")
+VARIANT_ORACLE_FIELDS = {"SAME": (), "VARIANT_SPECIFIC": ("expected", "fails_when"), "INFORMATIONAL": ("reason",),
+                         "BLOCKED": ("question",)}
+PRERECORDED = {"result", "outcome", "verdict", "status", "observed", "passed", "failed"}
+
+
+def check_variant_oracle(raw: Any, label: str, questions: set[str] | None, locale: str,
+                         errors: list[str]) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        errors.append(f"{label} oracle must be an object with a judgment")
+        return None
+    judgment = _text(raw.get("judgment")).upper()
+    if judgment not in VARIANT_JUDGMENTS:
+        errors.append(f"{label} oracle judgment must be one of {VARIANT_JUDGMENTS}")
+        return None
+    allowed = VARIANT_ORACLE_FIELDS[judgment]
+    extra = sorted(set(raw) - {"judgment", *allowed})
+    if extra:
+        why = ("; whoever runs the case records the outcome, the design never does"
+               if set(extra) & PRERECORDED else "")
+        errors.append(f"{label} oracle {judgment} takes only {['judgment', *allowed]} (got {extra}){why}")
+    oracle: dict[str, Any] = {"judgment": judgment}
+    if judgment == "VARIANT_SPECIFIC":
+        expected, fails = _text(raw.get("expected")), _text(raw.get("fails_when"))
+        if len(expected.split()) < 3 or len(fails.split()) < 3:
+            errors.append(f"{label} oracle VARIANT_SPECIFIC states what this variant must show (`expected`) and "
+                          "which observed divergence fails it (`fails_when`)")
+        for name, value in (("expected", expected), ("fails_when", fails)):
+            check_locale(f"{label}.oracle.{name}", value, locale, errors)
+        oracle.update(expected=expected, fails_when=fails)
+    elif judgment == "INFORMATIONAL":
+        reason = _text(raw.get("reason"))
+        if len(reason.split()) < 3:
+            errors.append(f"{label} oracle INFORMATIONAL says why the observation is recorded but not judged (`reason`)")
+        check_locale(f"{label}.oracle.reason", reason, locale, errors)
+        oracle["reason"] = reason
+    elif judgment == "BLOCKED":
+        question = _text(raw.get("question"))
+        if not question or (questions is not None and question not in questions):
+            errors.append(f"{label} oracle BLOCKED names the Question that blocks judging this variant; the case "
+                          "must cite that Question in an unknown")
+        oracle["question"] = question
+    return oracle
+
+
 def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text: str, locale: str,
-                             errors: list[str]) -> list[dict[str, Any]]:
+                             errors: list[str], questions: set[str] | None = None) -> list[dict[str, Any]]:
     """Other ways to run the same case. Each cites evidence and names the concrete resource it
     runs through: a described fixture the case itself already uses, never one a neighbouring
     scenario happens to use. Shared by canonical procedures and post-suite cases."""
@@ -830,6 +880,9 @@ def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text
         variant = variant if isinstance(variant, dict) else {}
         kind, description = _text(variant.get("kind")), _text(variant.get("description"))
         refs = variant.get("evidence_refs") or []
+        if set(variant) & PRERECORDED:
+            errors.append(f"{label} execution variant {kind} records {sorted(set(variant) & PRERECORDED)}; whoever "
+                          "runs the case records the outcome, the design never does")
         resources = [name for name in FIXTURE_NAME.findall(description)
                      if name in fixtures and re.search(rf"\b{re.escape(name)}\b", case_text)]
         if kind not in EXECUTION_VARIANT_KINDS:
@@ -857,7 +910,10 @@ def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text
                 normalized.update(bounds)
                 if normalized not in evidence:
                     evidence.append(normalized)
-            variants.append({"kind": kind, "description": description, "evidence_refs": evidence})
+            oracle = check_variant_oracle(variant.get("oracle"), f"{label} execution variant {kind}", questions,
+                                          locale, errors)
+            variants.append({"kind": kind, "description": description, "evidence_refs": evidence,
+                             **({"oracle": oracle} if oracle else {})})
     return variants
 
 

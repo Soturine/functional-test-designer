@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol
 
-from common import fixture_details, locale_language, stable_digest, write_text_atomic
+from common import fixture_details, locale_language, stable_digest, variant_oracle_text, write_text_atomic
 
 
 class AzureTransport(Protocol):
@@ -543,10 +543,14 @@ def setup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
     data = [f"{row.get('name')}: {row.get('description')}"
             + "".join(f" ({label}: {text})" for label, text in fixture_details(row, "en"))
             for row in payload.get("test_data") or []]
-    if not preconditions and not data:
+    questions = {q.get("id"): q.get("question") for q in payload.get("question_details") or []}
+    judged = [f"{v.get('kind')}: {v.get('description')} — {variant_oracle_text(v, 'en', questions)}"
+              for v in (payload.get("execution") or {}).get("variants", []) if v.get("oracle")]
+    if not preconditions and not data and not judged:
         return None
     parts = (["Before running: " + "; ".join(preconditions)] if preconditions else []) + \
-        (["Test data: " + "; ".join(data)] if data else [])
+        (["Test data: " + "; ".join(data)] if data else []) + \
+        (["Variants (PM-38): " + "; ".join(judged)] if judged else [])
     return {"action": " ".join(parts), "expected_result": SETUP_STEP_EXPECTED}
 
 
@@ -622,8 +626,12 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
     execution = payload.get("execution", {})
     contract = execution.get("request_contract") or {}
     variant_lines = []
+    question_text = {q.get("id"): q.get("question") for q in payload.get("question_details") or []}
     for variant in execution.get("variants", []):
         variant_lines.append(f"{variant.get('kind')}: {variant.get('description')}")
+        judged = variant_oracle_text(variant, payload.get("context_locale") or "en", question_text)
+        if judged:  # PM-38: how this variant is judged; never an outcome
+            variant_lines.append(judged)
         for ref in variant.get("evidence_refs", []):
             line = ref.get("line_start")
             line_range = f":{line}-{ref.get('line_end', line)}" if line is not None else ""
