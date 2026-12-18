@@ -1402,3 +1402,22 @@ Python 3.11: `test_doctor` and `test_docs` 19 OK.
 1. Record the `e5da307` full matrix.
 2. Update the owner-facing status (S.9 successor) and the PR description.
 3. Run the final full matrix on HEAD and refresh the RC.
+
+### S.28 PM-18 retry or abandon an unfinalized ADR round
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-18: checkpoint, retry, review, abandon and fork of non-finalized stages | IMPLEMENTED (local) | `adr.reopen_round` (CLI `adr.py reopen --to procedures\|analysis --reason`) applies only to an ANALYZED or PROCEDURES_READY round that still sits on the same parent and base (`_open_round`). It moves the stage files (`analysis.*`, `procedures.*`, including the PM-21 patch report) to `attempts/NNN/`, records the attempt (number, target, previous status, reason of at least three words, time, archived digests) in `adr-run.json`, and steps the status back to STARTED or ANALYZED. `adr.abandon_round` sets ABANDONED: files are kept, finalize and reopen are refused, the pointer is unchanged and the next round gets a new id. A fork is the existing `start --base-adr`. A finalized round cannot be reopened or abandoned. |
+
+`test_adr_reopen` (4 tests):
+- reopening procedures archives the result with the same digest and keeps the analysis; the round then finalizes, the reason is recorded and the attempt appears in the manifest;
+- reopening analysis archives both stages, and a new analysis is accepted;
+- a missing reason is refused; a finalized round is immutable for reopen and abandon;
+- an abandoned round never finalizes or reopens, keeps its files, leaves the pointer, and the next round gets a new id.
+
+Python 3.11: 152 OK across all ADR modules, ADR Azure, workflow and docs.
+
+**Next concrete step:**
+1. Record the `e5da307` full matrix.
+2. Update the owner-facing status (S.9 successor) and the PR description.
+3. Run the final full matrix on HEAD and refresh the RC.

@@ -39,7 +39,7 @@ ADR_FOLDER = "adr"
 POINTER_FILE = "current-adr.json"
 ROUND_FILE = "adr-run.json"
 ROUND_ID = re.compile(r"^adr-(\d{3,})$")
-STATES = ("STARTED", "ANALYZED", "PROCEDURES_READY", "FINALIZED")
+STATES = ("STARTED", "ANALYZED", "PROCEDURES_READY", "FINALIZED", "ABANDONED")
 SOURCE_DISPOSITIONS = ("NEW_READ", "CHANGED_READ", "UNCHANGED_REUSED", "UNSUPPORTED", "FAILED",
                        "SOURCE_REMOVED_FROM_SELECTION")
 READABLE = {"NEW_READ", "CHANGED_READ"}
@@ -739,6 +739,56 @@ def dropped_claims(built: dict[str, Any]) -> list[str]:
             for item in notes.get("claim_exercises", []) if item["result"] == "STALE_REMOVED"]
 
 
+# --- PM-18: retry or abandon a round that is not finalized -----------------------------
+
+REOPEN = {"analysis": ("STARTED", ("analysis", "procedures")), "procedures": ("ANALYZED", ("procedures",))}
+
+
+def reopen_round(run_dir: Path, adr_id: str, stage: str, reason: str) -> dict[str, Any]:
+    """Take a round that is not finalized back to `analysis` or `procedures`, so a failed late gate
+    is fixed in place instead of in a replacement round. The refused attempt is archived with its
+    digests under attempts/NNN and is never read as evidence again. A finalized round is immutable,
+    and the round must still sit on the same parent and base."""
+    if stage not in REOPEN:
+        raise AdrError(f"reopen to one of {sorted(REOPEN)}")
+    if len(str(reason or "").split()) < 3:
+        raise AdrError("reopening a round needs a reason (what failed and what will change)")
+    round_dir = _round_dir(run_dir, adr_id)
+    status_value = _round(round_dir)["status"]
+    allowed = ("ANALYZED", "PROCEDURES_READY") if stage == "analysis" else ("PROCEDURES_READY",)
+    if status_value not in allowed:
+        raise AdrError(f"ADR round {adr_id} is {status_value}; reopening to {stage} needs {' or '.join(allowed)}"
+                       + (" (a finalized round is immutable: start a new round)" if status_value == "FINALIZED" else ""))
+    round_dir, lineage, _ = _open_round(run_dir, adr_id, status_value)
+    target, stages = REOPEN[stage]
+    number = len(lineage.get("attempts", [])) + 1
+    folder = round_dir / "attempts" / f"{number:03d}"
+    folder.mkdir(parents=True, exist_ok=False)
+    archived = {}
+    for name in sorted(p.name for p in round_dir.iterdir()
+                       if p.is_file() and p.name.split(".")[0] in stages and p.suffix == ".json"):
+        archived[name] = file_digest(round_dir / name)
+        (round_dir / name).replace(folder / name)
+    attempt = {"attempt": number, "reopened_to": stage, "from_status": status_value, "reason": str(reason).strip(),
+               "at": now(), "archived": archived}
+    _set_status(round_dir, lineage, target, attempts=[*lineage.get("attempts", []), attempt])
+    return {"adr_run_id": adr_id, "status": target, "attempt": attempt, "next": f"submit-{stage}"}
+
+
+def abandon_round(run_dir: Path, adr_id: str, reason: str) -> dict[str, Any]:
+    """Stop a round for good. Its files stay as history, it can never be finalized, and the
+    current-round pointer is untouched; start a new round (or fork with --base-adr) instead."""
+    if len(str(reason or "").split()) < 3:
+        raise AdrError("abandoning a round needs a reason")
+    round_dir = _round_dir(run_dir, adr_id)
+    lineage = _round(round_dir)
+    if lineage["status"] in ("FINALIZED", "ABANDONED"):
+        raise AdrError(f"ADR round {adr_id} is {lineage['status']}; only an open round can be abandoned")
+    _set_status(round_dir, lineage, "ABANDONED", abandoned={"reason": str(reason).strip(), "at": now(),
+                                                            "from_status": lineage["status"]})
+    return {"adr_run_id": adr_id, "status": "ABANDONED", "current_adr": current_adr(Path(run_dir).resolve())}
+
+
 # --- finalize --------------------------------------------------------------------------
 
 def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[str, Any],
@@ -1298,10 +1348,14 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return submit_procedures(run_dir, adr_id, payload, check=bool(request.get("check")))
     if phase == "finalize":
         return finalize_adr(run_dir, adr_id, check=bool(request.get("check")))
+    if phase == "reopen":
+        return reopen_round(run_dir, request["adr_id"], request.get("to") or "", request.get("reason") or "")
+    if phase == "abandon":
+        return abandon_round(run_dir, request["adr_id"], request.get("reason") or "")
     if phase == "lookup":
         return lookup(run_dir, adr_id, request["source"], query=request.get("query"),
                       line_start=request.get("line_start"), line_end=request.get("line_end"))
-    raise AdrError(f"unknown ADR phase {phase!r}; use start, analysis, procedures, finalize, lookup or status")
+    raise AdrError(f"unknown ADR phase {phase!r}; use start, analysis, procedures, finalize, reopen, abandon, lookup or status")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1311,7 +1365,9 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     phases = {"start": "start a round over the ADR file or folder", "submit-analysis": "submit the ADR analysis",
               "submit-procedures": "submit the procedures of every UPDATE / CREATE", "finalize": "finalize the round",
-              "lookup": "bounded excerpt of a parent source", "status": "the current ADR round of the run"}
+              "lookup": "bounded excerpt of a parent source", "status": "the current ADR round of the run",
+              "reopen": "take an unfinalized round back to analysis or procedures (PM-18)",
+              "abandon": "stop an unfinalized round for good, keeping its files (PM-18)"}
     for name, text in phases.items():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("--run", help="canonical run (default: the current validated run of --output-dir)")
@@ -1328,6 +1384,10 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--file", required=True, type=Path)
         if name.startswith("submit-") or name == "finalize":
             sub.add_argument("--check", action="store_true", help="validate without recording or advancing the round")
+        if name == "reopen":
+            sub.add_argument("--to", required=True, choices=sorted(REOPEN))
+        if name in ("reopen", "abandon"):
+            sub.add_argument("--reason", required=True)
         if name == "lookup":
             sub.add_argument("--source", required=True)
             sub.add_argument("--query")
@@ -1336,7 +1396,7 @@ def main(argv: list[str] | None = None) -> int:
     request: dict[str, Any] = {"run": args.run, "output_dir": args.output_dir,
                                "phase": {"submit-analysis": "analysis", "submit-procedures": "procedures"}.get(
                                    args.command, args.command)}
-    for field in ("scope", "base_adr", "adr_id", "file", "source", "query", "check"):
+    for field in ("scope", "base_adr", "adr_id", "file", "source", "query", "check", "to", "reason"):
         if getattr(args, field, None) is not None:
             request[field] = getattr(args, field)
     if getattr(args, "transcription", None):
