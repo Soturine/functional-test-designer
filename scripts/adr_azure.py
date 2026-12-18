@@ -497,7 +497,8 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
 
     result = ado.apply_publication_plan(
         plan, remote, mapping, confirmation=confirmation, approved=approved,
-        journal=azure_publish.journal_for(run_dir, file_digest(plan_path)), checkpoint=checkpoint)
+        journal=azure_publish.journal_for(run_dir, file_digest(plan_path)), checkpoint=checkpoint,
+        snapshot=azure_publish.snapshot_for(Path(plan_path)))
     if result["status"] == "APPLIED":
         ado.persist_integration_state(run_dir, result.pop("mapping"))
     record = {k: v for k, v in result.items() if k != "mapping"}

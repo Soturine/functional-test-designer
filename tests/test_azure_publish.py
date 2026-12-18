@@ -279,6 +279,34 @@ class ApplyTests(PublisherTestCase):
         pub.apply(self.plan_path(), self.azure, approved=True)
         self.assertEqual(reordered[:-1] + [removed], self.azure.members[suite_id])  # the manual order is kept
 
+    def test_apply_keeps_a_snapshot_of_what_it_rewrites_before_the_first_write(self) -> None:
+        """PM-11: prior revision and fields of every rewritten Work Item, and the placements added."""
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        state_path = self.run.run_dir / "integration-state" / "azure-devops.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        key = sorted(state["test_cases"])[0]
+        state["test_cases"][key]["content_hash"] = "changed-locally"  # FTD has a new definition
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        self.prepare()
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        work_item = int(state["test_cases"][key]["external_id"])
+        before = json.loads(json.dumps(self.azure.items[work_item]))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        path = self.plan_path().with_name(f"publication-snapshot-{plan['plan_digest'][:12]}.json")
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([{"export_key": key, "work_item_id": work_item, "rev": before["rev"], "fields": before["fields"]}],
+                         snapshot["test_cases"])
+        self.assertEqual(plan["operations"]["placements"], snapshot["placements_added"])
+
+    def test_an_unsaved_snapshot_stops_apply_before_any_write(self) -> None:
+        self.prepare()
+        with mock.patch.object(pub, "write_json", side_effect=OSError("disk full")):
+            with self.assertRaises(ado.PublicationError) as caught:
+                pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertEqual("SNAPSHOT_FAILED", caught.exception.code)
+        self.assertEqual([], self.azure.writes())
+
     def test_cases_synchronized_with_the_previous_representation_update_once_then_stay_unchanged(self) -> None:
         self.prepare()
         pub.apply(self.plan_path(), self.azure, approved=True)

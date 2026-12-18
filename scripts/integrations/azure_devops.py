@@ -1410,7 +1410,7 @@ def approval_phrase(plan: dict[str, Any]) -> str:
 def apply_publication_plan(
     plan: dict[str, Any], remote: Any, mapping: dict[str, Any], *,
     confirmation: str | None = None, approved: bool = False,
-    journal: Any = None, checkpoint: Any = None,
+    journal: Any = None, checkpoint: Any = None, snapshot: Any = None,
 ) -> dict[str, Any]:
     """APPLY: revalidate the exact target and remote versions, then write only after explicit
     approval. Any mismatch or new conflict stops before the first write.
@@ -1444,6 +1444,15 @@ def apply_publication_plan(
     if not (approved or confirmation == approval_phrase(plan)):
         return {**result, "status": "APPROVAL_REQUIRED",
                 "reason": f"type {approval_phrase(plan)!r} to confirm, or pass the explicit approval flag"}
+    if snapshot is not None:
+        # PM-11: what each Work Item held before FTD rewrites it, and the placements FTD adds, kept
+        # before the first write so a person can restore or undo them; FTD itself never deletes
+        snapshot({"plan_digest": plan.get(PLAN_SEAL), "project_id": project_id, "plan_id": plan_id,
+                  "test_cases": [{"export_key": op["export_key"], "work_item_id": int(op["work_item_id"]),
+                                  "rev": int(now_items[int(op["work_item_id"])]["rev"]),
+                                  "fields": now_items[int(op["work_item_id"])].get("fields")}
+                                 for op in updates if op["action"] == "UPDATE" or op.get("adopt")],
+                  "placements_added": plan["operations"]["placements"]})
     record = journal or (lambda event: None)
     save = checkpoint or (lambda value: None)
     entries = mapping.setdefault("test_cases", {})
@@ -1755,7 +1764,7 @@ class RestAzureRemote:
             return {}
         items = self._call("GET", f"{project_id}/_apis/wit/workitems?ids={','.join(map(str, ids))}&errorPolicy=omit")["value"]
         return {int(i["id"]): {"id": int(i["id"]), "rev": int(i["rev"]), "title": i["fields"].get("System.Title"),
-                               "tags": i["fields"].get("System.Tags", "")} for i in items if i}
+                               "tags": i["fields"].get("System.Tags", ""), "fields": i["fields"]} for i in items if i}
 
     def create_test_case(self, project_id: str, fields: dict[str, Any]) -> dict[str, Any]:
         patch = [{"op": "add", "path": f"/fields/{k}", "value": v} for k, v in fields.items()]

@@ -164,6 +164,22 @@ def read_receipts(run_dir: Path) -> list[dict[str, Any]]:
     return events
 
 
+def snapshot_for(plan_path: Path) -> Any:
+    """PM-11: a writer of the pre-apply snapshot of one plan. The first snapshot of a plan is the
+    true prior state and is never overwritten; failing to keep it stops apply before any write."""
+    def write(snapshot: dict[str, Any]) -> None:
+        path = Path(plan_path).with_name(f"publication-snapshot-{str(snapshot.get('plan_digest'))[:12]}.json")
+        if path.exists():
+            return
+        try:
+            from integrations.azure_devops import _now
+            write_json(path, {**snapshot, "taken_at": _now()})
+        except OSError as exc:
+            raise PublicationError("SNAPSHOT_FAILED", f"the pre-apply snapshot could not be saved ({exc}); "
+                                                      "nothing was written") from exc
+    return write
+
+
 def journal_for(run_dir: Path, plan_digest: str) -> Any:
     path = receipts_path(run_dir)
     events = read_receipts(run_dir)
@@ -281,6 +297,7 @@ def _apply_canonical(plan_path: Path, plan: dict[str, Any], remote: Any, *, conf
     mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
     result = apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved,
                                     journal=journal_for(run_dir, file_digest(Path(plan_path))),
+                                    snapshot=snapshot_for(Path(plan_path)),
                                     checkpoint=persisting(run_dir, lambda value: persist_integration_state(run_dir, value)))
     if result["status"] == "APPLIED":
         persist_integration_state(run_dir, result.pop("mapping"))
