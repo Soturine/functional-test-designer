@@ -783,7 +783,8 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "reason": entry["reason"], "previous_definition_digest": case_digest(before) if before else None,
             "effective_definition_digest": case_digest(after), "supersedes": document["case_states"][cid].get("supersedes"),
             "superseded_by": entry["superseded_by"], "changed_fields": built["changes"].get(cid, {}).get("changed", []),
-            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence", "stage_reviews")
+            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence", "stage_reviews",
+                                     "associations")
                if entry.get(k)},
             **({"traceability": built["traceability"][cid]} if built.get("traceability", {}).get(cid) else {})})
     survivors: dict[str, list[str]] = {}
@@ -848,6 +849,13 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "related_test_cases": sorted(set(finding["tests"])),
             "coverage_disposition": "QUESTION" if finding["questions"] else "COVERED_BY_EXISTING_SCENARIO",
             "question_refs": sorted(set(finding["questions"]))})
+    for entry in analysis["test_cases"]:  # PM-16: the other direction of an explicit association
+        for link in entry.get("associations") or []:
+            for record in document[f"{link['kind']}s"]:
+                if record["id"] == link["ref"]:
+                    related = set(record.get("related_test_cases", []))
+                    (related.discard if link["op"] == "DETACH" else related.add)(entry["id"])
+                    record["related_test_cases"] = sorted(related)
     for kind in ("question", "finding"):
         for item in analysis[f"{kind}_dispositions"]:
             document[f"{kind}_dispositions"].setdefault(item[kind], []).append({**item, "adr_run_id": adr_id})

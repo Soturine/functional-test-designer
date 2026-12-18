@@ -1237,3 +1237,25 @@ T07 with an unfamiliar reviewer, and T13, stay NOT_RUN (BLOCKED: they need a per
 - PM-38 (variant-specific conditional oracles);
 - then T09 (profile-change recomputation) and T04 (Azure/FTE matrix projection);
 - a full matrix again at the next significant milestone.
+
+### S.20 PM-16 audited Question and Finding associations
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-16: attach / detach / retrace of case–Question and case–Finding links, independent of disposition | IMPLEMENTED (local) | `adr_contract`: an UPDATE, CORRECT or RETRACE entry may carry `associations` (`op`, `ref`, `reason`). It refuses:<br>• an unknown ref;<br>• a detach of a link the case lacks;<br>• an attach of a link it already holds;<br>• an attach of a resolved Question;<br>• a reason under three words;<br>• a duplicate ref;<br>• any other action;<br>• a blocking Question under RETRACE (readiness changes, so UPDATE or CORRECT revalidates the procedure).<br><br>`adr_cases.associated` applies the links to UPDATE/CORRECT assembly, RETRACE and the blocking computation. `build_effective` updates the Question's or Finding's `related_test_cases` (both directions) and records the associations in `case_history`; earlier history entries are kept byte for byte. Dispositions are never touched. |
+
+`test_adr_associations` (5 tests):
+- detach plus attach agree in both directions;
+- the legitimate sibling link stays;
+- dispositions are unchanged;
+- earlier history is preserved and the new record carries the reasons;
+- no associations means no key;
+- every refusal message is covered;
+- CREATE is refused;
+- the payload is not mutated.
+
+Python 3.11: 120 OK across the ADR modules, `test_azure_effective` and `test_workflow`, plus 39 OK in `test_docs` and `test_instructions`.
+
+**Observed and not changed.** In the `saas-accounts` ADR fixture, the canonical Question Q-003 lists TC-012 in `related_test_cases`, while TC-012 does not list Q-003. The canonical stage writes that pair. A read-only two-way consistency report on the canonical suite is a candidate for PM-20 or DGF follow-up; it is not fixed silently here.
+
+**Next concrete step:** PM-15 (supersession of coverage obligations), PM-37, PM-38, then T09 and T04.

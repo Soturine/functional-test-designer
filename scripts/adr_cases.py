@@ -180,6 +180,13 @@ def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], contex
     return {**payload, "procedures": merged}
 
 
+def associated(refs: list[str], entry: dict[str, Any], kind: str) -> list[str]:
+    """PM-16: a case's Question or Finding links after the entry's explicit attach / detach."""
+    ops = [a for a in entry.get("associations") or [] if a["kind"] == kind]
+    detached = {a["ref"] for a in ops if a["op"] == "DETACH"}
+    return sorted({r for r in refs if r not in detached} | {a["ref"] for a in ops if a["op"] == "ATTACH"})
+
+
 def moved_step(old_steps: list[dict[str, Any]], new_steps: list[dict[str, Any]], number: Any) -> int | None:
     """The new position of an old step that is still present word for word (action and expected
     result), when it appears exactly once; None otherwise. Objective identity, not a semantic match:
@@ -215,7 +222,7 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
                       "basis": design["basis"], "primary_type": design["primary_type"]})
         linked = {q["id"] for q in new_questions if entry["id"] in q["tests"] and q["blocking"]}
         previous = by_id.get(entry["id"], {})
-        linked |= set(previous.get("question_refs", [])) & blocking
+        linked |= set(associated(previous.get("question_refs", []), entry, "question")) & blocking
         blocking_by_test[entry["id"]] = bool(linked)
     adr_texts, parent_texts = context["adr_texts"], context["parent_texts"]
     validated: dict[str, Any] = {}
@@ -445,7 +452,7 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         "notes": procedure["notes"] + [f"{u['kind']}: {u['detail']}" for u in procedure["unknowns"]],
         "test_basis": design["basis"], "primary_type": design["primary_type"],
         "secondary_tags": list((previous or {}).get("secondary_tags", [])), "execution_status": procedure["status"],
-        "question_refs": sorted(set(questions)), "finding_refs": sorted(set(findings)),
+        "question_refs": associated(questions, entry, "question"), "finding_refs": associated(findings, entry, "finding"),
         "composes": list((previous or {}).get("composes", [])) or list(entry.get("composes", [])),
         "automation_candidate": procedure["automation_suitability"] in {"HIGH", "MEDIUM"},
         "automation_layer": procedure["automation_layer"], "automation_tool_hint": procedure["automation_tool_hint"],
@@ -519,7 +526,8 @@ def retrace(previous: dict[str, Any], entry: dict[str, Any], analysis: dict[str,
     """A traceability correction: only requirement refs, identifiers and tags change; the procedure,
     oracle and every other field keep their bytes."""
     trace, notes = traceability(previous, {**entry, "decisions": []}, analysis, base)
-    return {**copy.deepcopy(previous), **trace}, notes
+    links = {f"{kind}_refs": associated(previous.get(f"{kind}_refs", []), entry, kind) for kind in ("question", "finding")}
+    return {**copy.deepcopy(previous), **trace, **links}, notes
 
 
 def absorb(survivor: dict[str, Any], retired: list[dict[str, Any]]) -> dict[str, Any]:

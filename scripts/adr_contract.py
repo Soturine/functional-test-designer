@@ -423,8 +423,41 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
                 errors.append(f"{label} removing {removal['requirement']} requires a reason (why the trace is wrong)")
             if removal["requirement"] in (requirements or []):
                 errors.append(f"{label} both adds and removes {removal['requirement']}")
-        if action == "RETRACE" and not (requirements or removals):
-            errors.append(f"{label} RETRACE adds (`requirements`) or removes (`remove_requirements`) a trace")
+        # PM-16: an explicit, reasoned attach / detach of a Question or Finding, whatever its disposition
+        associations, blocking_ids = [], {q["id"] for q in base["questions"] if q.get("blocking")}
+        resolved_ids = {q for q, items in base["question_dispositions"].items()
+                        if items and items[-1]["disposition"] == "RESOLVED_BY_ADR"}
+        resolved_ids |= {_text(d.get("question")) for d in payload.get("question_dispositions", []) or []
+                         if isinstance(d, dict) and _text(d.get("disposition")) == "RESOLVED_BY_ADR"}
+        for raw in item.get("associations", []) or []:
+            raw = raw if isinstance(raw, dict) else {}
+            op, target, why = _text(raw.get("op")).upper(), _text(raw.get("ref")), _text(raw.get("reason"))
+            kind = "question" if target in question_ids else "finding" if target in finding_ids else None
+            associations.append({"op": op, "ref": target, "kind": kind, "reason": why})
+            held = set((previous_case or {}).get(f"{kind}_refs", [])) if kind else set()
+            if op not in {"ATTACH", "DETACH"}:
+                errors.append(f"{label} association op must be ATTACH or DETACH (got {op!r})")
+            if kind is None:
+                errors.append(f"{label} associates {target!r}, which is neither a Question nor a Finding of the suite")
+            elif op == "DETACH" and target not in held:
+                errors.append(f"{label} detaches {target}, which the case is not linked to")
+            elif op == "ATTACH" and target in held:
+                errors.append(f"{label} attaches {target}, which the case is already linked to")
+            elif op == "ATTACH" and target in resolved_ids:
+                errors.append(f"{label} attaches {target}, which is resolved; a resolved Question gates nothing")
+            if len(why.split()) < 3:
+                errors.append(f"{label} {op.lower() or 'association'} of {target or '<missing>'} needs a reason "
+                              "(why the link is right or wrong)")
+            if target in blocking_ids and action == "RETRACE":
+                errors.append(f"{label} {target} is blocking, so linking or unlinking it changes the case's readiness; "
+                              "use UPDATE or CORRECT so the procedure is validated again")
+        if len({a["ref"] for a in associations}) < len(associations):
+            errors.append(f"{label} names the same Question or Finding twice in associations")
+        if associations and action not in {"UPDATE", "CORRECT", "RETRACE"}:
+            errors.append(f"{label} {action} cannot change Question or Finding associations")
+        if action == "RETRACE" and not (requirements or removals or associations):
+            errors.append(f"{label} RETRACE adds (`requirements`) or removes (`remove_requirements`) a trace, "
+                          "or attaches / detaches a Question or Finding (`associations`)")
         if action == "CORRECT" and requirements:
             errors.append(f"{label} CORRECT keeps the case's requirements; a missing trace is a RETRACE")
         claim_exercises = []
@@ -495,7 +528,7 @@ def validate_analysis(payload: dict[str, Any], context: dict[str, Any]) -> dict[
                  "design_patch": sorted(patch) if patch is not None else None,
                  "supersedes": _text(item.get("supersedes")) or None,
                  "superseded_by": _text(item.get("superseded_by")) or None,
-                 "requirements": requirements, "remove_requirements": removals,
+                 "requirements": requirements, "remove_requirements": removals, "associations": associations,
                  "claim_exercises": claim_exercises, "composes": composes, "stage_reviews": stage_reviews,
                  "intent": intent, "defects": defects, "authority_refs": authority_refs,
                  "survivor": survivor, "equivalence": _text(item.get("equivalence")) or None,
