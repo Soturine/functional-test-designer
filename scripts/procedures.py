@@ -38,7 +38,7 @@ READINESS_ORDER = (
     "BLOCKED_EXTERNAL_DEPENDENCY", "NEEDS_POLICY", "NEEDS_ENVIRONMENT", "NEEDS_FIXTURE",
     "NEEDS_SELECTOR",
 )
-PROCEDURE_KEYS = {"procedures"}
+PROCEDURE_KEYS = {"procedures", "execution_plan"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
@@ -696,9 +696,73 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
     missing = [test["id"] for test in tests if test["id"] not in procedures]
     if missing:
         errors.append(f"{len(missing)} Test Case(s) have no procedure: " + ", ".join(missing[:20]))
+    plan = validate_execution_plan(payload.get("execution_plan"), by_ref, locale, errors)
     if errors:
         raise StageError("procedures", errors)
-    return {"procedures": procedures, "warnings": procedure_warnings(procedures), "metrics": procedure_metrics(procedures)}
+    return {"procedures": procedures, "warnings": procedure_warnings(procedures), "metrics": procedure_metrics(procedures),
+            **({"execution_plan": plan} if plan else {})}
+
+
+def validate_execution_plan(raw: Any, by_ref: dict[str, dict[str, Any]], locale: str,
+                            errors: list[str]) -> dict[str, Any] | None:
+    """Resolve the agent's explicit phases and evidence-backed ordering to canonical IDs."""
+    if raw is None:
+        return None
+    if (not isinstance(raw, dict) or set(raw) - {"phases", "dependencies"}
+            or not isinstance(raw.get("phases"), list) or not isinstance(raw.get("dependencies", []), list)):
+        errors.append("execution_plan requires phases and accepts a dependencies list")
+        return None
+    placements: dict[str, tuple[int, int]] = {}
+    phases = []
+    for phase in raw["phases"]:
+        if (not isinstance(phase, dict) or set(phase) - {"name", "cases", "parallel"}
+                or not isinstance(phase.get("name"), str) or not phase["name"].strip()
+                or not isinstance(phase.get("cases"), list) or not phase["cases"]
+                or not isinstance(phase.get("parallel", False), bool)):
+            errors.append("execution_plan phase requires a name, case references and optional parallel boolean")
+            continue
+        name = phase["name"].strip()
+        check_locale("execution_plan phase name", name, locale, errors)
+        cases = []
+        for ref in phase["cases"]:
+            case = by_ref.get(_text(ref))
+            if not case:
+                errors.append(f"execution_plan phase {name!r} names unknown Test Case {ref!r}")
+                continue
+            case_id = case["id"]
+            if case_id in placements:
+                errors.append(f"execution_plan lists {case_id} more than once")
+                continue
+            placements[case_id] = (len(phases), len(cases))
+            cases.append(case_id)
+        phases.append({"name": name, "cases": cases, "parallel": phase.get("parallel", False)})
+    missing = {test["id"] for test in by_ref.values()} - placements.keys()
+    if missing:
+        errors.append(f"execution_plan is missing Test Cases {', '.join(sorted(missing))}")
+    dependencies = []
+    seen = set()
+    for dependency in raw.get("dependencies", []):
+        if not isinstance(dependency, dict) or set(dependency) - {"before", "after", "reason", "evidence"}:
+            errors.append("execution_plan dependency accepts before, after, reason and evidence")
+            continue
+        before = by_ref.get(_text(dependency.get("before")), {}).get("id")
+        after = by_ref.get(_text(dependency.get("after")), {}).get("id")
+        reason = _text(dependency.get("reason"))
+        evidence = dependency.get("evidence")
+        if (before not in placements or after not in placements or not reason or not isinstance(evidence, dict)
+                or not _text(evidence.get("source")) or not _text(evidence.get("reference"))):
+            errors.append("execution_plan dependency needs two placed cases, a reason and a selected source locator")
+            continue
+        start, end = placements[before], placements[after]
+        if start >= end or (start[0] == end[0] and phases[start[0]]["parallel"]):
+            errors.append(f"execution_plan dependency {before} -> {after} conflicts with the declared phase order")
+        if (before, after) in seen:
+            errors.append(f"execution_plan repeats dependency {before} -> {after}")
+        seen.add((before, after))
+        check_locale("execution_plan dependency reason", reason, locale, errors)
+        dependencies.append({"before": before, "after": after, "reason": reason,
+                             "evidence": {key: _text(evidence[key]) for key in ("source", "reference")}})
+    return {"phases": phases, "dependencies": dependencies}
 
 
 def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text: str, locale: str,

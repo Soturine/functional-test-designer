@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import re
 import unittest
 
 from support import PackRun, procedure
 
 from common import StageError
+import pipeline
 from procedures import ABSTRACT_ACTION, ENVIRONMENT_CONTROL, classify
 
 
@@ -115,6 +117,50 @@ class ProcedureStageTests(unittest.TestCase):
         run = self.reach_procedures("saas-accounts", change_days)
         with self.assertRaisesRegex(StageError, "drops what the designed oracle states exactly"):
             run.submit("procedures")
+
+    def test_semantic_phase_plan_validates_placements_and_dependencies_before_rendering(self) -> None:
+        run = self.reach_procedures("saas-accounts")
+        payload = deepcopy(run.pack["stages"]["procedures"])
+        order = ["T3", "TC-001"]
+        payload["execution_plan"] = {
+            "phases": [
+                {"name": "Independent starting states", "parallel": True,
+                 "cases": [item["test"] for item in payload["procedures"] if item["test"] not in ("T3", "T1")]},
+                {"name": "Invitation lifecycle checks", "cases": order},
+            ],
+            "dependencies": [{"before": "T3", "after": "T1", "reason": "The available seat must be restored before reusing the account.",
+                              "evidence": {"source": "docs/requirements.md", "reference": "BR-01"}}],
+        }
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["dependencies"].append({
+            "before": "T1", "after": "TC-003", "reason": "An invented reverse dependency.",
+            "evidence": {"source": "docs/requirements.md", "reference": "BR-01"},
+        })
+        with self.assertRaisesRegex(StageError, "conflicts with the declared phase order"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["phases"][1]["parallel"] = True
+        with self.assertRaisesRegex(StageError, "conflicts with the declared phase order"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["phases"][1]["cases"] = ["T3", "TC-003"]
+        with self.assertRaisesRegex(StageError, "lists TC-003 more than once"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["dependencies"][0]["evidence"]["source"] = "unselected.md"
+        with self.assertRaisesRegex(StageError, "outside the selected scope"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+
+        pipeline.submit_stage(run.run_dir, "procedures", payload)
+        pipeline.finalize_run(run.run_dir, ["JSON", "MARKDOWN"])
+        plan = run.output("test-cases.json")["execution_plan"]
+        self.assertEqual(["TC-003", "TC-001"], plan["phases"][1]["cases"])
+        report = (run.artifacts / "output" / "execution-plan.md").read_text(encoding="utf-8")
+        phase = report.split("### Invitation lifecycle checks", 1)[1]
+        self.assertLess(phase.index("[TC-003]"), phase.index("[TC-001]"))
+        self.assertIn("TC-003 → TC-001", report)
+        self.assertIn("Parallel execution", report)
+        self.assertIn("semantic phase order", report)
 
     def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
         from procedures import malformed_prose

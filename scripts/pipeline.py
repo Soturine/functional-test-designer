@@ -782,7 +782,8 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
     """Assemble the public suite exclusively from recorded stage results."""
     run, source_state = _load(run_dir)
     design, expanded = _result(run_dir, "design"), _result(run_dir, "expansion")
-    procedures = _result(run_dir, "procedures")["procedures"]
+    procedure_result = _result(run_dir, "procedures")
+    procedures = procedure_result["procedures"]
     tests = [*design["tests"], *expanded["tests"]]
     problems = design_stage.baseline_preserved(design["baseline"], tests)
     if problems:
@@ -1014,6 +1015,7 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
                     for record in source_state["records"]],
         "requirements": public_requirements, "normative_clauses": clauses, "findings": findings,
         "coverage_points": points, "scenarios": families,
+        **({"execution_plan": procedure_result["execution_plan"]} if procedure_result.get("execution_plan") else {}),
         "test_cases": [{
             "id": case["id"], "title": case["title"], "status": case["status"],
             "requirement_refs": case["requirement_refs"], "scenario_refs": case["scenario_refs"],
@@ -1488,7 +1490,7 @@ def render_outputs(canonical_path: Path, artifact_root: Path, formats: Any = Non
     if "MARKDOWN" in selected:
         if organization:
             plan = output / "execution-plan.md"
-            write_text_atomic(plan, render.render_execution_plan(organization, canonical["index"]))
+            write_text_atomic(plan, render.render_execution_plan(organization, canonical["index"], canonical["cases"]))
             files.append(plan)
         (output / "test-cases-md").mkdir(exist_ok=True)
         for path in markdown:
@@ -1829,6 +1831,7 @@ STAGE_GUIDE = {
         "Load, latency and capacity: an expected result may assert a numeric threshold only when the designed Test Case states it. When the sources define no SLA, write a characterization: apply a declared, progressively increasing load (experiment configuration, in the action or test_data), record rate, throughput, latency, errors/timeouts, lost or duplicated operations and integrity failures, stop by the declared method, and report the observed saturation or degradation point — linking the Question that asks for the threshold.",
         "Record only material unknowns (MISSING_ORACLE, AMBIGUOUS_POLICY, UNRESOLVED_PERMISSION, MISSING_EXECUTION_SURFACE, UNKNOWN_SETUP_PATH, EXTERNAL_DEPENDENCY_UNAVAILABLE) or automation-only unknowns (MISSING_FIXTURE, MISSING_SELECTOR, MISSING_ENVIRONMENT). Status and automation readiness are derived from them. The test is who could run it: an automation-only kind means a person can still prepare and run the case with what the sources describe and only a harness lacks the fixture, selector or environment. When nobody could reach the starting state that way (no documented path, or the implementation itself prevents it), the unknown is UNKNOWN_SETUP_PATH (or MISSING_EXECUTION_SURFACE) and the case is not READY.",
         "Classify automation.suitability (HIGH, MEDIUM, LOW, MANUAL_ONLY) and automation.layer independently of readiness.",
+        "When the request calls for a semantic execution sequence, submit an optional execution_plan using references/stage-contracts.md. Use evidence for state or data dependencies. A preceding test's PASS is never a setup method.",
     ],
 }
 

@@ -1008,19 +1008,57 @@ def render_register(index: dict[str, Any], questions: list[dict[str, Any]]) -> s
     return "\n".join(lines)
 
 
-def render_execution_plan(organization: dict[str, Any], index: dict[str, Any]) -> str:
+def render_execution_plan(organization: dict[str, Any], index: dict[str, Any],
+                          cases: list[dict[str, Any]] | None = None) -> str:
     """Markdown view of the organization: every group with its cases in execution order.
     Cases are referenced, never repeated in full."""
     labels = labels_for(index)
     titles = {entry["id"]: entry.get("title", "") for entry in index.get("test_cases", [])}
     post = {case["key"]: case for case in organization.get("post_suite_cases", [])}
     lines = [f"# {labels['execution_plan']}", ""]
+    plan = index.get("execution_plan")
+    position: dict[str, int] = {}
+    if plan:
+        phases, parallel, dependencies, ordered = {
+            "en": ("Execution phases", "Parallel execution", "State and data dependencies", "semantic phase order"),
+            "pt": ("Fases de execução", "Execução em paralelo", "Dependências de estado e dados", "ordem semântica das fases"),
+            "es": ("Fases de ejecución", "Ejecución en paralelo", "Dependencias de estado y datos", "orden semántico de las fases"),
+        }.get(str(index.get("output_locale", "en")).split("-")[0], (
+            "Execution phases", "Parallel execution", "State and data dependencies", "semantic phase order"))
+        by_id = {case["id"]: case for case in cases or []}
+        lines += [f"## {phases}", ""]
+        for phase in plan["phases"]:
+            lines += [f"### {phase['name']}", ""]
+            if phase["parallel"]:
+                lines += [f"_{parallel}_", ""]
+            for case_id in phase["cases"]:
+                position[case_id] = len(position)
+                case = by_id.get(case_id, {})
+                status = case.get("status", "")
+                restoration = case.get("restoration") or case.get("state_contract")
+                marker = " " + " · ".join(part for part in (status, labels.get(restoration, restoration)) if part)
+                lines.append(f"- [{case_id}](test-cases-md/{case_id}.md) — {titles.get(case_id, '')}{marker.rstrip()}")
+            lines.append("")
+        if plan["dependencies"]:
+            lines += [f"### {dependencies}", ""]
+            for dependency in plan["dependencies"]:
+                evidence = dependency["evidence"]
+                lines.append(f"- {dependency['before']} → {dependency['after']} — {dependency['reason']} "
+                             f"({evidence['source']}, {evidence['reference']})")
+            lines.append("")
     for group in organization["groups"]:
         lines += [f"## {group['label']}", ""]
         order = labels.get(f"order_{group['order_source'].lower()}", group["order_source"])
         reference = f" ({group['flow_reference']})" if group.get("flow_reference") else ""
+        members = group["members"]
+        if plan:
+            order = ordered
+            reference = ""
+            members = [{**member, "order": number} for number, member in enumerate(sorted(
+                members, key=lambda member: position.get(member["case"], len(position))
+                if member["origin"] == "CANONICAL" else len(position)), 1)]
         lines += [f"_{labels['plan_order']}: {order}{reference}_", ""]
-        for member in group["members"]:
+        for member in members:
             if member["origin"] == "CANONICAL":
                 lines.append(f"{member['order']}. [{member['case']}](test-cases-md/{member['case']}.md) — {titles.get(member['case'], '')}")
             else:
