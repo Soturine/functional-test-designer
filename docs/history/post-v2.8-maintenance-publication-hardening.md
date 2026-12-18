@@ -1381,3 +1381,24 @@ Python 3.11: `test_doctor` and `test_docs` 19 OK.
 1. Record the `e5da307` full matrix.
 2. Update the owner-facing blockers and decisions list (S.9 successor) and the PR description.
 3. Run the final full matrix on HEAD, then refresh the RC documents for the owner's approval (no tag, merge or release).
+
+### S.27 PM-20 read-only comparison of parallel ADR lineages
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-20: lineage comparison and reconciliation proposal (base/local/remote) | IMPLEMENTED (local) | `scripts/adr_compare.py` finds the common ancestor (the shared prefix of the two `lineage` lists, else the canonical suite) and compares `case_digest` and case state per Test Case. LOCAL_ONLY, REMOTE_ONLY and SAME_CHANGE are proposed (`take`); DIVERGED and ID_COLLISION go to `needs_person`, with the changed fields on each side. Decisions recorded on both sides with the same official id are DUPLICATE (same statement and relationship) or CONTRADICTORY (needs a person). A Question resolved on one side only is KEEP_OPEN. The report has `merged: false, writes: 0`, and no file of the run changes. |
+
+`test_adr_compare` (6 tests, three rounds on the same base):
+- identical rounds give only SAME_CHANGE and DUPLICATE, with nothing for a person;
+- a contradicting decision plus a different note gives DIVERGED for TC-013 (`notes` in the remote fields), not proposed, and the contradiction needs a person;
+- one side against the base gives only LOCAL_ONLY;
+- every file digest of the run is unchanged;
+- KEEP_OPEN for a one-sided resolution, none when both sides resolve;
+- the common-ancestor rule.
+
+**Not covered.** Applying a reconciliation is deliberately absent: it is a new ADR round. Comparing an Azure-side edit (the "remote published improvements" of PM-20) uses the existing three-way prepare diff and is not merged with this report.
+
+**Next concrete step:**
+1. Record the `e5da307` full matrix.
+2. Update the owner-facing status (S.9 successor) and the PR description.
+3. Run the final full matrix on HEAD and refresh the RC.
