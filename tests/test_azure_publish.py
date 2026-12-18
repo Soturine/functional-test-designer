@@ -263,6 +263,22 @@ class ApplyTests(PublisherTestCase):
                                            summary["create_suites"], summary["add_suite_placements"]))
         self.assertEqual(before, len(self.azure.writes()))
 
+    def test_a_manual_suite_order_survives_republication_and_a_removed_placement_is_shown_before_it_returns(self) -> None:
+        """PM-34: FTD only appends missing placements; it has no reorder or removal operation."""
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        suite_id, members = max(self.azure.members.items(), key=lambda item: len(item[1]))
+        self.assertGreater(len(members), 1)
+        members.reverse()  # a person reorders the suite in Azure DevOps
+        reordered = list(members)
+        removed = members.pop()  # and takes one Test Case out of it
+        plan = self.prepare() and json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertEqual(1, plan["summary"]["add_suite_placements"])  # visible before approval
+        self.assertEqual("ADD suite placements    1", next(line for line in ado.publication_preview(plan).splitlines()
+                                                           if line.startswith("ADD suite placements")))
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertEqual(reordered[:-1] + [removed], self.azure.members[suite_id])  # the manual order is kept
+
     def test_cases_synchronized_with_the_previous_representation_update_once_then_stay_unchanged(self) -> None:
         self.prepare()
         pub.apply(self.plan_path(), self.azure, approved=True)
