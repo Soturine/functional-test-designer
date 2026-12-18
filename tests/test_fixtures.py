@@ -107,5 +107,43 @@ class HumanFixtureTests(unittest.TestCase):
         self.assertTrue(all(set(row) == {"name", "description"} for case in cases for row in case["test_data"]))
 
 
+class StepAliasTests(unittest.TestCase):
+    """T07 alias resolution: next to the step that names a declared fixture, the human views show
+    what it means. Only declared names with details count, by exact whole-word match; nothing is
+    inferred from the text's shape, and a suite without fixture details renders as before."""
+
+    def rendered(self, mutate) -> str:
+        run = HumanFixtureTests.run_through(self, mutate)
+        run.submit("procedures")
+        pipeline.finalize_run(run.run_dir, ["JSON"])
+        pipeline.render_run(run.run_dir, ["MARKDOWN", "HTML"])
+        output = run.artifacts / "output"
+        return "\n".join(p.read_text(encoding="utf-8") for p in (output / "test-cases-md").glob("*.md")) \
+            + (output / "report.html").read_text(encoding="utf-8")
+
+    def test_a_step_shows_the_meaning_of_the_fixtures_it_names(self) -> None:
+        text = self.rendered(manual())
+        self.assertRegex(text, r"Informar PALETE_NOVO_A e POSICAO_LIVRE_A e confirmar a entrada\.<br>_Dados neste "
+                               r"passo_: \*\*PALETE_NOVO_A\*\* \u2014 [^|;]+; \*\*POSICAO_LIVRE_A\*\* \u2014 ")
+        self.assertIn('<small class="step-data">Dados neste passo: <strong>PALETE_NOVO_A</strong>', text)
+        # a step that names no fixture gets nothing
+        self.assertNotIn("Abrir a tela de entrada de paletes.<br>", text)
+
+    def test_without_fixture_details_the_steps_render_as_before(self) -> None:
+        def default(pack: dict) -> None:
+            pack.pop("profile", None)
+        text = self.rendered(default)
+        self.assertNotIn("Dados neste passo", text)
+        self.assertNotIn("step-data", text.split("</style>", 1)[-1])
+
+    def test_only_exact_declared_names_match(self) -> None:
+        from common import step_fixtures
+        rows = [{"name": "ITEM_A", "description": "d", "how_to_obtain": "h"},
+                {"name": "ITEM_B", "description": "d"}]
+        self.assertEqual(["ITEM_A"], [r["name"] for r in step_fixtures("Use ITEM_A, then ITEM_B.", rows)])
+        self.assertEqual([], step_fixtures("Use ITEM_AB and XITEM_A and ITEM_C.", rows))
+        self.assertEqual([], step_fixtures("Use ITEM_A.", None))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, fixture_details, read_json, write_json
+from common import artifact_root_of, file_digest, fixture_details, read_json, step_data_label, step_fixtures, write_json
 
 LABELS = {
     "en": {
@@ -243,7 +243,12 @@ table{border-collapse:collapse;width:100%;background:var(--card)}td,th{border:1p
 
 
 def _case_html(case: dict[str, Any], l: dict[str, str]) -> str:
-    rows = "".join(f"<tr><td>{s['step']}</td><td>{_e(s['action'])}</td><td>{_e(s.get('expected_result') or '')}</td></tr>"
+    def used(step: dict[str, Any]) -> str:  # T07: the meaning of each declared fixture the step names
+        rows = step_fixtures(f"{step.get('action') or ''} {step.get('expected_result') or ''}", case.get("test_data"))
+        return (f"<br><small>{_e(step_data_label(l.get('_language')))}: "
+                + "; ".join(f"<code>{_e(r['name'])}</code> \u2014 {_e(r.get('description'))}" for r in rows)
+                + "</small>") if rows else ""
+    rows = "".join(f"<tr><td>{s['step']}</td><td>{_e(s['action'])}{used(s)}</td><td>{_e(s.get('expected_result') or '')}</td></tr>"
                    for s in case.get("steps", []))
     lists = "".join(f"<p><b>{_e(l[field])}</b></p><ul>{''.join(f'<li>{_e(v)}</li>' for v in case.get(field, []))}</ul>"
                     for field in ("preconditions", "cleanup") if case.get(field))

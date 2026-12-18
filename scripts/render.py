@@ -19,7 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import fixture_details, write_text_atomic  # noqa: E402
+from common import fixture_details, step_data_label, step_fixtures, write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
 
@@ -351,7 +351,10 @@ def render_case_markdown(
     for step in case["steps"]:
         expected = step["expected_result"] or labels["needs_answer"]
         flag = labels["yes"] if step["needs_clarification"] else labels["no"]
-        steps.append(f"| {step['step']} | {_inline(step['action'])} | {_inline(expected)} | {flag} |")
+        used = _step_data(step, case["test_data"], labels.get("_language"))
+        note = (f"<br>_{step_data_label(labels.get('_language'))}_: "
+                + "; ".join(f"**{name}** \u2014 {_inline(text)}" for name, text in used)) if used else ""
+        steps.append(f"| {step['step']} | {_inline(step['action'])}{note} | {_inline(expected)} | {flag} |")
     requirement_names = [
         requirement_label(requirements[ref]) if ref in requirements else ref
         for ref in case["requirement_refs"]
@@ -485,12 +488,23 @@ def _data(rows: list[dict[str, Any]], empty: str, language: str | None = None) -
     ) + "</ul>"
 
 
-def _steps(steps: list[dict[str, Any]], labels: dict[str, str]) -> str:
+def _step_data(step: dict[str, Any], data: list[dict[str, Any]] | None, language: str | None) -> list[tuple[str, str]]:
+    """T07: each declared fixture the step names, with its meaning, next to the step."""
+    text = f"{step.get('action') or ''} {step.get('expected_result') or ''}"
+    return [(str(row["name"]), str(row.get("description") or "")) for row in step_fixtures(text, data)]
+
+
+def _steps(steps: list[dict[str, Any]], labels: dict[str, str], data: list[dict[str, Any]] | None = None) -> str:
     rows = []
+    language = labels.get("_language")
     for step in steps:
         expected = step.get("expected_result")
         cell = esc(expected) if expected is not None else f'<span class="needs-answer">{esc(labels["needs_answer"])}</span>'
-        rows.append(f'<tr><td class="step-number">{esc(step["step"])}</td><td>{esc(step["action"])}</td><td>{cell}</td></tr>')
+        used = _step_data(step, data, language)
+        note = (f'<br><small class="step-data">{esc(step_data_label(language))}: '
+                + "; ".join(f"<strong>{esc(name)}</strong> \u2014 {esc(text)}" for name, text in used)
+                + "</small>") if used else ""
+        rows.append(f'<tr><td class="step-number">{esc(step["step"])}</td><td>{esc(step["action"])}{note}</td><td>{cell}</td></tr>')
     return (
         '<div class="table-wrap"><table class="steps"><thead><tr><th scope="col">#</th>'
         f'<th scope="col">{esc(labels["action"])}</th><th scope="col">{esc(labels["expected"])}</th></tr></thead>'
@@ -787,7 +801,7 @@ def render_case_body(
       <section><h3>{esc(labels['preconditions'])}</h3>{_list(case.get('preconditions', []), none)}</section>
       <section><h3>{esc(labels['test_data'])}</h3>{_data(case.get('test_data', []), none, labels.get('_language'))}</section>
     </div>
-    <section><h3>{esc(labels['steps'])}</h3>{_steps(case['steps'], labels)}</section>
+    <section><h3>{esc(labels['steps'])}</h3>{_steps(case['steps'], labels, case.get('test_data'))}</section>
     <div class="two-column">
       <section><h3>{esc(labels['postconditions'])}</h3>{_list(case.get('postconditions', []), none)}</section>
       <section><h3>{esc(labels['cleanup'])}</h3>{_list(case.get('cleanup', []), none)}</section>
@@ -948,8 +962,10 @@ def render_post_suite_template(case: dict[str, Any], labels: dict[str, str]) -> 
     data = "".join(f"<tr><th>{esc(row.get('name'))}</th><td>{esc(row.get('description'))}"
                    + "".join(f"<br>{esc(label)}: {esc(text)}" for label, text in fixture_details(row, labels.get("_language")))
                    + "</td></tr>" for row in case.get("test_data", []))
-    steps = "".join(f"<li><strong>{esc(step.get('action'))}</strong><br>{esc(step.get('expected_result') or '')}</li>"
-                    for step in case.get("steps", []))
+    steps = "".join(f"<li><strong>{esc(step.get('action'))}</strong><br>{esc(step.get('expected_result') or '')}"
+                    + "".join(f"<br><small>{esc(name)} \u2014 {esc(text)}</small>"
+                              for name, text in _step_data(step, case.get("test_data"), labels.get("_language")))
+                    + "</li>" for step in case.get("steps", []))
     unknowns = [f"{u.get('kind')}: {u.get('detail')}" for u in case.get("unknowns", [])]
     sections = [
         (labels["post_suite_rationale"], f"<p>{esc(case.get('rationale', ''))}</p>"),

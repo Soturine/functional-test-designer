@@ -415,6 +415,26 @@ FIXTURE_DETAIL_LABELS = {
 }
 
 
+STEP_DATA_LABEL = {"en": "Data in this step", "pt": "Dados neste passo", "es": "Datos en este paso"}
+
+
+def step_fixtures(text: Any, rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """T07 alias resolution: the declared fixtures with details that a step names, in test_data
+    order. A fixture counts only by its exact declared name as a whole word: the runtime never
+    infers a fixture from the text's shape. Rows without details are never matched, so a suite whose
+    fixtures carry no details renders exactly as before."""
+    found = []
+    for row in rows or []:
+        name = str(row.get("name") or "")
+        if name and fixture_details(row) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", str(text or "")):
+            found.append(row)
+    return found
+
+
+def step_data_label(locale: str | None) -> str:
+    return STEP_DATA_LABEL.get(str(locale or "en").split("-")[0].lower(), STEP_DATA_LABEL["en"])
+
+
 def fixture_details(row: dict[str, Any], locale: str | None = "en") -> list[tuple[str, str]]:
     """The optional details of a test_data row as (label, text) pairs, in field order; empty for a
     row with only name and description, so such rows render exactly as before."""

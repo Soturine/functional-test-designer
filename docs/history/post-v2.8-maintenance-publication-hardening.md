@@ -1182,3 +1182,23 @@ Targeted run on Python 3.11: 164 OK across `test_adr`, `test_case_context`, `tes
    - PM-38: variant-specific conditional oracles;
    - DGF-01/05/08/09.
 3. Live, real-host and local-inference items stay BLOCKED (S.9).
+
+### S.18 T07 alias resolution beside the step (addendum rev. 2, §3.1.1)
+
+The addendum asks that a person can run a step without guessing what an alias means. It asks that the context sit next to the step when indispensable, and that the runtime never create meaning from regex or alias names.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| T07: per-step fixture meaning | IMPLEMENTED (local) | `common.step_fixtures` returns the declared `test_data` rows that a step names, matched by exact whole-word declared name. Only rows with T07 details count, so a suite without details renders byte-identically. Markdown, report HTML, the post-suite view and the ADR view show "Data in this step" (en/pt/es) with each fixture's agent-written description beside the step. Steps, names and bindings are unchanged, and the FTE and Azure contracts are untouched (the opt-in Azure setup step already carries the whole dictionary). |
+
+`StepAliasTests` (3 tests):
+- the meaning reaches Markdown and HTML on the Portuguese pack;
+- a step that names no fixture gets nothing;
+- a default run shows nothing;
+- prefixes, superstrings and undeclared names never match.
+
+Python 3.11: `test_fixtures` 9 OK; 129 OK across render, ADR and profiles; 328 OK across the Azure, post-suite, challenge, firewall, workflow and docs modules.
+
+T07 with an unfamiliar reviewer, and T13, stay NOT_RUN (BLOCKED: they need a person).
+
+**Next concrete step:** record the result of the `5b8e5ab` full matrix (running), then continue S.17's list: PM-21, PM-15/16, PM-37, PM-38, then T09 (profile-change recomputation) and T04 (Azure/FTE matrix projection).
