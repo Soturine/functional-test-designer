@@ -164,6 +164,53 @@ class ThreeWayTests(Base):
         self.assertEqual("CONFLICTS", pub.apply(self.plan_path, self.azure, approved=True)["status"])
         self.assertEqual("<p>edited by a tester</p>", self.azure.items[self.work_item]["fields"]["System.Description"])
 
+    def _reserialize_steps(self) -> None:
+        """A provider re-serialization (padding before closing tags) and an unrelated edit."""
+        steps = self.azure.items[self.work_item]["fields"]["Microsoft.VSTS.TCM.Steps"]
+        self.azure.edit(self.work_item, **{"Microsoft.VSTS.TCM.Steps": steps.replace(
+            "</parameterizedString>", " </parameterizedString>"), "System.State": "Closed"})
+
+    def _rewrite_state(self, change) -> None:
+        state_path = self.run.run_dir / "integration-state" / "azure-devops.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        change(state["test_cases"][self.key])
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    def test_a_provider_reserialization_is_not_a_managed_edit(self) -> None:
+        """PM-29 in three_way (A05/A06): rebase after a re-serialization, without a write."""
+        self.assertEqual(ado.STRUCTURE_VERSION, self.mapping()["test_cases"][self.key]["structure_hashes"]["version"])
+        self._reserialize_steps()
+        plan = self.prepare(rebase_unmanaged=True)
+        operation = self.ops(plan)[self.key]
+        self.assertEqual(("UNCHANGED", [], ["Microsoft.VSTS.TCM.Steps"]),
+                         (operation["action"], operation["diagnosis"]["remote_changed_managed"],
+                          operation["diagnosis"].get("representation_only")))
+        before = len(self.azure.writes())
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual([], [w for w in self.azure.writes()[before:] if w in {"create_test_case", "update_test_case"}])
+
+    def test_a_material_or_structural_remote_edit_stays_managed(self) -> None:
+        fields = self.azure.items[self.work_item]["fields"]
+        cases = (("Microsoft.VSTS.TCM.Steps", '<steps id="0" last="1"></steps>'),  # oracle removed
+                 ("System.Description", fields["System.Description"].replace("<h3>", '<h3 style="display:none">', 1)))
+        for name, value in cases:
+            self.assertNotEqual(fields[name], value, name)
+            original = dict(fields)
+            self.azure.edit(self.work_item, **{name: value})
+            operation = self.ops(self.prepare(rebase_unmanaged=True))[self.key]
+            self.assertEqual(("CONFLICT", [name]), (operation["action"], operation["diagnosis"]["remote_changed_managed"]), name)
+            self.azure.edit(self.work_item, **original)
+
+    def test_without_a_matching_structure_base_the_raw_hash_decides(self) -> None:
+        """Mappings written before this change (or by another normalization) stay conservative."""
+        recorded = self.mapping()["test_cases"][self.key]["structure_hashes"]
+        self._reserialize_steps()
+        for name, base in (("no structure base", None), ("another version", {**recorded, "version": "another"})):
+            self._rewrite_state(lambda entry: entry.update(structure_hashes=base) if base else entry.pop("structure_hashes", None))
+            operation = self.ops(self.prepare(rebase_unmanaged=True))[self.key]
+            self.assertEqual(("CONFLICT", ["Microsoft.VSTS.TCM.Steps"]),
+                             (operation["action"], operation["diagnosis"]["remote_changed_managed"]), name)
+
     def test_a_manual_tag_survives_an_update(self) -> None:
         tags = self.azure.items[self.work_item]["fields"]["System.Tags"]
         self.azure.edit(self.work_item, **{"System.Tags": tags + "; regression-q4"})

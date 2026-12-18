@@ -1049,6 +1049,31 @@ def field_hashes(fields: dict[str, Any]) -> dict[str, str]:
             for name, value in fields.items()}
 
 
+# PM-29 in the three-way base: the canonical structure FTD wrote, per structured field, so a
+# provider re-serialization after an unrelated revision is not read as a managed edit. Versioned:
+# another normalization version falls back to the raw hash (conservative, never a looser match).
+STRUCTURE_VERSION = "pm29-1"
+
+
+def structure_digest(name: str, value: Any) -> str | None:
+    """The hash of a structured field's canonical structure (what compare_field calls
+    REPRESENTATION_ONLY maps to one digest), or None when it cannot be read."""
+    text = str(value or "")
+    if len(text) > MAX_STRUCTURED_FIELD:
+        return None
+    if name == "Microsoft.VSTS.TCM.Steps":
+        parsed = parse_steps(text)
+        return None if parsed is None else _hash({"v": parsed[1]})
+    if name == "System.Description":
+        return _hash({"v": html_structure(text)})
+    return None
+
+
+def structure_hashes(fields: dict[str, Any]) -> dict[str, Any]:
+    digests = {name: structure_digest(name, fields[name]) for name in STRUCTURED_FIELDS if name in fields}
+    return {"version": STRUCTURE_VERSION, "fields": {k: v for k, v in digests.items() if v is not None}}
+
+
 def three_way(prior: dict[str, Any], detail: dict[str, Any], local_fields: dict[str, Any]) -> dict[str, Any]:
     """Which fields changed remotely since FTD last wrote them (base), and which FTD would change now.
     A manual tag added remotely is not a change of a managed field: FTD keeps it on update."""
@@ -1056,7 +1081,9 @@ def three_way(prior: dict[str, Any], detail: dict[str, Any], local_fields: dict[
     if not base:
         return {"base": "UNKNOWN", "note": "published before v2.7.0; base field values were not recorded"}
     remote_fields = detail.get("fields") or {}
-    changed = []
+    structure = prior.get("structure_hashes") or {}
+    structure = structure.get("fields", {}) if structure.get("version") == STRUCTURE_VERSION else {}
+    changed, representation = [], []
     for name, hashed in base.items():
         value = remote_fields.get(name)
         if name == "System.Tags":
@@ -1064,10 +1091,14 @@ def three_way(prior: dict[str, Any], detail: dict[str, Any], local_fields: dict[
             if not written <= set(split_tags(value)):
                 changed.append(name)  # an FTD-written tag was removed remotely
         elif _hash({"v": value}) != hashed:
-            changed.append(name)
+            if name in structure and structure_digest(name, value) == structure[name]:
+                representation.append(name)  # re-serialized by the provider, same structure
+            else:
+                changed.append(name)
     local = [name for name, value in field_hashes(local_fields).items() if base.get(name) != value]
     return {"base": "KNOWN", "remote_changed_managed": sorted(changed), "local_changes": sorted(local),
             "both_changed": sorted(set(changed) & set(local)),
+            **({"representation_only": sorted(representation)} if representation else {}),
             "remote_rev": detail.get("rev")}
 
 
@@ -1210,7 +1241,8 @@ def apply_publication_plan(
             work_item_of[key] = int(created["id"])
             entries[key] = {"external_id": str(created["id"]), "project_id": project_id,
                             "last_synchronized_version": created["rev"], "content_hash": op["content_hash"],
-                            "field_hashes": field_hashes(fields), "tags": split_tags(fields.get("System.Tags"))}
+                            "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "tags": split_tags(fields.get("System.Tags"))}
             record({"event": "DONE", "kind": "create_test_case", "export_key": key, "work_item_id": int(created["id"]),
                     "rev": created["rev"]})
             save(mapping)
@@ -1225,7 +1257,8 @@ def apply_publication_plan(
             work_item_of[key] = int(op["work_item_id"])
             entries[key] = {"external_id": str(op["work_item_id"]), "project_id": project_id,
                             "last_synchronized_version": updated["rev"], "content_hash": op["content_hash"],
-                            "field_hashes": field_hashes(fields), "tags": split_tags(fields.get("System.Tags"))}
+                            "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "tags": split_tags(fields.get("System.Tags"))}
             record({"event": "DONE", "kind": "update_test_case", "export_key": key, "rev": updated["rev"]})
             save(mapping)
         elif op["action"] == "UNCHANGED":
