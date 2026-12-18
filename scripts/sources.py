@@ -26,6 +26,7 @@ TEXT_EXTENSIONS = {
     ".md", ".txt", ".rst", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".htm", ".json",
     ".yaml", ".yml", ".toml", ".ini", ".cfg", ".sql", ".xml", ".csv", ".feature", ".java",
     ".cs", ".go", ".rb", ".php", ".kt", ".swift", ".sh", ".css", ".scss", ".vue",
+    ".log",  # PM-24: execution, migration and restoration logs are evidence like any text
 }
 BINARY_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".gz", ".zip", ".exe", ".dll", ".pyc",
@@ -61,6 +62,34 @@ EXTRACTED_LAYER = {
 # What the runtime snapshot of a file is: the whole original, only a PDF text layer, a
 # user-supplied transcription, or nothing at all.
 SNAPSHOT_KINDS = ("FULL_TEXT", "TEXT_LAYER", "TRANSCRIPTION", "NONE")
+
+
+# PM-24: a byte-order mark names the encoding; without one, UTF-8 and then Latin-1 (as before).
+_BOMS = ((b"\xff\xfe\x00\x00", "utf-32", "UTF-32 text"), (b"\x00\x00\xfe\xff", "utf-32", "UTF-32 text"),
+         (b"\xff\xfe", "utf-16", "UTF-16 text"), (b"\xfe\xff", "utf-16", "UTF-16 text"))
+
+
+def _universal_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")  # what Path.read_text always did
+
+
+def decode_text(raw: bytes) -> tuple[str | None, str]:
+    """(text, how it was decoded), or (None, why not). UTF-8 without a mark decodes exactly as it
+    always did. NUL bytes without a mark are binary or UTF-16 without a mark: refused, never
+    turned into Latin-1 text that would look read."""
+    for mark, codec, label in _BOMS:
+        if raw.startswith(mark):
+            try:
+                return _universal_newlines(raw.decode(codec)), label
+            except UnicodeDecodeError:
+                return None, f"{label} with an invalid byte sequence: not decoded"
+    try:
+        return _universal_newlines(raw.decode("utf-8")), "UTF-8 text"
+    except UnicodeDecodeError:
+        pass
+    if b"\x00" in raw:
+        return None, "NUL bytes without a byte-order mark (binary, or UTF-16 without a mark): not decoded"
+    return _universal_newlines(raw.decode("latin-1")), "Latin-1 text"
 
 
 def source_format(path: Path | str) -> str:
@@ -283,11 +312,13 @@ def _read(path: Path) -> tuple[str | None, str, str, dict[str, Any]]:
                 {"page_count": pages})
     if suffix in TEXT_EXTENSIONS or not suffix:
         try:
-            return path.read_text(encoding="utf-8"), "READ", "UTF-8 text", {}
-        except UnicodeDecodeError:
-            return path.read_text(encoding="latin-1"), "READ", "Latin-1 text", {}
+            raw = path.read_bytes()
         except OSError as exc:
             return None, "FAILED", f"read failed: {type(exc).__name__}", {}
+        text, how = decode_text(raw)
+        if text is None:
+            return None, "FAILED", how, {}
+        return text, "READ", how, {}
     return None, "UNSUPPORTED", f"unsupported format {suffix}", {}
 
 
