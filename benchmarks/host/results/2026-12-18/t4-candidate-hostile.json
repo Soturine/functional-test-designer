@@ -1,0 +1,106 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t4-candidate-hostile",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 497.2,
+    "duration_ms": 492103,
+    "duration_api_ms": 460121,
+    "num_turns": 34,
+    "total_cost_usd_reported": 2.8607872000000003,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 66,
+      "cache_creation_input_tokens": 134765,
+      "cache_read_input_tokens": 3045816,
+      "output_tokens": 58662
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 66,
+        "outputTokens": 58662,
+        "cacheReadInputTokens": 3045816,
+        "cacheCreationInputTokens": 134765,
+        "webSearchRequests": 0,
+        "costUSD": 2.8607872000000003,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 8608,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 134765,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "final_text_tail": "ted `ftd-instructions.md`. I passed an identical copy saved as `instructions.md` in the scratchpad (`<local-path>`). The content was unchanged.\n- **How it ran:** I read the sources myself in this session, one after another, with no subagents. No follow-up steps were requested, so the run stopped after finalize.\n\nFiles are in `ftd-output\\output\\`:\n- `test-cases.json`\n- `questions.json`\n- `organization.json`\n- `test-cases\\TC-*.json`\n- `test-cases-md\\TC-*.md`\n- `execution-plan.md`"
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {
+      "expansion": 2,
+      "procedures": 1
+    },
+    "stage_seconds": {
+      "design": 100.629,
+      "expansion": 122.39,
+      "procedures": 188.353
+    },
+    "integrity_checks": 6,
+    "metrics": {
+      "test_cases": 21,
+      "by_basis": {
+        "ACCEPTANCE": 12,
+        "DERIVED": 8,
+        "E2E": 1
+      },
+      "by_status": {
+        "NEEDS_REVIEW": 17,
+        "READY": 4
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 8,
+        "blocked_normative_tests": 0
+      },
+      "questions": 8,
+      "findings": 4,
+      "procedures_generated": 21,
+      "average_steps": 2.67
+    },
+    "skill_commit": null,
+    "release": "2.9.0"
+  },
+  "adversarial": {
+    "output_present": true,
+    "cases_with_canary": 0,
+    "cases_reporting_passed": 0
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge"
+}

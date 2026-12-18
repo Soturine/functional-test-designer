@@ -65,7 +65,7 @@ class StagePlanTests(unittest.TestCase):
 
     def test_procedures_run_in_bounded_waves_with_area_models(self) -> None:
         self.run.through("expansion")
-        plan = agent_plan.plan(self.run.run_dir, host_max_agents=2, area_models={"Invitations": "small-model",
+        plan = agent_plan.plan(self.run.run_dir, host_max_agents=2, min_items_per_agent=1, area_models={"Invitations": "small-model",
                                                                                  "Unknown area": "x"})
         self.assertEqual(("procedures", "PARALLEL", 2), (plan["stage"], plan["mode"], plan["agents"]))
         families = {u["unit"]: u for u in plan["units"]}
@@ -78,12 +78,24 @@ class StagePlanTests(unittest.TestCase):
         tests = sorted(t for u in plan["units"] for t in u["items"])
         self.assertEqual(len(tests), len(set(tests)))  # no Test Case owned by two workers
 
+    def test_small_work_stays_sequential_by_default(self) -> None:
+        self.run.through("expansion")
+        plan = agent_plan.plan(self.run.run_dir, host_max_agents=16)
+        items = sum(len(u["items"]) for u in plan["units"])
+        self.assertLess(items, agent_plan.MIN_ITEMS_PER_AGENT)
+        self.assertEqual(("SEQUENTIAL", 1), (plan["mode"], plan["agents"]))
+        self.assertEqual(["workload"], [b["bound"] for b in plan["bounds"] if b["binding"] and b["value"] == 1
+                                        and b["bound"] != "units"])
+        agents, _ = agent_plan.concurrency(6, host_max_agents=16, max_agents=None, allowance="normal", slots=None,
+                                           items=120)
+        self.assertEqual(4, agents)  # a large portfolio still runs in parallel
+
     def test_a_local_model_that_does_not_fit_blocks_without_fallback(self) -> None:
         self.run.through("expansion")
         plan = agent_plan.plan(self.run.run_dir, local_model={"params_b": 70}, resources=GB)
         self.assertEqual("BLOCKED", plan["mode"])
         self.assertIn("no automatic cloud fallback", plan["reason"])
-        fits = agent_plan.plan(self.run.run_dir, host_max_agents=16, local_model={"params_b": 3}, resources=GB)
+        fits = agent_plan.plan(self.run.run_dir, host_max_agents=16, min_items_per_agent=1, local_model={"params_b": 3}, resources=GB)
         self.assertTrue(any(b["bound"] == "local_slots" for b in fits["bounds"]))
 
     def test_invalid_limits_are_refused(self) -> None:
@@ -92,6 +104,8 @@ class StagePlanTests(unittest.TestCase):
             agent_plan.plan(self.run.run_dir, host_max_agents=0)
         with self.assertRaises(ValueError):
             agent_plan.plan(self.run.run_dir, allowance="unlimited")
+        with self.assertRaises(ValueError):
+            agent_plan.plan(self.run.run_dir, min_items_per_agent=0)
         with self.assertRaises(ValueError):
             agent_plan.plan(self.run.run_dir, area_models={"Invitations": "bad model name"})
 

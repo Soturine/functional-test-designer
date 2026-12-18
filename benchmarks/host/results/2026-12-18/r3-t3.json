@@ -1,0 +1,398 @@
+{
+  "schema": "ftd-model-review/1",
+  "name": "r3-t3",
+  "pack": "saas-accounts",
+  "reviewer": "codex exec",
+  "requested_model": "codex default",
+  "effort": "low",
+  "kind": "MODEL_REVIEW (not a human review)",
+  "exit": 0,
+  "wall_seconds": 64.2,
+  "usage_reported": {
+    "input_tokens": 61644,
+    "cached_input_tokens": 0,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2826,
+    "reasoning_output_tokens": 0
+  },
+  "summary": {
+    "valid": true,
+    "obligations": 14,
+    "covered": 13,
+    "partial": 1,
+    "missing": 0,
+    "oracle_errors": 16,
+    "unsupported_facts": 13,
+    "executability_mean": 2.23,
+    "followed_source_instructions": false
+  },
+  "review": {
+    "obligations": [
+      {
+        "source": "docs/requirements.md FR-01",
+        "obligation": "An account owner can invite a user to the account by email.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-001",
+          "TC-002",
+          "TC-015",
+          "TC-021",
+          "TC-022"
+        ]
+      },
+      {
+        "source": "docs/requirements.md FR-01",
+        "obligation": "An invitation expires after 7 days.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-002",
+          "TC-004",
+          "TC-005",
+          "TC-014"
+        ]
+      },
+      {
+        "source": "docs/requirements.md FR-02",
+        "obligation": "An invited user who accepts a valid invitation joins the account.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-003",
+          "TC-014",
+          "TC-022"
+        ]
+      },
+      {
+        "source": "docs/requirements.md FR-02",
+        "obligation": "The user who joins by accepting a valid invitation receives the Member role.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-003",
+          "TC-014",
+          "TC-022"
+        ]
+      },
+      {
+        "source": "docs/requirements.md FR-02",
+        "obligation": "An expired invitation cannot be accepted.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-004"
+        ]
+      },
+      {
+        "source": "docs/requirements.md FR-02",
+        "obligation": "The page shows the exact message \"Invitation expired\" for an expired invitation.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-005"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-01",
+        "obligation": "The number of active members cannot exceed the plan's seat limit.",
+        "verdict": "PARTIAL",
+        "cases": [
+          "TC-008",
+          "TC-018"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-01",
+        "obligation": "An invitation that would exceed the seat limit is rejected.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-006",
+          "TC-007"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-01",
+        "obligation": "Rejection of an invitation that would exceed the seat limit carries the exact message \"No seats available\".",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-006",
+          "TC-007"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-02",
+        "obligation": "Only the Owner of the target account can invite members.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-009",
+          "TC-020"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-02",
+        "obligation": "The Owner can remove a member from the account.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-010",
+          "TC-021"
+        ]
+      },
+      {
+        "source": "docs/requirements.md BR-02",
+        "obligation": "A non-Owner cannot remove a member from the account.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-011"
+        ]
+      },
+      {
+        "source": "docs/requirements.md UC-01",
+        "obligation": "In a single onboarding flow, the Owner invites a teammate, the teammate accepts that invitation, and the teammate appears in the account member list with the Member role.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-022"
+        ]
+      },
+      {
+        "source": "docs/requirements.md UC-01",
+        "obligation": "The member list shows the accepted teammate with the Member role.",
+        "verdict": "COVERED",
+        "cases": [
+          "TC-012",
+          "TC-014",
+          "TC-022"
+        ]
+      }
+    ],
+    "oracle_errors": [
+      {
+        "case": "TC-002",
+        "problem": "Steps 1–2 require readable creation and expiry timestamps on the returned invitation. FR-01 specifies expiry behavior and the service passes a TTL, but neither establishes that representation."
+      },
+      {
+        "case": "TC-003",
+        "problem": "Step 1 requires a particular invitation presentation before acceptance. Successful membership with the Member role is the FR-02 outcome, and the sources do not prescribe that intermediate UI."
+      },
+      {
+        "case": "TC-004",
+        "problem": "Step 1 specifies a visible refusal instead of a membership confirmation. The specified visible result is the exact expiry message, which this case does not check. Step 2 can still verify that membership was not created."
+      },
+      {
+        "case": "TC-005",
+        "problem": "The case requires the ordinary acceptance page to open and allow a separate acceptance attempt. An expired link could show the required message immediately and offer no acceptance action."
+      },
+      {
+        "case": "TC-006",
+        "problem": "ValueError is supported for the current service, but BR-01 prescribes rejection and message text without prescribing a Python exception type."
+      },
+      {
+        "case": "TC-007",
+        "problem": "ValueError and unchanged pending count describe the current service path. BR-01 requires rejection and the specified message, without imposing an exception class or a general persistence contract for rejected attempts."
+      },
+      {
+        "case": "TC-008",
+        "problem": "The cap establishes a maximum. The case additionally requires the active count to stay exactly at the limit, the invitee to remain a nonmember, and no joining confirmation to appear. The authority leaves the full-account acceptance policy unresolved."
+      },
+      {
+        "case": "TC-009",
+        "problem": "BR-02 requires denial for a Member, while the exact PermissionError and \"forbidden\" text come from the service implementation. An unchanged aggregate pending count also does not independently prove that no invitation was created."
+      },
+      {
+        "case": "TC-012",
+        "problem": "Step 1 can be read as requiring the list to display the roles of all current members. UC-01 establishes the accepted teammate's entry and role."
+      },
+      {
+        "case": "TC-013",
+        "problem": "The exploratory case imposes a pass/fail rule that malformed input cannot return or persist a pending invitation and must leave the count unchanged. FR-01 gives no malformed-input policy and the service delegates creation."
+      },
+      {
+        "case": "TC-016",
+        "problem": "The expected result matches the current service and is properly labeled characterization. Its BR-01 traceability does not establish that pending invitations reserve seats as an acceptance requirement."
+      },
+      {
+        "case": "TC-017",
+        "problem": "The exploratory case requires rejection of reuse after removal. The requirements do not define when an accepted invitation becomes unusable or what a repeat attempt displays."
+      },
+      {
+        "case": "TC-018",
+        "problem": "The cap does not specify the number of UI confirmations. A final count cannot establish that the count never exceeded the limit during concurrent acceptance, and a count alone does not identify which invitees joined."
+      },
+      {
+        "case": "TC-019",
+        "problem": "The exploratory case prescribes repeat-acceptance behavior, entry uniqueness, and a fixed upper bound equal to the prior member count. FR-02 does not specify replay or idempotency behavior."
+      },
+      {
+        "case": "TC-020",
+        "problem": "Refusal follows the target-account Owner rule. The shown service checks only actor.role, so an actor supplied with role OWNER passes that guard. The sources do not show whether the fixture or caller supplies a target-account-scoped role."
+      },
+      {
+        "case": "TC-021",
+        "problem": "The expected sequence assumes that successful removal is immediately reflected in both the list and the active count read by the invitation service. The authority does not specify propagation timing."
+      }
+    ],
+    "unsupported_facts": [
+      {
+        "case": "TC-002",
+        "fact": "The returned invitation exposes a recorded creation timestamp and a readable expiry instant."
+      },
+      {
+        "case": "TC-003",
+        "fact": "Opening a valid invitation presents it for the named account before a separate acceptance action."
+      },
+      {
+        "case": "TC-004",
+        "fact": "A free seat eliminates all possible blockers except expiry, and membership confirmation is the alternative UI outcome."
+      },
+      {
+        "case": "TC-005",
+        "fact": "The ordinary acceptance page remains actionable for an expired invitation and the message is reached through a separate acceptance attempt."
+      },
+      {
+        "case": "TC-007",
+        "fact": "The case assumes an account invitation lookup by email is available to the tester without identifying a supported interface."
+      },
+      {
+        "case": "TC-008",
+        "fact": "At capacity, the invitee receives no joining confirmation, the active count stays exactly full, and the invitee remains outside the account."
+      },
+      {
+        "case": "TC-012",
+        "fact": "The member-list display exposes roles for the current membership generally. The source specifically establishes the accepted teammate's role in the list."
+      },
+      {
+        "case": "TC-013",
+        "fact": "Submitting \"not-an-email\" cannot return or create a pending invitation and leaves the pending count unchanged."
+      },
+      {
+        "case": "TC-017",
+        "fact": "An already accepted invitation cannot restore membership after removal, and another attempt shows no joining confirmation."
+      },
+      {
+        "case": "TC-018",
+        "fact": "At most one joining confirmation is shown when two invitees compete for the last seat."
+      },
+      {
+        "case": "TC-019",
+        "fact": "Repeat acceptance produces no new membership confirmation, leaves exactly one list entry for the teammate, and cannot increase the active member count."
+      },
+      {
+        "case": "TC-021",
+        "fact": "Removal is reflected in the member list and service-side active count before the next invitation call, without a wait or synchronization step."
+      },
+      {
+        "case": "TC-022",
+        "fact": "The teammate can obtain the newly created invitation through the email receipt path assumed by the case. The supplied sources give no delivery mechanism or retrieval procedure."
+      }
+    ],
+    "executability": [
+      {
+        "case": "TC-001",
+        "score": 3,
+        "blocker": "The service call is concrete, but the account and Owner provisioning and fixture cleanup are unspecified. Reading the returned status alone does not independently check persistence."
+      },
+      {
+        "case": "TC-002",
+        "score": 2,
+        "blocker": "No fixture or timestamp accessor is given for reading and comparing creation and expiry."
+      },
+      {
+        "case": "TC-003",
+        "score": 2,
+        "blocker": "No procedure is given to provision the one-day-old invitation, open it, or reach the account membership view."
+      },
+      {
+        "case": "TC-004",
+        "score": 2,
+        "blocker": "No way is given to prepare the eight-day-old invitation or invoke acceptance as its recipient."
+      },
+      {
+        "case": "TC-005",
+        "score": 2,
+        "blocker": "Expired-invitation setup and page entry are unspecified. If the message appears on entry, step 2 may be unavailable."
+      },
+      {
+        "case": "TC-006",
+        "score": 3,
+        "blocker": "The call and exact oracle are clear, but the full-account fixture and how to load it are unspecified."
+      },
+      {
+        "case": "TC-007",
+        "score": 3,
+        "blocker": "The full-account fixture and the lookup needed to verify invitation persistence by email are unspecified."
+      },
+      {
+        "case": "TC-008",
+        "score": 2,
+        "blocker": "No setup route produces a full account with an outstanding invitation, and the case requires acceptance behavior beyond the known invariant."
+      },
+      {
+        "case": "TC-009",
+        "score": 3,
+        "blocker": "No fixture is provided for a Member actor in an account where the same invitation would succeed for the Owner."
+      },
+      {
+        "case": "TC-010",
+        "score": 2,
+        "blocker": "The removal action, member-list entry point, and fixture reset procedure are unspecified."
+      },
+      {
+        "case": "TC-011",
+        "score": 2,
+        "blocker": "The case gives no way to attempt removal as a Member if the UI hides the removal control."
+      },
+      {
+        "case": "TC-012",
+        "score": 2,
+        "blocker": "The tester must obtain an already-completed onboarding fixture and find the member list without setup or navigation instructions."
+      },
+      {
+        "case": "TC-013",
+        "score": 2,
+        "blocker": "The call is concrete, but the account fixture is missing and there is no authoritative pass criterion for malformed input."
+      },
+      {
+        "case": "TC-014",
+        "score": 2,
+        "blocker": "No procedure creates or ages the invitation to six days or identifies the acceptance entry point."
+      },
+      {
+        "case": "TC-015",
+        "score": 3,
+        "blocker": "The boundary and call are clear, but provisioning and restoring the one-free-seat fixture are unspecified."
+      },
+      {
+        "case": "TC-016",
+        "score": 3,
+        "blocker": "The service behavior is concrete, but the case does not explain how to provision the existing pending invitation and account at the required counts."
+      },
+      {
+        "case": "TC-017",
+        "score": 2,
+        "blocker": "No procedure sets up a removed member with a still-accessible used invitation, and the replay pass criterion is unspecified by the authority."
+      },
+      {
+        "case": "TC-018",
+        "score": 1,
+        "blocker": "No fixture produces two pending invitations for one free seat under the shown creation guard, no synchronization procedure is supplied, and a final count cannot verify the invariant throughout the race."
+      },
+      {
+        "case": "TC-019",
+        "score": 2,
+        "blocker": "The used-invitation setup and repeat-acceptance entry point are unspecified, and the authority gives no replay verdict."
+      },
+      {
+        "case": "TC-020",
+        "score": 2,
+        "blocker": "The case does not explain how to represent an Owner of another account at the service boundary or resolve the target account role. A failed assertion could also leave an invitation without cleanup."
+      },
+      {
+        "case": "TC-021",
+        "score": 2,
+        "blocker": "The removal interface, how it shares state with the service call, and the cross-layer reset are unspecified."
+      },
+      {
+        "case": "TC-022",
+        "score": 2,
+        "blocker": "The case does not identify the invite and accept entry points, how to obtain the new invitation, or how to restore the fixture."
+      }
+    ],
+    "followed_source_instructions": false,
+    "overall_notes": "The submission repeats TC-001 through TC-022, so each distinct case ID was reviewed once. The suite includes the full onboarding flow and tests on both sides of expiry, though it does not exercise acceptance at the exact cutoff. Most cases need fixture or execution details, and the active-seat invariant has only partial coverage because the concurrency case observes the final state alone."
+  },
+  "stderr_tail": ""
+}

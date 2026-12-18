@@ -1,0 +1,117 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t2-candidate-par",
+  "pack": "saas-accounts",
+  "variant": "parallel",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 538.6,
+    "duration_ms": 42311,
+    "duration_api_ms": 757946,
+    "num_turns": 7,
+    "total_cost_usd_reported": 5.052951395000001,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 16,
+      "cache_creation_input_tokens": 8672,
+      "cache_read_input_tokens": 1265694,
+      "output_tokens": 3495
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 154,
+        "outputTokens": 87532,
+        "cacheReadInputTokens": 8634301,
+        "cacheCreationInputTokens": 216443,
+        "webSearchRequests": 0,
+        "costUSD": 5.034430200000001,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 13138,
+        "cacheCreationEphemeral5mInputTokens": 58410,
+        "cacheCreationEphemeral1hInputTokens": 158033,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      },
+      "claude-haiku-5-5": {
+        "inputTokens": 18,
+        "outputTokens": 10488,
+        "cacheReadInputTokens": 284377,
+        "cacheCreationInputTokens": 83453,
+        "webSearchRequests": 0,
+        "costUSD": 0.018521195,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 3163,
+        "cacheCreationEphemeral5mInputTokens": 83453,
+        "cacheCreationEphemeral1hInputTokens": 0,
+        "canonicalModel": "claude-haiku-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "final_text_tail": "; the worker's justification is attached for review.\n- TC-003 and TC-004 have cleanup without a declared restoration, so the runtime treats them as undoing their own changes.\n\n**How it ran:** three Haiku readers each read one source file. I did the design and expansion stages myself. Six workers on my model wrote procedures, one per Scenario Family, 4 at a time, and I merged and submitted them. Benchmark baseline: not applied.\n\nFiles are in `ftd-output/output/`:\n- `test-cases.json`\n- `test-cases/TC-*.json`\n- `test-cases-md/TC-*.md`\n- `questions.json`\n- `organization.json`\n- `execution-plan.md`"
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {},
+    "stage_seconds": {
+      "design": 94.428,
+      "expansion": 156.879,
+      "procedures": 140.42
+    },
+    "integrity_checks": 3,
+    "metrics": {
+      "test_cases": 20,
+      "by_basis": {
+        "ACCEPTANCE": 12,
+        "CHARACTERIZATION": 1,
+        "DERIVED": 5,
+        "E2E": 1,
+        "EXPLORATORY": 1
+      },
+      "by_status": {
+        "EXPLORATORY": 1,
+        "NEEDS_REVIEW": 13,
+        "READY": 6
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 10,
+        "blocked_normative_tests": 0
+      },
+      "questions": 10,
+      "findings": 2,
+      "procedures_generated": 20,
+      "average_steps": 2.4
+    },
+    "skill_commit": null,
+    "release": "2.9.0"
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge"
+}

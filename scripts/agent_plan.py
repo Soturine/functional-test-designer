@@ -18,14 +18,16 @@ Per stage:
   batch files and submits the stage whole, through every gate.
 
 Concurrency is the smallest of: the units available, the host's declared agent limit (unknown
-means a conservative default), the user's cap, the allowance mode (`limited` keeps one agent so
+means a conservative default), the user's cap, the workload (at most one agent per
+`MIN_ITEMS_PER_AGENT` items, because on a hosted model every worker reloads the shared context:
+splitting small work adds that cost and coordination time without a gain), the allowance mode (`limited` keeps one agent so
 an interrupted session loses the least work), and, for a local model, the parallel slots its
 memory estimate admits (weights counted once per shared instance, KV per slot). Every bound that
 applied is listed with its reason. A local model that does not fit makes the plan BLOCKED: there
 is no silent cloud fallback.
 
     python scripts/agent_plan.py --run <run> [--host-max-agents N] [--max-agents N]
-        [--allowance normal|limited] [--area-model FAMILY=MODEL] [--local-model-params-b 7 --local-bits 4]
+        [--allowance normal|limited] [--min-items-per-agent N] [--area-model FAMILY=MODEL] [--local-model-params-b 7 --local-bits 4]
 """
 from __future__ import annotations
 
@@ -48,6 +50,10 @@ CENTRAL_STAGES = {"design": "one agent reconciles every authority obligation, co
                   "expansion": "one agent reviews every dimension against the frozen design and removes duplicates "
                                "across dimensions"}
 UNKNOWN_HOST_LIMIT = 4      # host did not declare its limit: stay conservative
+# Real-host trial (S.38): 20 Test Cases in 6 families, 4 procedure workers against 1 sequential agent:
+# 1.3x the wall time and 2x the host-reported usage, because each worker reloaded the context. One
+# observation, so this is a conservative default, not a fitted constant; override per run.
+MIN_ITEMS_PER_AGENT = 25
 LIMITED_ALLOWANCE = 1       # limited usage allowance: sequential work loses least on interruption
 ALLOWANCES = ("normal", "limited")
 
@@ -70,8 +76,13 @@ def local_slots(resources: dict[str, Any], params_b: float, bits: int, context: 
 
 
 def concurrency(units: int, *, host_max_agents: int | None, max_agents: int | None, allowance: str,
-                slots: int | None) -> tuple[int, list[dict[str, Any]]]:
+                slots: int | None, items: int | None = None,
+                min_items_per_agent: int = MIN_ITEMS_PER_AGENT) -> tuple[int, list[dict[str, Any]]]:
     bounds = [{"bound": "units", "value": units, "reason": "independent units of work in this stage"}]
+    if items is not None:
+        bounds.append({"bound": "workload", "value": max(1, items // min_items_per_agent),
+                       "reason": f"{items} items, at most one agent per {min_items_per_agent}: each extra worker "
+                                 "reloads the shared context, which small work does not repay"})
     if host_max_agents is None:
         bounds.append({"bound": "host_limit", "value": UNKNOWN_HOST_LIMIT,
                        "reason": "the host did not declare how many agents it can run; conservative default"})
@@ -104,12 +115,13 @@ def _units(order: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int | None = None,
-         allowance: str = "normal", area_models: dict[str, str] | None = None,
+         allowance: str = "normal", min_items_per_agent: int = MIN_ITEMS_PER_AGENT, area_models: dict[str, str] | None = None,
          local_model: dict[str, Any] | None = None, resources: dict[str, Any] | None = None) -> dict[str, Any]:
     run_dir = Path(run_dir).resolve()
     if allowance not in ALLOWANCES:
         raise ValueError(f"allowance must be one of {ALLOWANCES}")
-    for name, value in (("host_max_agents", host_max_agents), ("max_agents", max_agents)):
+    for name, value in (("host_max_agents", host_max_agents), ("max_agents", max_agents),
+                        ("min_items_per_agent", min_items_per_agent)):
         if value is not None and int(value) < 1:
             raise ValueError(f"{name} must be a positive integer")
     order = read_json(run_dir / "work-order.json")
@@ -140,7 +152,9 @@ def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int |
                                                "binding": True}]
     else:
         agents, bounds = concurrency(len(units), host_max_agents=host_max_agents, max_agents=max_agents,
-                                     allowance=allowance, slots=slots_info["slots"] if slots_info else None)
+                                     allowance=allowance, slots=slots_info["slots"] if slots_info else None,
+                                     items=sum(len(u["items"]) for u in units),
+                                     min_items_per_agent=min_items_per_agent)
         mode = "PARALLEL" if agents > 1 else "SEQUENTIAL"
     unused = sorted(set(area_models) - {u["area"] for u in units})
     assignments = [{**u, "wave": index // max(agents, 1) + 1,
@@ -182,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host-max-agents", type=int, help="how many agents this host can run at once")
     parser.add_argument("--max-agents", type=int, help="the user's cap")
     parser.add_argument("--allowance", choices=ALLOWANCES, default="normal")
+    parser.add_argument("--min-items-per-agent", type=int, default=MIN_ITEMS_PER_AGENT,
+                        help="workload per extra agent (Test Cases or files); lower it when workers are cheap")
     parser.add_argument("--area-model", action="append", default=[], metavar="AREA=MODEL",
                         help="requested model for one area (a Scenario Family, or a reading selector); repeatable")
     parser.add_argument("--local-model-params-b", type=float, help="plan for a local model of this size (billions)")
@@ -192,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         local = ({"params_b": args.local_model_params_b, "bits": args.local_bits, "context": args.local_context}
                  if args.local_model_params_b else None)
         result = plan(args.run, host_max_agents=args.host_max_agents, max_agents=args.max_agents,
-                      allowance=args.allowance, area_models=_pairs(args.area_model), local_model=local)
+                      allowance=args.allowance, min_items_per_agent=args.min_items_per_agent, area_models=_pairs(args.area_model), local_model=local)
     except (OSError, ValueError, KeyError) as error:
         print(f"agent_plan: {error}", file=sys.stderr)
         return 1
