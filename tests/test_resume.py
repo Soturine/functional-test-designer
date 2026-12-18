@@ -85,6 +85,25 @@ class _Reference:
                 run.close()
         return cls.content
 
+    fixture_content: dict | None = None
+
+    @classmethod
+    def of_fixture(cls) -> dict:
+        """The same uninterrupted run over the fixture's own source bytes. The fixture was written on
+        one machine (its line endings are part of its sources); comparing it with sources written on
+        this machine would compare line endings, not resume."""
+        if cls.fixture_content is None:
+            run = PackRun("saas-accounts")
+            try:
+                with zipfile.ZipFile(FIXTURE) as archive:
+                    for relative in run.pack["sources"]:
+                        (run.workspace / relative).write_bytes(archive.read(f"after-start/workspace/{relative}"))
+                run.finalize(("JSON",))
+                cls.fixture_content = suite_content(run.run_dir)
+            finally:
+                run.close()
+        return cls.fixture_content
+
 
 class InterruptedSubmissionTests(unittest.TestCase):
     """The process stops inside `submit` at each window between its writes."""
@@ -305,7 +324,7 @@ class FromVersion280Tests(unittest.TestCase):
                 self.assertEqual({"functional-test-designer/2.8.0"}, {r["generator"] for r in stages[:reused]})
                 self.assertEqual({pipeline.GENERATOR}, {r["generator"] for r in stages[reused:]})
                 pipeline.verify_manifest(run_dir / "run-manifest.json")
-                self.assertEqual(_Reference.get(), suite_content(run_dir))  # same suite as an uninterrupted run
+                self.assertEqual(_Reference.of_fixture(), suite_content(run_dir))  # same suite as an uninterrupted run
 
 
 if __name__ == "__main__":
