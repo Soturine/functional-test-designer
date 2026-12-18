@@ -418,7 +418,35 @@ def azure_title(payload: dict[str, Any]) -> str:
         prefix = TITLE_PREFIXES.get(status, f"[{status}]")
     ftd_id = payload.get("ftd_id")
     title = " ".join(part for part in (prefix, f"{ftd_id} —" if ftd_id else "", payload["title"]) if part)
-    return title if len(title) <= AZURE_TITLE_LIMIT else title[:AZURE_TITLE_LIMIT - 1] + "…"
+    reason = title_reason(payload)
+    suffix = f" ({reason})" if reason else ""
+    if len(title) + len(suffix) <= AZURE_TITLE_LIMIT:
+        return title + suffix
+    return title[:AZURE_TITLE_LIMIT - len(suffix) - 1] + "…" + suffix  # the reason survives; the base title is cut
+
+
+TITLE_REASON_LIMIT = 80
+
+
+def title_reason(payload: dict[str, Any]) -> str:
+    """PM-35, opt-in (`--title-reason`): why a case that is not READY is flagged, from what canonical
+    state records, never invented: the blocking questions it waits for; else the execution gaps the
+    procedure itself declared; else the questions it relates to. Nothing known, nothing shown. It
+    says what is open, never that the case failed; the full wording stays in the description."""
+    if not payload.get("title_reason") or str(payload.get("status") or "") in ("", "READY"):
+        return ""
+    if payload.get("blocking_question_refs"):
+        reason = "waits for " + ", ".join(payload["blocking_question_refs"])
+    else:
+        kinds = sorted({str(r.get("kind")) for r in payload.get("readiness_reasons") or []
+                        if r.get("affects") == "EXECUTION" and r.get("kind")})
+        if kinds:
+            reason = "needs " + ", ".join(k.removeprefix("MISSING_").lower().replace("_", " ") for k in kinds)
+        elif payload.get("question_refs"):
+            reason = "see " + ", ".join(payload["question_refs"])
+        else:
+            return ""
+    return reason if len(reason) <= TITLE_REASON_LIMIT else reason[:TITLE_REASON_LIMIT - 1] + "…"
 
 
 def status_tags(payload: dict[str, Any]) -> list[str]:
@@ -567,6 +595,7 @@ def build_publication_plan(
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
     rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
     uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped", setup_step: bool = False,
+    title_reason: bool = False,
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
@@ -617,6 +646,8 @@ def build_publication_plan(
         payload = map_test_case({**case, "id": key, "tags": case.get("execution_tags", [])})
         if setup_step:
             payload["setup_step"] = True
+        if title_reason:  # PM-35 opt-in; absent otherwise, so existing payloads and hashes are unchanged
+            payload["title_reason"] = True
         fields = emit(case, payload) if emit is not None else None
         if fields is None:  # canonical representation (also an untouched case of an effective ADR suite)
             content_hash = publication_hash(payload, key)

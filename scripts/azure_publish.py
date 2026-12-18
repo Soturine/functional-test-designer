@@ -396,6 +396,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
     parser.add_argument("--setup-step", action="store_true",
                         help="with --prepare: a first runner step shows the preconditions and test data (PM-32)")
+    parser.add_argument("--title-reason", action="store_true",
+                        help="with --prepare: a REVIEW/BLOCKED/EXPLORATORY title ends with why, from its blocking "
+                             "questions or declared gaps (PM-35)")
     parser.add_argument("--publish-consolidated", action="store_true",
                         help="with --prepare: publish consolidated Test Cases (front T), one result per step in the runner")
     parser.add_argument("--strict", action="store_true",
@@ -410,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             ("--adr", args.adr), ("--review", args.review), ("--create-plan", args.create_plan),
             ("--link-requirements", args.link_requirements), ("--rename-suites", args.rename_suites),
             ("--rebase-unmanaged", args.rebase_unmanaged), ("--publish-consolidated", args.publish_consolidated),
-            ("--setup-step", args.setup_step)) if value]
+            ("--setup-step", args.setup_step), ("--title-reason", args.title_reason)) if value]
         if prepare_only and not args.prepare:  # the plan already fixed these; never silently ignored (PM-06)
             raise PublicationError("OPTIONS_REQUIRE_PREPARE", f"{', '.join(prepare_only)} only take effect with "
                                    "--prepare; prepare again with them, then apply the new plan")
@@ -436,7 +439,8 @@ def main(argv: list[str] | None = None) -> int:
                              question_details=args.question_details, link_requirements=args.link_requirements,
                              rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged,
                              publish_consolidated=args.publish_consolidated,
-                             **({"setup_step": True} if args.setup_step else {}))
+                             **({"setup_step": True} if args.setup_step else {}),
+                             **({"title_reason": True} if args.title_reason else {}))
             print(result["preview"])
         elif args.recover:
             plan = read_json(args.recover)

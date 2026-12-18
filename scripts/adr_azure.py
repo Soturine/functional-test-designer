@@ -331,7 +331,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                 review_decisions: dict[str, str] | None = None, selection: str = "delta",
                 layout: str = "grouped", case_context: bool = False, question_details: bool = False,
                 link_requirements: bool = False, rename_suites: bool = False,
-                rebase_unmanaged: bool = False, setup_step: bool = False) -> dict[str, Any]:
+                rebase_unmanaged: bool = False, setup_step: bool = False, title_reason: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
     Zero remote writes. The v2.7.0 opt-ins of the canonical publisher (`link_requirements`,
     `rename_suites`, `rebase_unmanaged`) apply to an ADR selection too (PM-06): none is ignored."""
@@ -356,7 +356,8 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
     plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout,
                                       uncertain_keys=azure_publish.uncertain_creates(run_dir),
                                       link_requirements=link_requirements, rename_suites=rename_suites,
-                                      rebase_unmanaged=rebase_unmanaged, setup_step=setup_step)
+                                      rebase_unmanaged=rebase_unmanaged, setup_step=setup_step,
+                                      title_reason=title_reason)
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
     _check_published_lineage(package, mapping, project_id)
