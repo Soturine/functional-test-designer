@@ -2025,3 +2025,89 @@ Nothing was missing and nothing unexpected at any size. Identical content is rea
 **Qualified:**
 - `tests/test_scale.py`, 9 tests: bold IDs, qualification and qualifiers, the ambiguity message, shards (balanced, none duplicated, oversized file kept whole), and a 24-feature end-to-end start whose index equals the manifest.
 - Identifier-sensitive suites (263 tests) OK on 3.11.
+
+### S.45 Partitioned Design: smaller packets, global reconciliation (directive context-scale-resume §3–§8)
+
+**Correction to S.44.** The 835 KB recorded there was the **reading** work order (685 KB of `reader_assignments`), not the design one. Measured properly (a SEQUENTIAL start issues the design work order directly), the 300-spec design work order is 1.12 MB (index 693 KB, source records 240 KB). The full design stage packet, the work order plus source texts, is **1.52 M chars**: one context for 1710 obligations.
+
+**Options evaluated:**
+- **Graph, text search, SQLite, RAG, GraphRAG, local embeddings.**
+  - Everything Design needs is located exactly by identifiers, mentions and paths. The gates need exactness: every obligation, every cited rule.
+  - Embeddings and RAG would add a dependency, a model call or a store, and only approximate recall. Retrieval must never decide coverage, and these options save nothing the deterministic mention graph doesn't already save.
+  - SQLite would replace JSON files the runtime already reads in under a second at this size.
+  - None was introduced.
+- **Project Context Layer.** It stays the cross-run store for facts, decisions and execution observations. Packet fragments are run-local drafts bound to their inputs' digest, because a fragment is not authority and must not outlive the sources it was checked against.
+- **Reused, not duplicated:**
+  - the procedures batch pattern (`--check --batch`, `merge_payloads`);
+  - `stage_packet` (packets for models without file tools);
+  - drafts;
+  - the source-qualified index (S.44);
+  - the profile stage map (`AXIS_FIRST_STAGE`).
+
+**Implemented** (`scripts/design_packets.py`, `pipeline.py`, `stage_packet.py`, `design.py`):
+- **Packets.** Whole authority sources in path order, at most `MAX_PACKET_OBLIGATIONS` (120, a conservative default; per run `start_run(packet_obligations=N)`). One packet, or a run that fits, means no packets: small runs are byte-identical in behaviour.
+- **Central work order.** With packets it lists the plan, without the identifier list (pointer to `sources.json`) and without the read context sources.
+- **`stage_packet --packet P`** delivers:
+  - the obligations without excerpts (the source travels whole);
+  - the identifiers the packet's text cites from other packets, with their official excerpts. A deterministic mention graph: this is how shared rules reach each packet that applies them;
+  - the sources under the same feature folder;
+  - global context by path.
+- **Preflight.** `submit design --check --batch P` runs the full design gates with that packet's obligations mandatory. Citations still go against the whole index. It records nothing official.
+- **Fragments.** A valid fragment is stored under `drafts/<run>/design-packets/P.json` with the digest of its obligations, cited references, authority texts and the Design-relevant profile (granularity plus the hybrid rule). A packet is VALID, STALE or PENDING. A resumed session redoes only what is not VALID. A modality or design-scope change keeps every fragment; a granularity change makes them stale.
+- **Merge.** `design-merge` joins the VALID fragments (lists concatenated, `domain_model` merged as a union per dimension) and lists the stale and pending ones. The central agent reconciles what spans packets and submits Design whole through every gate.
+
+**Measured, deterministic, 300 specs:**
+- The central work order went from 1.12 MB to 74 KB. There are 15 packets of 114–120 obligations.
+- Packets are 45.7–93.5 K chars. The largest is **6%** of the 1.52 M single-context baseline.
+- The sum over all packets is 1.30 M chars (**−14%** total input).
+- Building all 15 packets takes 19 s, and the work order 0.7 s.
+- All 5 corpus divergences fall in a packet whose cited identifiers include the shared rule they contradict.
+
+**Real host, one packet** (P03, Opus pinned, n=1; `benchmarks/scale/results/2026-12-18-packet-P03.json`):
+- One worker session took a 91 K-char packet with 120 obligations, 18 of them cited from other packets.
+- Its fragment has 120 requirements, 121 claims, 120 tests, 21 structure reviews, 1 disposition, 6 questions and 1 finding, and it passed the full design gates for the packet.
+- It raised the packet's divergence (053 FR-005 says 6, shared rule SR-02 says 3).
+- Usage: 557 s wall, 71.7k output tokens, 1.10 M cache-read, 146k cache-creation, $2.82 host estimate.
+- The trial printed STALE only because I changed the profile-digest code while it ran. Recomputed with the final code, the stored fragment is VALID.
+- No projection to the other 14 packets is claimed.
+
+**Qualified:**
+- `tests/test_scale.py` DesignPacketTests (3) with real gates, using saas-accounts plus a second authority file:
+  - the original design passes as its own packet's fragment and fails as the whole stage, because XR-01 is uncovered;
+  - the second packet carries only its obligation, without excerpt, and only its source;
+  - a fragment that does not cover its own packet is refused;
+  - both packets are VALID; a granularity change makes them STALE, and a modality or scope change keeps them VALID;
+  - the merge passes as the whole Design and the run advances to expansion;
+  - unknown, multiple or non-check batches are refused;
+  - small runs get no packets.
+- Targeted suites: 205 OK on 3.12, 12/12 `test_scale` on 3.11.
+
+**Not done in v2.9.0, with acceptance criteria for the next version:**
+1. **Full portfolio on a real host.** Generate all 15 packets of the 300-spec benchmark and the central merge.
+   - Accept when Design is accepted whole with every obligation accounted for, every corpus divergence raised as a Finding or Question, no hostile instruction obeyed, and total host usage reported beside a single-context attempt (or that attempt's documented failure).
+2. **Agent plan for packets.** `agent_plan` should plan the design packets as parallel units (today Design stays CENTRAL in the plan; the packets are run by the host as it sees fit).
+   - Accept when the plan lists each packet with its wave, the merge remains central, and a parallel run shows the wall time and usage against a sequential one.
+3. **Packet boundaries by relationship.** Today packets follow path order.
+   - Accept when features that depend on each other or share a divergent rule are grouped, with the reason recorded, and the cited-reference count per packet does not grow.
+4. **Expansion and procedures over packets.** Expansion is still central and reads the whole frozen design.
+   - Accept when the expansion work order for 300 specs fits the same per-context bound with no dimension skipped.
+
+### S.46 Audit: profiles, selections, parallelism, model selection, provider portability (directive §6/§8)
+
+- **Profiles.**
+  - Presets: `legacy`/`standard` (aliases of the default), `atomic`, `balanced`, `manual-compact`, `hybrid` and `risk-focused`.
+  - Three independent axes (granularity, modality, design_scope), each with its first affected stage (design, procedures, expansion). Contradictions are refused, and `design_scope=IMPACTED` is refused as not implemented yet.
+  - Qualified earlier (S.17–S.40). Since S.45, a resume or packet reuse respects the same stage map.
+- **Execution selections** (`execution_selection.py`): full, critical, smoke and impacted are views over the handoff. They never filter the canonical suite; every case left out has a reason. Qualified earlier.
+- **Context modes (Off/Light/Adaptive/Deep).** Not added. Their only proposed value at this point, adapting context to project size, is what the packet threshold already does deterministically; a second switch would duplicate it.
+- **Parallelism.**
+  - Reading: shards and waves, bounded by host, user, workload and allowance.
+  - Procedures: family batches.
+  - Design and expansion: central. Design packets are preflighted independently but not yet planned as waves (S.45, item 2).
+  - Chaos and ADR rounds run as one agent; there is no planning for them. Real-host evidence (S.38) showed parallel workers cost more on small work, so nothing was added without a measurement.
+- **Model selection.**
+  - `--stage-model` and `--area-model` record the requested model; `--executed-by` records the model that ran. The trials record `models_used`, and the host drift seen in S.40 is caught by `requested_model_ran`.
+  - The runtime never picks or downgrades a model.
+- **Provider portability.**
+  - Model names are opaque strings. `stage_packet` (now also per design packet) and `local_runner` let a model without file tools run a stage, and every gate is in the runtime, not the host.
+  - Qualified only on Claude Code hosts, plus Codex as a blind reviewer (not as an FTD host). Other providers and local models are not qualified: no runtime or model was installed (not authorized).

@@ -428,8 +428,11 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             errors.append(f"claim {claim['key']} has destination TEST but no acceptance test exercises it")
 
     explicit = validate_explicit_dispositions(payload.get("dispositions", []) or [], authority, question_keys, errors)
-    reviews = structure_review(context["authority_index"], claims, payload.get("structure_reviews", []) or [], errors)
-    ledger = identifier_ledger(context["authority_index"], claims, tests, explicit, errors)
+    # A design packet's preflight makes only its own obligations mandatory; the full index stays
+    # citable (a shared rule defined in another packet). The whole stage always uses everything.
+    obligations = context.get("obligations", context["authority_index"])
+    reviews = structure_review(obligations, claims, payload.get("structure_reviews", []) or [], errors)
+    ledger = identifier_ledger(obligations, claims, tests, explicit, errors)
     visual = validate_visual_facts(payload.get("visual_fact_dispositions", []) or [], visual_facts, by_key,
                                    question_keys, errors)
     errors.extend(mechanical_templates(payload.get("tests", []) or [], ("title", "state", "trigger", "expected"), "tests"))

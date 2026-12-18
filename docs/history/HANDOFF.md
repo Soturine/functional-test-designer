@@ -1,6 +1,15 @@
 # HANDOFF — PR #8 post-v2.8 hardening
 
-**Session 5 (2026-12-18), ledger S.17–S.42.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` (954 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local:
+**Session 5 (2026-12-18), ledger S.17–S.46.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` and later `2c54ed8` (1044 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local.
+
+After `2c54ed8`:
+- **S.42:** attempt-trace classification for execution observations.
+- **S.43:** resume of runs interrupted under v2.8.0 or any interrupted run, qualified on real v2.8.0 runs and once on a real host (T9).
+- **S.44:** Spec Kit identifiers, source-qualified repeated identifiers, reader shards, faster scope.
+- **S.45:** partitioned Design for large portfolios. Packets, per-packet preflight, fragment reuse on resume and on profile change, central merge; one real-host packet.
+- **S.46:** audit of profiles, selections, parallelism, models and portability.
+
+`119bb04` passed 1065 OK on 3.11. See the latest ledger section for the matrix of the final HEAD and for the next-version acceptance criteria (S.45).
 
 | Front | Items |
 | --- | --- |
@@ -89,7 +98,7 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-**Authoritative next step:** the latest ledger section's "Next concrete step" (now S.42; last fully qualified commit `5b8e5ab`: 954 OK on 3.11 and 3.12, packs 6/6; the `3e288c2` matrix had one guard failure, fixed in S.30). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+**Authoritative next step:** the latest ledger sections (now S.45–S.46: next-version acceptance criteria for partitioned Design; last fully qualified commit `2c54ed8`: 1044 OK on 3.11 and 3.12, packs 6/6). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
 
 **Resume on another machine:**
 

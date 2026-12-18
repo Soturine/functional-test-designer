@@ -17,10 +17,16 @@ sys.path.insert(0, str(ROOT / "benchmarks" / "scale"))
 
 import agent_plan  # noqa: E402
 import design  # noqa: E402
+import design_packets  # noqa: E402
 import pipeline  # noqa: E402
 import sources  # noqa: E402
 import speckit_corpus  # noqa: E402
+import stage_packet  # noqa: E402
+from common import StageError  # noqa: E402
 from sources import ScopeError  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tests"))
+from support import PackRun  # noqa: E402
 
 
 class SpecKitIdentifierTests(unittest.TestCase):
@@ -116,6 +122,89 @@ class PortfolioStartTests(unittest.TestCase):
             except ScopeError as error:  # pragma: no cover - the old behaviour
                 self.fail(f"refused: {error}")
             self.assertEqual(2, result["authority_identifiers"])
+
+
+SESSIONS = "# Sessions\n\nXR-01 - Idle Logout\nThe system signs out a session left idle for 30 minutes.\n"
+FRAGMENT = {
+    "domain_model": {"actors": ["Member"], "entities": ["session"], "operations": ["sign out idle session"]},
+    "requirements": [{"key": "P2-XR-01", "source_identifier": "XR-01",
+                      "source_statement": "The system signs out a session left idle for 30 minutes."}],
+    "claims": [{"key": "P2-C1", "requirement": "P2-XR-01", "text": "A session left idle for 30 minutes is signed out."}],
+    "tests": [{"key": "P2-T1", "claims": ["P2-C1"], "title": "Idle session is signed out after 30 minutes",
+               "objective": "Verify that the system signs out a session left idle for 30 minutes.", "family": "Sessions",
+               "actor": "Member", "state": "signed-in session idle for 30 minutes",
+               "trigger": "the idle time reaches 30 minutes",
+               "expected": "The session is signed out and the next action asks the member to sign in again.",
+               "failure_domain": "idle session expiry", "primary_type": "FUNCTIONAL", "priority": "MEDIUM",
+               "priority_reason": "Protects accounts left open on shared devices."}],
+}
+
+
+class DesignPacketTests(unittest.TestCase):
+    """Partitioned Design: packets of whole authority sources, each preflighted through the full
+    gates on its own obligations, kept for resume, merged, and accepted only as a whole."""
+
+    def setUp(self) -> None:
+        self.run = PackRun("saas-accounts", mutate=lambda pack: pack["sources"].update(
+            {"docs/sessions.md": {"role": "FUNCTIONAL_AUTHORITY", "text": SESSIONS}}))
+        self.addCleanup(self.run.close)
+        main = sources.extract_identifiers(self.run.pack["sources"]["docs/requirements.md"]["text"], "docs/requirements.md")
+        selected = [{"path": p, "role": s["role"]} for p, s in self.run.pack["sources"].items()]
+        result = pipeline.start_run(workspace=self.run.workspace, sources_selected=selected,
+                                    artifact_root=self.run.artifacts, run_id="packets", reading={"strategy": "SEQUENTIAL"},
+                                    packet_obligations=len(main))
+        self.run_dir = Path(result["run_dir"])
+        self.order = json.loads(Path(result["work_order"]).read_text(encoding="utf-8"))
+
+    def test_partitioned_design_is_checked_per_packet_and_accepted_whole(self) -> None:
+        packets = self.order["design_packets"]["packets"]
+        self.assertEqual([["docs/requirements.md"], ["docs/sessions.md"]], [p["sources"] for p in packets])
+        self.assertNotIn("authority_identifiers", self.order)  # the central context holds the plan, not the list
+        whole = self.run.pack["stages"]["design"]
+
+        checked = pipeline.submit_stage(self.run_dir, "design", whole, check=True, batch=["P1"])
+        self.assertTrue(checked["valid"])
+        with self.assertRaises(StageError) as refused:  # the same payload is not the whole stage
+            pipeline.submit_stage(self.run_dir, "design", whole, check=True)
+        self.assertIn("XR-01", " ".join(refused.exception.errors))
+
+        packet = stage_packet.build(self.run_dir, packet="P2")
+        self.assertEqual(["XR-01"], [e["identifier"] for e in packet["work_order"]["authority_identifiers"]])
+        self.assertNotIn("excerpt", packet["work_order"]["authority_identifiers"][0])
+        self.assertEqual(["docs/sessions.md"], [s["path"] for s in packet["sources"]])
+        with self.assertRaises(StageError):  # a fragment must cover its own packet
+            pipeline.submit_stage(self.run_dir, "design", whole, check=True, batch=["P2"])
+        pipeline.submit_stage(self.run_dir, "design", FRAGMENT, check=True, batch=["P2"])
+
+        states = {s["packet"]: s["fragment"] for s in pipeline.design_packet_states(self.run_dir)}
+        self.assertEqual({"P1": "VALID", "P2": "VALID"}, states)
+        run, source_state = pipeline._load(self.run_dir)
+        changed = pipeline.design_packet_states(self.run_dir, {**run, "profile": {"granularity": "ATOMIC"}}, source_state)
+        self.assertEqual({"STALE"}, {s["fragment"] for s in changed})  # a change reaching Design is not reused
+        kept = pipeline.design_packet_states(self.run_dir, {**run, "profile": {"modality": "MANUAL",
+                                                                               "design_scope": "RISK_FOCUSED"}}, source_state)
+        self.assertEqual({"VALID"}, {s["fragment"] for s in kept})  # modality/scope do not reach Design
+
+        merged = Path(self.run.root) / "design.json"
+        report = pipeline.merge_design_packets(self.run_dir, merged)
+        self.assertEqual((["P1", "P2"], [], []), (report["merged"], report["stale"], report["pending"]))
+        payload = json.loads(merged.read_text(encoding="utf-8"))
+        self.assertIn("session", payload["domain_model"]["entities"])
+        self.assertIn("account", payload["domain_model"]["entities"])
+        pipeline.submit_stage(self.run_dir, "design", payload)
+        self.assertEqual("expansion", json.loads((self.run_dir / "run-state.json").read_text(encoding="utf-8"))["next_stage"])
+
+    def test_a_batch_names_exactly_one_known_packet(self) -> None:
+        whole = self.run.pack["stages"]["design"]
+        for batch in (["P9"], ["P1", "P2"]):
+            with self.assertRaises(ValueError):
+                pipeline.submit_stage(self.run_dir, "design", whole, check=True, batch=batch)
+        with self.assertRaises(ValueError):
+            pipeline.submit_stage(self.run_dir, "design", whole, batch=["P1"])  # never recorded as the stage
+
+    def test_small_runs_have_no_packets(self) -> None:
+        self.assertEqual([], design_packets.plan([{"identifier": "A-1", "source": "a.md"}] * 5, 10))
+        self.assertEqual([], design_packets.plan([{"identifier": f"A-{n}", "source": "a.md"} for n in range(50)], 10))
 
 
 if __name__ == "__main__":

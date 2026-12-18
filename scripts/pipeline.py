@@ -41,6 +41,7 @@ from common import (  # noqa: E402
     normalize_identifier, now, read_json, stable_digest, write_json, write_text_atomic,
 )
 import design as design_stage  # noqa: E402
+import design_packets  # noqa: E402
 import expansion as expansion_stage  # noqa: E402
 import instructions as instructions_stage  # noqa: E402
 import execution_policy  # noqa: E402
@@ -299,7 +300,7 @@ def start_run(
     clarifications: list[dict[str, Any]] | None = None, reading: dict[str, Any] | None = None,
     normalized_request: dict[str, Any] | None = None, supersedes: str | None = None,
     profile: dict[str, Any] | None = None, stage_models: dict[str, str] | None = None,
-    derive_from: str | None = None, adopt_interrupted: bool = False,
+    derive_from: str | None = None, adopt_interrupted: bool = False, packet_obligations: int | None = None,
 ) -> dict[str, Any]:
     """Lock scope, read sources, index authority and issue the design work order.
 
@@ -445,6 +446,7 @@ def start_run(
         "selection_fingerprint": fingerprint,
         **({"supersedes": supersedes} if supersedes else {}),
         **({"derived_from": derivation} if derivation else {}),
+        **({"packet_obligations": int(packet_obligations)} if packet_obligations else {}),
         # front T: recorded only when it is not the legacy default, so legacy runs stay byte-identical
         **({"profile": dict(profile)} if not profiles_stage.is_default(profile) else {}),
         # DGF-07: the model the user requested per stage, only when one was requested
@@ -729,9 +731,9 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     state = _state(run_dir)
     if stage not in MODEL_STAGES:
         raise ValueError(f"unknown model stage {stage!r}; expected one of {list(MODEL_STAGES)}")
-    if batch is not None and (stage != "procedures" or not check):
-        raise ValueError("a batch is only preflighted (check) in the procedures stage; the central agent submits "
-                         "the merged stage")
+    if batch is not None and (stage not in {"design", "procedures"} or not check):
+        raise ValueError("a batch is only preflighted (check) in the design and procedures stages; the central agent "
+                         "submits the merged stage")
     if state.get("status") != "IN_PROGRESS" or state.get("next_stage") != stage:
         raise IntegrityError(f"stage {stage} is not the next stage (next: {state.get('next_stage')})")
     if not isinstance(payload, dict):
@@ -744,11 +746,7 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         _save_state(run_dir, integrity_checks=state.get("integrity_checks", 0) + 1)
     records = source_state["records"]
     workspace = Path(run["workspace"])
-    texts = {}
-    for record in records:
-        name = reading_stage.source_key(record["path"]) + ".txt"
-        if record["role"] == "FUNCTIONAL_AUTHORITY" and (run_dir / "authority-text" / name).is_file():
-            texts[record["path"]] = (run_dir / "authority-text" / name).read_text(encoding="utf-8")
+    texts = _authority_texts(run_dir, records)
     base = {"locale": run["output_locale"], "source_records": records,
             "authority_index": source_state["authority_index"], "authority_texts": list(texts.values()),
             "profile": run.get("profile")}
@@ -772,6 +770,12 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
             reconciled = run_dir / "stages" / "reading.reconciliation.json"
             if reconciled.is_file():
                 base["authority_visual_facts"] = read_json(reconciled).get("authority_visual_facts") or []
+            packet = None
+            if batch is not None:
+                packet = _design_packet(run_dir, run, source_state, texts, batch)
+                own = set(packet["sources"])
+                base["obligations"] = packet["scope"]["obligations"]
+                base["authority_visual_facts"] = [f for f in base.get("authority_visual_facts", []) if f.get("file") in own]
             result = design_stage.validate_design(payload, base)
             for number, test in enumerate(result["tests"], 1):
                 test["id"] = f"TC-{number:03d}"
@@ -822,6 +826,12 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         _save_state(run_dir, rejections=rejections)
         raise
     result["evidence_references_checked"] = checked
+    if check and stage == "design" and batch is not None:
+        # A packet fragment that passed is kept with what it was checked against, so a resumed or
+        # repeated session reuses it and redoes only the packets still missing or made stale.
+        write_json(_fragment_path(run_dir, packet["packet"]), {
+            "packet": packet["packet"], "input_digest": packet["input_digest"], "runtime": GENERATOR,
+            "checked_at": now(), "obligations": len(packet["scope"]["obligations"]), "payload": payload})
     if check:
         if batch is None:  # a worker's batch never replaces the stage draft the central agent patches
             _write_draft(run_dir, stage, payload)
@@ -856,6 +866,81 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
 # as stage state. A patch then carries only the repaired items, merged by identity, and the whole
 # merged payload goes through every gate of the stage again, so nothing is accepted piecemeal.
 ITEM_IDENTITY = ("key", "test", "id")
+
+
+def _authority_texts(run_dir: Path, records: list[dict[str, Any]]) -> dict[str, str]:
+    texts = {}
+    for record in records:
+        name = reading_stage.source_key(record["path"]) + ".txt"
+        if record["role"] == "FUNCTIONAL_AUTHORITY" and (run_dir / "authority-text" / name).is_file():
+            texts[record["path"]] = (run_dir / "authority-text" / name).read_text(encoding="utf-8")
+    return texts
+
+
+def _fragment_path(run_dir: Path, packet: str) -> Path:
+    return draft_path(run_dir, "design").parent / "design-packets" / f"{packet}.json"
+
+
+def design_packet_states(run_dir: Path, run: dict[str, Any] | None = None, source_state: dict[str, Any] | None = None,
+                         texts: dict[str, str] | None = None, only: set[str] | None = None) -> list[dict[str, Any]]:
+    """The run's design packets, each with its scope, input digest and fragment state:
+    VALID (a checked fragment against these exact inputs), STALE (checked against other inputs)
+    or PENDING. No packets for a run whose obligations fit one Design context."""
+    run_dir = Path(run_dir).resolve()
+    if run is None or source_state is None:
+        run, source_state = _load(run_dir)
+    index = source_state["authority_index"]
+    packets = design_packets.plan(index, int(run.get("packet_obligations") or design_packets.MAX_PACKET_OBLIGATIONS))
+    if not packets:
+        return []
+    texts = texts if texts is not None else _authority_texts(run_dir, source_state["records"])
+    # Only what reaches Design invalidates a fragment: granularity, and the hybrid rule (MIXED with a
+    # consolidating granularity). A modality or design-scope change keeps every checked packet.
+    effective = profiles_stage.effective(run.get("profile"))
+    design_profile = {"granularity": effective["granularity"],
+                      "hybrid": profiles_stage.consolidates(effective) and effective["modality"] == "MIXED"}
+    out = []
+    for packet in packets:
+        if only is not None and packet["packet"] not in only:
+            continue
+        scope = design_packets.scope(packet["sources"], index, texts, source_state["records"])
+        digest = design_packets.input_digest(scope, texts, design_profile)
+        fragment = _fragment_path(run_dir, packet["packet"])
+        state = "PENDING"
+        if fragment.is_file():
+            state = "VALID" if read_json(fragment).get("input_digest") == digest else "STALE"
+        out.append({**packet, "scope": scope, "input_digest": digest, "fragment": state})
+    return out
+
+
+def _design_packet(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any], texts: dict[str, str],
+                   batch: list[str]) -> dict[str, Any]:
+    names = [str(b).strip() for b in batch if str(b).strip()]
+    if len(names) != 1:
+        raise ValueError("a design batch is exactly one packet of the work order's design_packets")
+    design_packets.find(design_packets.plan(source_state["authority_index"], int(run.get("packet_obligations")
+                                            or design_packets.MAX_PACKET_OBLIGATIONS)), names)  # unknown name: refused
+    return design_packet_states(run_dir, run, source_state, texts, only=set(names))[0]
+
+
+def merge_design_packets(run_dir: Path, out: Path) -> dict[str, Any]:
+    """Join the VALID packet fragments into one Design payload for the central agent, who resolves
+    what spans packets and submits the stage whole. Stale and missing packets are listed, never
+    filled in."""
+    run_dir = Path(run_dir).resolve()
+    if _state(run_dir).get("next_stage") != "design":
+        raise IntegrityError("design packets are merged only while design is the next stage")
+    states = design_packet_states(run_dir)
+    if not states:
+        raise ValueError("this run has no design packets: its obligations fit one Design context")
+    valid = [s for s in states if s["fragment"] == "VALID"]
+    payload = merge_payloads([read_json(_fragment_path(run_dir, s["packet"]))["payload"] for s in valid])
+    write_json(out, payload)
+    return {"merged": [s["packet"] for s in valid], "file": str(out),
+            "stale": [s["packet"] for s in states if s["fragment"] == "STALE"],
+            "pending": [s["packet"] for s in states if s["fragment"] == "PENDING"],
+            "next": "resolve what spans packets (shared rules, conflicts, duplicates), then submit design whole"
+                    " (--file the merged payload; --patch fixes only what the gates name)"}
 
 
 def draft_path(run_dir: Path, stage: str) -> Path:
@@ -948,6 +1033,9 @@ def merge_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
         for key, value in payload.items():
             if isinstance(value, list):
                 merged.setdefault(key, []).extend(value)
+            elif (isinstance(value, dict) and isinstance(merged.get(key), dict)
+                  and all(isinstance(v, list) for v in (*value.values(), *merged[key].values()))):
+                merged[key] = design_packets.merge_domain_models([merged[key], value])  # e.g. domain_model
             elif key in merged and merged[key] != value:
                 raise ValueError(f"batch files disagree on {key!r}")
             else:
@@ -2157,7 +2245,33 @@ def _work_order(run_dir: Path) -> Path:
                             "QUESTION_REQUIRED (question). It is agent-attested evidence: cite its file and locator."}
             if reconciled.get("partial_authority_readings"):
                 order["partial_authority_readings"] = reconciled["partial_authority_readings"]
-        order["authority_identifiers"] = source_state["authority_index"]
+        packets = design_packet_states(run_dir, run, source_state)
+        if packets:
+            # A large portfolio: the obligations reach models packet by packet (stage_packet.py --packet),
+            # so the central context holds the plan and the reconciliation, not every obligation.
+            order["authority_identifiers_file"] = {"file": str(run_dir / "sources.json"), "key": "authority_index",
+                                                   "count": len(source_state["authority_index"])}
+            order["sources"] = [e for e in order["sources"] if e["role"] == "FUNCTIONAL_AUTHORITY"
+                                or e["status"] not in {"READ", "TRANSCRIBED"}]
+            order["sources_omitted"] = "context and evidence sources that were read are listed per packet"
+            order["design_packets"] = {
+                "packets": [{k: p[k] for k in ("packet", "sources", "obligations", "fragment")}
+                            | {"cited_from_other_packets": len(p["scope"]["references"])} for p in packets],
+                "steps": [
+                    "For each packet not VALID: python scripts/stage_packet.py --run <run> --packet <P> gives its "
+                    "obligations, the identifiers it cites from other packets (shared rules) and its related sources.",
+                    "Draft that packet's design fragment (same payload shape as Design) and preflight it: "
+                    "python scripts/pipeline.py submit --run <run> --stage design --check --batch <P> --file <fragment>. "
+                    "Every obligation of the packet must be covered or disposed; other identifiers stay citable.",
+                    "Prefix the keys of a fragment with its packet (P03-...) so fragments never collide.",
+                    "python scripts/pipeline.py design-merge --run <run> --out <design.json> joins the VALID fragments.",
+                    "Then reconcile centrally what spans packets: shared rules applied differently, conflicts between "
+                    "features, duplicated obligations, the domain_model; submit design whole through every gate.",
+                    "A packet whose fragment is VALID is not redone on resume; STALE means its sources or profile "
+                    "changed since its check.",
+                ]}
+        else:
+            order["authority_identifiers"] = source_state["authority_index"]
         order["domain_dimensions"] = list(design_stage.DOMAIN_DIMENSIONS)
     elif stage == "expansion":
         design = _result(run_dir, "design")
@@ -2260,6 +2374,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("status", "verify", "reading-reconcile"):
         sub = commands.add_parser(name)
         sub.add_argument("--run", required=True, type=Path)
+    merge = commands.add_parser("design-merge", help="join the valid design packet fragments into one Design payload")
+    merge.add_argument("--run", required=True, type=Path)
+    merge.add_argument("--out", required=True, type=Path)
     reader = commands.add_parser("reading-submit", help="record source-reader results (repeatable --file)")
     reader.add_argument("--run", required=True, type=Path)
     reader.add_argument("--file", required=True, type=Path, action="append")
@@ -2306,6 +2423,8 @@ def main(argv: list[str] | None = None) -> int:
             result = submit_reading(args.run, [r for item in loaded for r in (item.get("results") if "results" in item else [item])])
         elif args.command == "reading-reconcile":
             result = reconcile_reading(args.run)
+        elif args.command == "design-merge":
+            result = merge_design_packets(args.run, args.out)
         else:
             verify_manifest(args.run)
             result = {"verified": True}

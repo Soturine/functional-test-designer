@@ -78,7 +78,7 @@ Many lightweight readers read faster; one main model decides.
   - At most `concurrency` readers run at once (default 8). Assignments carry a `wave` number, and later waves wait.
   - Readers use ordinary file and navigation tools; they never generate helper scripts, parsers or crawlers to automate cataloging.
   - Design, Expansion and Procedures are semantic reasoning stages: write each item from its own claim, evidence and oracle. Never replace that reasoning with a generated mapping or template script that fills field shapes — templated items (one text with only identifiers, codes, fixtures or numbers swapped) are rejected. Helper files never go into the run's `stages/` directory: only the pipeline writes official stage state, and submission and finalize refuse any other file there.
-  - An oversized selector may be split into internal shards only when real context limits require it. Shards reconcile back into one selector catalog, and their use is reported in the telemetry.
+  - `agent_plan.py` cuts a selector above `--max-reader-lines` (default 6000 snapshot lines) into balanced shard units; a reader may split further only when its real context requires. Shards submit with the selector's `selector_id` and a `shard` label, reconcile back into one selector catalog, and their use is reported in the telemetry. Never one reader per physical file.
   - The core role name is `LIGHTWEIGHT_SOURCE_READER`, and no model name appears in the contract.
   - The user can override the worker count, the model or the strategy, including `SEQUENTIAL`, which means no subagents.
   - If the requested model is unavailable, the host says what it actually used.
@@ -89,12 +89,27 @@ Many lightweight readers read faster; one main model decides.
   Claims, oracles, tests, Findings, Questions, coverage and authority decisions are rejected.
 - **Submission.** `pipeline.py reading-submit` validates results as all-or-nothing: the digest matches, the role is unchanged, the catalog is non-empty and excerpt lines exist. A worker failure is submitted as `FAILED` with an error.
 - **Reconciliation.** `pipeline.py reading-reconcile` refuses while any physical file under any selector lacks a disposition. It writes one provenance-preserving catalog per selector under `reading/selector-catalogs/`, and a `telemetry` block that separates the requested reader model, the reported one and host verification (always `null`). Plans written before selector ownership are upgraded in place on resume, keeping every recorded result. It preserves conflicting identifier statements and cross-references with no majority vote, writes `reading/source-catalog.json` and `reading/reconciliation.json`, and binds the reconciliation into the `TEST_DESIGN` manifest record. Design cannot start before reconciliation.
+- **Identifiers in portfolios.** An identifier defined in more than one functional-authority source (every Spec Kit feature has its own `FR-001`) is indexed once per definition, source-qualified (`001-checkout/FR-001`), with `local_identifier` holding the printed text. An identifier defined once keeps its plain form. Design refuses a bare repeated identifier and names the qualified forms. `- **FR-001**: ...` (emphasis around the identifier) is a definition.
 - **States:** `PLANNED`, `CATALOGED` (only with a validated reader result), `REUSED`, `FAILED_WORKER`, `FAILED_TO_READ`, `UNSUPPORTED`, `EMPTY` (a zero-byte file, accounted for with no reader) and `MAIN_MODEL` (sequential).
 - **Reuse.** Validated catalogs are cached under `<artifact-root>/.ftd/catalog-cache/`. The key is a collision-safe source key (a digest of the normalized path plus a readable suffix) together with the content digest, the role and the contract version.
 - **Read once.** Files of one plan with the same content identity (bytes, role, format, snapshot, page count, user transcription) are read once. The first in selection order is assigned; the others carry `same_content_as` and appear in no reader assignment, and each gets that reading, re-addressed to its own path, once it is recorded (`REUSED`). If that reader fails, the link is dropped and the copy is assigned on its own: a failure is never copied. A later run also reuses the catalog of identical content cached under another path (a copy or a move), under the current reading policy only (`reused_from_path`). Every path keeps its own task, selector, result and provenance. Reconciliation reports `file_readings_shared_by_content`.
   - A later run reuses them without rerunning any reader. A changed file, or a changed role, invalidates only that file, so its selector's reader reads just the changed files.
   - Extracted text is cached by digest, so an unchanged large PDF is not re-extracted.
   - Frozen runs are never touched.
+
+### Partitioned Design (large portfolios)
+
+When the authority index holds more than `MAX_PACKET_OBLIGATIONS` identifiers (default 120; `start_run(packet_obligations=N)` overrides it per run), the design work order lists `design_packets` instead of the whole identifier list. Design is still one official stage, accepted whole through every gate.
+
+- **Packets.** Whole functional-authority sources in path order; a source is never split. Runs that fit one context get no packets and behave as before.
+- **Context per packet.** `stage_packet.py --packet P` returns:
+  - the packet's obligations, which name their line, because the source text travels whole;
+  - the identifiers its text cites that other packets define (shared rules arrive this way, with their official excerpt);
+  - the non-authority sources under the same feature folder;
+  - global context (outside every feature folder), listed by path.
+- **Preflight.** `pipeline.py submit --stage design --check --batch P --file fragment.json` runs the full design gates. The packet's obligations are mandatory and every other identifier stays citable. Prefix fragment keys with the packet id.
+- **Reuse.** A fragment that passes is kept under `drafts/<run>/design-packets/` with the digest of its obligations, cited references, authority text and the profile axes that reach Design: granularity and the hybrid rule. A resumed session sees each packet as VALID, STALE or PENDING and redoes only the packets that are not VALID. A modality or design-scope change keeps every valid fragment.
+- **Reconciliation.** `pipeline.py design-merge --run R --out design.json` joins the valid fragments. Lists concatenate; `domain_model` is merged as a union per dimension. The central agent resolves what spans packets (shared rules applied differently, conflicts between features, duplicates) and submits Design whole.
 
 ## Helper commands
 
