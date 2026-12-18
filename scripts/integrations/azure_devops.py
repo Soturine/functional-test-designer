@@ -1371,6 +1371,23 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         status = "VERIFIED" if count == 1 else ("DUPLICATED" if count > 1 else "MISSING")
         mismatched += status != "VERIFIED"
         placements.append({**placement, "suite_id": suite_id, "status": status})
+    # PM-12 layout audit, from the members already read (no extra call): an extra member is either
+    # an FTD case this plan does not place in that suite (a stale managed placement) or an item
+    # FTD does not manage. Both are reported, neither changes the status, and nothing is removed.
+    managed = {int(e["external_id"]): key for key, e in (mapping.get("test_cases") or {}).items()
+               if e.get("external_id") is not None}
+    expected: dict[Any, set[int]] = {}
+    for placement in placements:
+        if work_item.get(placement["export_key"]):
+            expected.setdefault(placement["suite_id"], set()).add(int(work_item[placement["export_key"]]))
+    layout = []
+    for suite_id, ids in members.items():
+        if suite_id is None:
+            continue
+        extras = [int(i) for i in ids if int(i) not in expected.get(suite_id, set())]
+        layout.append({"suite_id": suite_id, "expected": len(expected.get(suite_id, set())), "members": len(ids),
+                       "managed_extra": sorted({managed[i] for i in extras if i in managed}),
+                       "unrelated_extra": sum(i not in managed for i in extras)})
     statuses = [c["status"] for c in cases]
     unpublished = [c["export_key"] for c in cases if c["status"] == "NOT_PUBLISHED"]
     status = "MISMATCH" if mismatched else ("INCOMPLETE" if unpublished else "VERIFIED")  # UNVERIFIABLE counts as mismatch
@@ -1381,8 +1398,10 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
                         "missing": statuses.count("MISSING"), "not_published": statuses.count("NOT_PUBLISHED"),
                         "duplicated": statuses.count("DUPLICATED"),
                         "placements_verified": sum(p["status"] == "VERIFIED" for p in placements),
-                        "placements_failed": sum(p["status"] != "VERIFIED" for p in placements)},
-            "test_cases": cases, "placements": placements,
+                        "placements_failed": sum(p["status"] != "VERIFIED" for p in placements),
+                        "managed_extra_placements": sum(len(s["managed_extra"]) for s in layout),
+                        "unrelated_extra_members": sum(s["unrelated_extra"] for s in layout)},
+            "test_cases": cases, "placements": placements, "layout": layout,
             "note": "read-back of the synchronized definitions; no Test Case was executed"}
 
 

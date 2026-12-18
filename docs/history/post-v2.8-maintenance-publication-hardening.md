@@ -1747,3 +1747,24 @@ Control: a new `test_azure_publish` test exercises the shared mapper, the metada
 Status: PM-32 is IMPLEMENTED (local, fake provider). A human runner pass is NOT_RUN and needs a reviewer.
 
 **PM-17** was already QUALIFIED locally in S.16 (`a0cbf05`), so S.9's PARTIAL row is superseded. Remaining partial PMs: PM-04, PM-12, PM-22, PM-23, PM-26, PM-28, PM-31 and PM-33.
+
+### S.37 PM-12 layout audit in Verify; real-host trial harness
+
+**PM-12.** Verify already listed the members of every suite it checks, but only confirmed each expected placement. Its new `layout` section reads the same members (no extra remote call) and splits a suite's extra members in two:
+- `managed_extra`: FTD cases the plan does not place there, meaning stale managed placements, named by export key;
+- `unrelated_extra`: a count of items FTD does not manage.
+
+The summary adds `managed_extra_placements` and `unrelated_extra_members`. Nothing is removed and no status changes; the non-destructive default holds. Control: a new `test_azure_publish` test checks a clean publication (0/0), then injects a stale FTD placement and a human item into one suite and checks that Verify stays VERIFIED, reports 1/1 by kind, and leaves the human item in place. Python 3.11: Azure publish, reconciliation, ADR Azure, effective suite and docs all OK.
+
+Open in PM-12: requirement-link read-back (Tests/Tested By relations). The fake provider does not model relations, and a live provider is BLOCKED. Status: PARTIAL, with the layout audit IMPLEMENTED.
+
+**Real-host trial harness** (`benchmarks/host/trial.py`, development only, not shipped in the runtime archive):
+- builds a fresh synthetic workspace from a pack's sources, never its recorded stages;
+- loads the FTD tree under test as the plugin `ftd`, so baseline and candidate load the same way, by explicit path;
+- runs `claude -p` with `/ftd:gen`, a variant instruction (sequential or parallel), tools limited to the workspace and `--no-session-persistence`;
+- records the host's JSON (usage, reported cost estimate, turns, durations, per-model usage) next to the run's own metrics;
+- stores no local path.
+
+Isolation note: the user's profile links the FTD skill to this checkout, so a trial without the plugin would load the working tree. The candidate is therefore always loaded as a plugin as well. A v2.8.0 baseline is built from its own tree and needs Python 3.12 (PM-25), so every trial uses 3.12 for parity. `--bare` would isolate further but requires an API key, which means extra paid usage, so it is not used.
+
+**Incident.** The first pilot (candidate, sequential, `saas-accounts`) ran a full session, then the harness failed while reading `run.json` (`generator` is a string; provenance lives under `provenance`). The temporary workspace was deleted and that session's measurements were lost. Fix: the host's raw output is written before any parsing, result collection is defensive (`collect`), it was checked against a locally finalized run, and the output folder is kept. The lost session is not counted anywhere.

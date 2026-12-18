@@ -356,6 +356,26 @@ class ApplyTests(PublisherTestCase):
         self.assertIsNone(ado.cleanup_step_of({**payload, "setup_step": False}))
         self.assertEqual(ado.SETUP_STEP_EXPECTED, ado.setup_step_of(payload)["expected_result"])  # English unchanged
 
+    def test_verify_separates_stale_managed_placements_from_unrelated_suite_members(self) -> None:
+        """PM-12: extras are reported by kind, never removed, and do not change a verified status."""
+        self.prepare()
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        clean = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual((0, 0), (clean["summary"]["managed_extra_placements"], clean["summary"]["unrelated_extra_members"]))
+        suites = {}
+        for placement in clean["placements"]:
+            suites.setdefault(placement["suite_id"], set()).add(placement["export_key"])
+        crowded = max(suites, key=lambda s: len(suites[s]))
+        outsider = next(k for k in (o["export_key"] for o in plan["operations"]["test_cases"]) if k not in suites[crowded])
+        self.azure.members[crowded] += [self.work_item_of(outsider), 987654]  # a stale FTD placement, a human item
+        report = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual("VERIFIED", report["status"])
+        audit = next(s for s in report["layout"] if s["suite_id"] == crowded)
+        self.assertEqual(([outsider], 1), (audit["managed_extra"], audit["unrelated_extra"]))
+        self.assertEqual((1, 1), (report["summary"]["managed_extra_placements"], report["summary"]["unrelated_extra_members"]))
+        self.assertIn(987654, self.azure.members[crowded])  # nothing removed
+
     def work_item_of(self, key: str) -> int:
         state = json.loads((self.run.run_dir / "integration-state" / "azure-devops.json").read_text(encoding="utf-8"))
         return int(state["test_cases"][key]["external_id"])
