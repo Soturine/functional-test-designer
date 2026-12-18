@@ -1,6 +1,6 @@
-# HANDOFF — PR #8 post-v2.8 hardening (paused 2026-12-17)
+# HANDOFF — PR #8 post-v2.8 hardening (updated in session 2, 2026-12-17)
 
-Implementation is **paused** by the owner. This file states exactly where the work stopped and how to continue on another machine. It does not replace the sources of truth:
+This file states where the work stands and how to continue on another machine. Session 1 ran on the first machine; session 2 continued on a second one (ledger S.6–S.7). It does not replace the sources of truth:
 
 - Directive (operating instructions, verbatim): [directive-post-v2.8-evolution.md](directive-post-v2.8-evolution.md)
 - Addendum (front T: generation profiles, granularity, self-explanatory cases; controls T01–T13, all NOT_RUN; continuity rules): [directive-post-v2.8-addendum-profiles.md](directive-post-v2.8-addendum-profiles.md). Its §1 asks for an adversarial review of the PM-29 structural comparison before PM-29 closes, and its §5 asks that front T shape Q/R and PM-26/32/33 before those contracts freeze.
@@ -15,22 +15,23 @@ It lives in `docs/history/` because the repository root is reserved for entry-po
 | --- | --- |
 | Branch | `docs/post-v2.8-maintenance-publication-hardening` (tracks `origin`) |
 | Base | `develop`; tag `v2.8.0` = `788f444` |
-| Intake head (before this session) | `3e601ea` |
-| Last **qualified** checkpoint | `a415a33` |
-| WIP commit (not fully qualified) | `9c71382` |
-| HEAD | the commit that adds this file (on top of `9c71382`; documentation only) |
+| Last commit fully qualified locally on 3.11 **and** green in CI | `9c71382`/`e083f59` (812 OK, 6/6 packs on 3.11; CI pass) and `362ea15` on 3.11 (817 OK, 6/6), whose CI Windows run failed (fixed in `2a5d39e`, see S.6) |
+| Latest implementation commit, qualified | `e86b026` (PM-01): 825 OK and 6/6 packs on 3.11 (Windows 10); CI pass on Ubuntu and Windows (3.12) |
+| HEAD | the commit that updates this file (documentation only) |
 
-Session commits (oldest first):
+Session 2 commits (oldest first): `7084a89` addendum rev. 1 · `e6a1c00` addendum rev. 2 · `362ea15` PM-29 structure-aware comparison and UNVERIFIABLE never rewrites · `03abf3d` PM-29 in three-way · `2a5d39e` HTML canonical form independent of the CPython patch · `e86b026` PM-01 adoption compares before it writes · then the ledger S.7 audit and this update.
 
-1. `8d2fbd4` fix: run on Python 3.11 and pin honest damaged-PDF status (PM-25/DGF-02, DGF-11, DGF-12)
-2. `6f32c84` fix(publish): honor ADR opt-ins and never hide a failed read-back (PM-06, PM-31 partial, PM-30 local rule)
-3. `a415a33` docs: record implementation session 1 and the resume handoff (ledger section S, CHANGELOG Unreleased)
-4. `9c71382` **WIP** wip(publish): representation-aware read-back for Steps and Description (PM-29 partial)
-5. this commit: HANDOFF.md and the versioned directive
-
-Not committed on purpose: the untracked `.claude/skills/` folder on the original machine (the owner's other local skills), virtual environments, caches and scratch logs.
+Not committed on purpose: personal `.claude/skills/`, virtual environments, caches, scratch logs and snapshot worktrees.
 
 ## 2. What changed (summary; detail in ledger S.2)
+
+Session 2 (detail in S.2 rows PM-29 and PM-01, and S.6):
+
+- **PM-29:** the session-1 comparison read HTML as visible text only and certified link-target, image, hidden-text, table/list, `<pre>`, step-child and `isformatted` changes as representation. Now only the same canonical structure verifies; same text with another structure is UNVERIFIABLE. Three-way uses a versioned `structure_hashes` base.
+- **Repair authority:** a standing UNVERIFIABLE read-back is a `VERIFY_UNVERIFIABLE` conflict, never a rewrite.
+- **PM-01:** adoption by `ftd-key` compares first: equal → adopt without a write; different → `ADOPTION_DIFFERS`; unreadable → `ADOPTION_UNREADABLE`. Apply rechecks the revision of no-write adopt and rebase operations.
+
+Session 1:
 
 - **PM-06 (P0):** `--link-requirements`, `--rename-suites` and `--rebase-unmanaged` work with `--adr` (they used to be silently dropped). Links come only from the current `/ftd-azure` mapping and are digest-bound. Prepare-only flags are refused on `--apply`/`--verify`.
 - **PM-31 (P0, partial):** Verify records each case's read-back outcome in the mapping. Prepare proposes an approval-gated `VERIFY_MISMATCH_REPAIR` instead of a false UNCHANGED, keeps a duplicate key holder as a CONFLICT and ignores outdated plans. Opt-in `--strict` exit matrix 0/1/3/4/5/6; the default stays 0/1.
@@ -40,6 +41,8 @@ Not committed on purpose: the untracked `.claude/skills/` folder on the original
 - **PM-29 (P0, WIP):** `compare_field` / `parse_steps` / `rendered_text` in `scripts/integrations/azure_devops.py`; Verify uses them for Steps and Description.
 
 ## 3. Validation actually completed
+
+Session 2's runs (Windows 10, CPython 3.11.18 via a standard `venv`, isolated worktrees of each commit, and CI) are in [ledger S.6](post-v2.8-maintenance-publication-hardening.md#s6-session-2-2026-12-17-second-machine). Session 1's table follows; its "interrupted" `9c71382` runs were completed in session 2 (812 OK, 6/6 on 3.11; CI pass on 3.12).
 
 All local runs were on Windows 11 with isolated uv venvs, run from isolated copies of the tree so that no run mixed revisions.
 
@@ -64,19 +67,16 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-1. **Qualify `9c71382`** (it is the only unqualified code):
-   ```text
-   python -X utf8 -m unittest discover -s tests          # in the 3.12 and the 3.11 venv
-   python -X utf8 scripts/benchmark.py packs            # 6/6 PASS expected
-   ```
-   If both are green, change ledger S.2 row PM-29 to "IMPLEMENTED_PARTIAL (Verify only), qualified" and update S.3. If anything fails, fix it before step 2.
-2. **PM-29 → `three_way`:** `field_hashes()` stores only raw hashes, so a provider re-serialization still reads as `remote_changed_managed` after an unrelated revision change. Store a normalized hash per structured field (for Steps the `parse_steps` result, for Description `rendered_text`) next to `field_hashes`, compare with it in `three_way`, and fall back to raw for older mappings. Controls: A05/A06 plus a rebase after provider re-serialization.
-3. **PM-01:** the `ADOPTED_BY_FTD_KEY` branch of `build_publication_plan` (the `len(by_key.get(key, [])) == 1` case) emits an UPDATE without comparing fields. Read the detail and use `compare_field`. Equal or representation-only → adopt without a write (apply must then create the mapping entry for an adopt-only operation). Different → CONFLICT listing the fields. Unreadable → CONFLICT. `LostCreateTests` must keep proving nothing is duplicated.
-4. Then PM-39/40 (journal recovery, atomic local state, H01–H08), PM-03/34/11, and the Q/R measured baseline (directive §5; needs a real host).
-
-Recorded finding, deliberately not implemented: the step-text writer escapes only for XML inside `isformatted="true"`, which the provider renders as HTML. Fixing it changes the published hash of cases containing `<`, `>` or `&`, so it needs a versioned contract and a named firewall allowance (ledger S.4).
+1. If the branch moved after `e86b026`, rerun the affected modules and CI. Otherwise the gates are green (ledger S.6).
+2. **PM-39/40** (journal recovery, atomic local state, H01–H08). Note: an adopt-only operation now journals `adopt_test_case`; recovery must accept it.
+3. **The S.4 writer finding** (step text escaped only for XML inside `isformatted="true"`): needs a versioned contract and a named firewall allowance before the writer changes. Session 2 made Verify, three-way and adoption refuse to *certify* such text, but the runner still renders it lossy.
+4. **Front T** (addendum rev. 2): step 1, the audit, is ledger S.7. Before freezing Q/R or PM-26/32/33 contracts, design the axis and profile contract from S.7's proposed direction and get the two owner decisions listed there.
+5. PM-03/34/11 and the Q/R measured baseline (directive §5; needs a real host).
 
 ## 5. Owner decisions pending
+
+- (Session 2, ledger S.7) The name of an execution-selection option (`--selection` is taken in `/ftd-azure-publish`), and whether a compact or grouped view may be published to Azure or stays a local manual plan until a live organization is qualified.
+- (Session 2) Whether a provider-side attribute addition, if a live organization ever shows one, should be added to the representation allowlist. Until then such cases read UNVERIFIABLE, never VERIFIED.
 
 - Add a Python 3.11 CI job? (Roughly doubles CI minutes. Today 3.11 is qualified only locally on Windows.)
 - Qualify Python 3.10 (uv-managed download, user-scoped, removable), or keep 3.11 as the minimum?
@@ -84,7 +84,7 @@ Recorded finding, deliberately not implemented: the step-text writer escapes onl
 
 ## 6. Rebuild the environments with uv and reproduce
 
-uv does not need to be on PATH; `python -m uv` works when uv is pip-installed for the user. Nothing below installs anything machine-wide. The venvs live under `.venv/` (git-ignored) or anywhere outside the clone.
+uv does not need to be on PATH; `python -m uv` works when uv is pip-installed for the user. Without uv, the standard library works too: `py -V:<tag> -m venv .venv/311` (Windows; `python3.11 -m venv` elsewhere) then `pip install -r requirements.txt pypdf` inside it (used in session 2). Nothing below installs anything machine-wide. The venvs live under `.venv/` (git-ignored) or anywhere outside the clone.
 
 ```text
 git clone https://github.com/Soturine/functional-test-designer.git
