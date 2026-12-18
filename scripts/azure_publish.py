@@ -274,7 +274,8 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     if not package_path.is_file():
         raise PublicationError("PACKAGE_MISSING", "run /ftd-azure first: the publisher consumes its local package")
     package = read_json(package_path)
-    run_id = read_json(run_dir / "run.json")["run_id"]
+    run = read_json(run_dir / "run.json")
+    run_id = run["run_id"]
     if package["source_run"]["run_id"] != run_id or package["source_run"].get("canonical_digest") != _canonical_digest(run_dir):
         raise PublicationError("PACKAGE_STALE", "the local package was not built from this run's current canonical suite")
     consolidated = [c["export_key"] for c in package["test_cases"] if c.get("consolidation")]
@@ -287,7 +288,7 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
               "package_digest": file_digest(package_path), "canonical_digest": package["source_run"].get("canonical_digest")}
     plan = build_publication_plan(package, mapping, remote, target, source, include_needs_review=include_needs_review,
                                   include_blocked=include_blocked, uncertain_keys=uncertain_creates(run_dir),
-                                  layout=layout, **reconcile)
+                                  layout=layout, output_locale=run.get("output_locale", "en"), **reconcile)
     destination = package_path.parent / "publication-plan.json"
     write_json(destination, seal_plan(plan))
     return {"plan": str(destination), "summary": plan["summary"], "preview": publication_preview(plan),

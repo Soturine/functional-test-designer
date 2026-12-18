@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol
 
-from common import fixture_details, stable_digest, write_text_atomic
+from common import fixture_details, locale_language, stable_digest, write_text_atomic
 
 
 class AzureTransport(Protocol):
@@ -427,6 +427,27 @@ def azure_title(payload: dict[str, Any]) -> str:
 
 
 TITLE_REASON_LIMIT = 80
+TITLE_REASON_LABELS = {
+    "en": ("waits for", "needs", "see"),
+    "pt": ("aguarda", "requer", "consulte"),
+    "es": ("pendiente de", "requiere", "consulte"),
+}
+TITLE_GAP_LABELS = {
+    "pt": {
+        "MISSING_ORACLE": "oráculo", "AMBIGUOUS_POLICY": "esclarecimento da política",
+        "UNRESOLVED_PERMISSION": "definição de permissão",
+        "MISSING_EXECUTION_SURFACE": "interface de execução",
+        "UNKNOWN_SETUP_PATH": "procedimento de preparação",
+        "EXTERNAL_DEPENDENCY_UNAVAILABLE": "dependência externa",
+    },
+    "es": {
+        "MISSING_ORACLE": "oráculo", "AMBIGUOUS_POLICY": "aclaración de la política",
+        "UNRESOLVED_PERMISSION": "definición de permisos",
+        "MISSING_EXECUTION_SURFACE": "interfaz de ejecución",
+        "UNKNOWN_SETUP_PATH": "procedimiento de preparación",
+        "EXTERNAL_DEPENDENCY_UNAVAILABLE": "dependencia externa",
+    },
+}
 
 
 def title_reason(payload: dict[str, Any]) -> str:
@@ -436,15 +457,19 @@ def title_reason(payload: dict[str, Any]) -> str:
     says what is open, never that the case failed; the full wording stays in the description."""
     if not payload.get("title_reason") or str(payload.get("status") or "") in ("", "READY"):
         return ""
+    language = locale_language(payload.get("title_reason_locale", "en"))
+    waits_for, needs, see = TITLE_REASON_LABELS.get(language, TITLE_REASON_LABELS["en"])
     if payload.get("blocking_question_refs"):
-        reason = "waits for " + ", ".join(payload["blocking_question_refs"])
+        reason = f"{waits_for} " + ", ".join(payload["blocking_question_refs"])
     else:
         kinds = sorted({str(r.get("kind")) for r in payload.get("readiness_reasons") or []
                         if r.get("affects") == "EXECUTION" and r.get("kind")})
         if kinds:
-            reason = "needs " + ", ".join(k.removeprefix("MISSING_").lower().replace("_", " ") for k in kinds)
+            labels = TITLE_GAP_LABELS.get(language, {})
+            reason = f"{needs} " + ", ".join(
+                labels.get(kind, kind.removeprefix("MISSING_").lower().replace("_", " ")) for kind in kinds)
         elif payload.get("question_refs"):
-            reason = "see " + ", ".join(payload["question_refs"])
+            reason = f"{see} " + ", ".join(payload["question_refs"])
         else:
             return ""
     return reason if len(reason) <= TITLE_REASON_LIMIT else reason[:TITLE_REASON_LIMIT - 1] + "…"
@@ -598,7 +623,7 @@ def build_publication_plan(
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
     rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
     uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped", setup_step: bool = False,
-    title_reason: bool = False,
+    title_reason: bool = False, output_locale: str = "en",
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
@@ -644,6 +669,7 @@ def build_publication_plan(
                       "rebased": [], "verify_repairs": [], "diagnosed_conflicts": 0,
                       "key_lookup": "DONE" if can_find else "UNSUPPORTED"}
     operations = []
+    language = locale_language(output_locale)
     for case in cases:
         key = case["export_key"]
         payload = map_test_case({**case, "id": key, "tags": case.get("execution_tags", [])})
@@ -651,6 +677,8 @@ def build_publication_plan(
             payload["setup_step"] = True
         if title_reason:  # PM-35 opt-in; absent otherwise, so existing payloads and hashes are unchanged
             payload["title_reason"] = True
+            if language in TITLE_GAP_LABELS:
+                payload["title_reason_locale"] = language
         fields = emit(case, payload) if emit is not None else None
         if fields is None:  # canonical representation (also an untouched case of an effective ADR suite)
             content_hash = publication_hash(payload, key)

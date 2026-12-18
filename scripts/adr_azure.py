@@ -360,7 +360,8 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                                       uncertain_keys=azure_publish.uncertain_creates(run_dir),
                                       link_requirements=link_requirements, rename_suites=rename_suites,
                                       rebase_unmanaged=rebase_unmanaged, setup_step=setup_step,
-                                      title_reason=title_reason)
+                                      title_reason=title_reason,
+                                      output_locale=document.get("output_locale", "en"))
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
     _check_published_lineage(package, mapping, project_id)
