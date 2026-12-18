@@ -72,6 +72,7 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         **({"finding_details": [dict(f) for f in case["finding_details"]]} if case.get("finding_details") else {}),
         **({"evidence": list(case["evidence"])} if case.get("evidence") else {}),
         **({"procedure_notes": list(case["procedure_notes"])} if case.get("procedure_notes") else {}),
+        **({"context_locale": case["context_locale"]} if case.get("context_locale") else {}),
         **({"blocking_question_refs": list(case["blocking_question_refs"])} if case.get("blocking_question_refs") else {}),
         **({"maintenance": dict(case["maintenance"])} if case.get("maintenance") else {}),
         "automation": {
@@ -550,6 +551,38 @@ def read_ftd_metadata(description: str) -> dict[str, Any] | None:
     return json.loads(_html.unescape(re.sub(r"<[^>]*>", "", match.group(1))).strip())
 
 
+DESCRIPTION_LABELS = {
+    "pt": {
+        "FTD execution status": "Status de execução do FTD",
+        "What is missing before execution": "Pendências para execução",
+        "automation only; a tester can run the case": "somente automação, execução manual possível",
+        "blocks execution or judgment": "impede a execução ou a avaliação",
+        "Priority": "Prioridade", "Azure priority": "prioridade no Azure",
+        "Open questions": "Perguntas em aberto", "blocking": "bloqueante",
+        "Findings": "Constatações", "Evidence": "Evidências",
+        "Procedure notes (context, not evidence of execution)": "Notas de procedimento (contexto para execução)",
+        "Preconditions": "Pré-condições", "Test data": "Dados de teste", "Postconditions": "Pós-condições",
+        "Cleanup": "Limpeza", "State contract": "Restauração de estado",
+        "Request contract": "Contrato da requisição", "Execution variants": "Variantes de execução",
+        "Variant source": "Fonte da variante", "Required resources": "Recursos necessários", "Environment": "Ambiente",
+    },
+    "es": {
+        "FTD execution status": "Estado de ejecución de FTD",
+        "What is missing before execution": "Pendientes antes de la ejecución",
+        "automation only; a tester can run the case": "solo automatización, ejecución manual posible",
+        "blocks execution or judgment": "impide la ejecución o la evaluación",
+        "Priority": "Prioridad", "Azure priority": "prioridad en Azure",
+        "Open questions": "Preguntas abiertas", "blocking": "bloqueante",
+        "Findings": "Hallazgos", "Evidence": "Evidencias",
+        "Procedure notes (context, not evidence of execution)": "Notas de procedimiento (contexto para la ejecución)",
+        "Preconditions": "Precondiciones", "Test data": "Datos de prueba", "Postconditions": "Poscondiciones",
+        "Cleanup": "Limpieza", "State contract": "Restauración del estado",
+        "Request contract": "Contrato de la solicitud", "Execution variants": "Variantes de ejecución",
+        "Variant source": "Fuente de la variante", "Required resources": "Recursos necesarios", "Environment": "Entorno",
+    },
+}
+
+
 def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str = "html") -> dict[str, Any]:
     """Azure Test Case fields from a mapped payload. Identity is the local mapping, never the
     title; the export key is added as a non-secret provenance tag. No custom Azure field and no
@@ -562,14 +595,20 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
     STEP_TEXT_ESCAPING). `step_text="legacy"` reproduces the earlier single escape for that check."""
     import html as _html
 
+    language = locale_language(payload.get("context_locale", "en"))
+    labels = DESCRIPTION_LABELS.get(language, {})
+
+    def display(label: str) -> str:
+        return labels.get(label, label)
+
     def step_text_of(value: str) -> str:
         return _html.escape(value) if step_text == "legacy" else _html.escape(_html.escape(value, quote=False))
 
     def section(title: str, items: list[str]) -> str:
-        return f"<h3>{_html.escape(title)}</h3><ul>" + "".join(f"<li>{_html.escape(str(i))}</li>" for i in items) + "</ul>" if items else ""
+        return f"<h3>{_html.escape(display(title))}</h3><ul>" + "".join(f"<li>{_html.escape(str(i))}</li>" for i in items) + "</ul>" if items else ""
 
     data = [f"{row.get('name')}: {row.get('description')}"
-            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, "en"))
+            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, language))
             for row in payload.get("test_data", [])]
     execution = payload.get("execution", {})
     contract = execution.get("request_contract") or {}
@@ -579,15 +618,18 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         for ref in variant.get("evidence_refs", []):
             line = ref.get("line_start")
             line_range = f":{line}-{ref.get('line_end', line)}" if line is not None else ""
-            variant_lines.append(f"Variant source: {ref['source']}{line_range} ({ref['reference']})")
+            variant_lines.append(f"{display('Variant source')}: {ref['source']}{line_range} ({ref['reference']})")
+    automation_only = display("automation only; a tester can run the case")
+    blocks_execution = display("blocks execution or judgment")
+    blocking = f" ({display('blocking')})"
     description = "".join([
         section("FTD execution status", execution_status_lines(payload)),
         section("What is missing before execution", [
-            f"{r['kind']} ({'automation only; a tester can run the case' if r.get('affects') == 'AUTOMATION_ONLY' else 'blocks execution or judgment'}): {r['detail']}"
+            f"{r['kind']} ({automation_only if r.get('affects') == 'AUTOMATION_ONLY' else blocks_execution}): {r['detail']}"
             for r in payload.get("readiness_reasons") or []]),
-        section("Priority", [f"{payload.get('priority')} (Azure priority {PRIORITY_NUMBER.get(str(payload.get('priority')), 3)}): "
+        section("Priority", [f"{payload.get('priority')} ({display('Azure priority')} {PRIORITY_NUMBER.get(str(payload.get('priority')), 3)}): "
                              f"{payload['priority_reason']}"] if payload.get("priority_reason") else []),
-        section("Open questions", [f"{q.get('id')}{' (blocking)' if q.get('blocking') else ''}: {q.get('question')}"
+        section("Open questions", [f"{q.get('id')}{blocking if q.get('blocking') else ''}: {q.get('question')}"
                                    for q in payload.get("question_details") or []]),
         section("Findings", [f"{f.get('id')} ({f.get('type')}): {f.get('statement')}" for f in payload.get("finding_details") or []]),
         section("Evidence", payload.get("evidence") or []),

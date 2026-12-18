@@ -98,5 +98,36 @@ class CaseContextTests(unittest.TestCase):
         self.assertIn(f"{ref['source']} ({ref['reference']})", text)
         self.assertNotIn("<h3>Findings</h3>", self.description(self.preview(case_context=True), "TC-001"))
 
+class LocalizedContextTests(unittest.TestCase):
+    """PM-27, opt-in: description headings in the run language; values, ids and metadata unchanged."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pack = PackRun("logistics-storage")
+        cls.pack.finalize(("JSON",))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.pack.close()
+
+    def description(self, **options) -> str:
+        az.convert_run(self.pack.run_dir, **options)
+        preview = json.loads((self.pack.artifacts / "output" / "azure" / "azure-preview.json").read_text(encoding="utf-8"))
+        item = next(i for i in preview["create"] if i["payload"].get("test_data"))
+        return ado.work_item_fields(item["payload"], item["local_id"])["System.Description"]
+
+    def test_headings_follow_the_run_language_only_when_asked(self) -> None:
+        default = self.description(case_context=True)
+        localized = self.description(case_context=True, localized_context=True)
+        self.assertIn("<h3>Preconditions</h3>", default)
+        self.assertNotIn("Pré-condições", default)
+        self.assertIn("<h3>Pré-condições</h3>", localized)
+        self.assertIn("<h3>Dados de teste</h3>", localized)
+        self.assertNotIn("<h3>Preconditions</h3>", localized)
+        metadata = lambda text: text[text.index("<h3>FTD metadata</h3>"):]
+        self.assertEqual(metadata(default), metadata(localized))  # machine-readable block is never translated
+        self.assertEqual(default, self.description(case_context=True))  # off by default: unchanged
+
+
 if __name__ == "__main__":
     unittest.main()

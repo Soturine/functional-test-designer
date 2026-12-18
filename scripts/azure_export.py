@@ -27,7 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import artifact_root_of, normalize_identifier, read_json, write_json
+from common import artifact_root_of, locale_language, normalize_identifier, read_json, write_json
 from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS, state_contract
 import pipeline
 from integrations import azure_manual_import as manual
@@ -207,9 +207,17 @@ def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]],
     return package
 
 
+def attach_context_locale(package: dict[str, Any], locale: str) -> None:
+    language = locale_language(locale)
+    for record in package["test_cases"]:
+        record["context_locale"] = language
+    package.setdefault("options", {})["localized_context"] = True
+
+
 def build_export_package(
     run_dir: Path, *, chaos_ids: list[str] | None = None, requirement_mapping: dict[str, Any] | None = None,
     question_details: bool = False, case_context: bool = False, procedure_notes: bool = False,
+    localized_context: bool = False,
 ) -> dict[str, Any]:
     """`chaos_ids=None` includes every finalized chaos run under this parent; an empty
     list means canonical-only; a specific list includes exactly those (each must be
@@ -290,6 +298,8 @@ def build_export_package(
         attach_case_context(package, canonical["cases"], canonical["index"].get("findings", []))
     if procedure_notes:
         attach_procedure_notes(package, canonical["cases"])
+    if localized_context:
+        attach_context_locale(package, canonical["index"].get("output_locale", "en"))
     return package
 
 
@@ -379,7 +389,7 @@ def preview_export(
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
                "request_contract", "question_details", "restoration", "priority_reason", "readiness_reasons",
-               "finding_details", "evidence", "procedure_notes")
+               "finding_details", "evidence", "procedure_notes", "context_locale")
     azure_cases = [{"id": case["export_key"], "tags": case["execution_tags"], "coverage_point_refs": [],
                     **{field: case.get(field) for field in carried}} for case in package["test_cases"]]
     return build_preview(
@@ -393,7 +403,7 @@ def convert_run(
     run_dir: Path, *, chaos_ids: list[str] | None = None, output: Any = "json",
     requirement_mapping: dict[str, Any] | None = None, target: dict[str, str | None] | None = None,
     manual_import: dict[str, Any] | None = None, question_details: bool = False, case_context: bool = False,
-    procedure_notes: bool = False,
+    procedure_notes: bool = False, localized_context: bool = False,
 ) -> dict[str, Any]:
     """/ftd-azure: validated FTD state -> local Azure DevOps input JSON. Writes
     `<artifact_root>/output/azure/azure-export-package.json` (requirement-grouped input) and
@@ -408,7 +418,7 @@ def convert_run(
     run = read_json(run_dir / "run.json")
     package = build_export_package(run_dir, chaos_ids=chaos_ids, requirement_mapping=requirement_mapping,
                                    question_details=question_details, case_context=case_context,
-                                   procedure_notes=procedure_notes)
+                                   procedure_notes=procedure_notes, localized_context=localized_context)
     import_plan = None
     if manual_import is not None:  # decided before anything is written
         options = manual.import_options(**{k: manual_import.get(k) for k in ("area_path", "assigned_to", "state")})
@@ -485,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
                              "into the Azure description")
     parser.add_argument("--procedure-notes", action="store_true",
                         help="carry each case's procedure notes into their own Azure description section (PM-14)")
+    parser.add_argument("--localized-context", action="store_true",
+                        help="use the run language for Azure description labels (PM-27)")
     add_manual_import_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -494,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             target={"project": args.project, "plan": args.plan, "suite": args.suite},
             manual_import=manual_import_request(args), question_details=args.question_details,
             case_context=args.case_context, procedure_notes=args.procedure_notes,
+            localized_context=args.localized_context,
         )
     except (ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))

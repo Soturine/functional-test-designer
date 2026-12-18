@@ -512,10 +512,14 @@ def _ledger_texts(run_dir: Path, base: dict[str, Any]) -> dict[str, str]:
             for path, entry in base["sources"].items() if entry.get("text_ref")}
 
 
+def _parent_snapshot_paths(run_dir: Path) -> dict[str, Path]:
+    evidence = Path(run_dir) / "evidence"
+    catalog = read_json(evidence / "source-catalog.json")["sources"]
+    return {entry["path"]: evidence / entry["text_ref"] for entry in catalog if entry.get("text_ref")}
+
+
 def _parent_texts(run_dir: Path) -> dict[str, str]:
-    catalog = read_json(Path(run_dir) / "evidence" / "source-catalog.json")["sources"]
-    return {e["path"]: (Path(run_dir) / "evidence" / e["text_ref"]).read_text(encoding="utf-8")
-            for e in catalog if e.get("text_ref")}
+    return {source: path.read_text(encoding="utf-8") for source, path in _parent_snapshot_paths(run_dir).items()}
 
 
 # --- analysis --------------------------------------------------------------------------
@@ -584,7 +588,7 @@ def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any], *, chec
     run_dir = Path(run_dir).resolve()
     digests = {e["path"]: e.get("digest") for e in read_json(round_dir / "inventory.json")["sources"]}
     checked = validate_analysis(payload, {"base": base, "texts": _round_texts(round_dir), "digests": digests,
-                                          "parent_sources": set(_parent_texts(run_dir)),
+                                          "parent_sources": set(_parent_snapshot_paths(run_dir)),
                                           "previous": previous_definitions(run_dir, base)})
     errors = checked.pop("errors")
     if errors:

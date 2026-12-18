@@ -1144,3 +1144,41 @@ Last fully qualified checkpoint: `28a77c3`. The complete Python matrix, domain p
 **PM-17 (QUALIFIED locally).** `--check` on ADR analysis, procedures and finalize exercises the existing validators without recording outputs or moving pointers. Procedure checks build and validate the prospective effective suite and Azure delta in memory. The E2E review propagates along nested journeys. A synthetic preflight detected the last witness being dropped, left the entire artifact inventory unchanged, accepted a correction and finalized through the regular path. A separate control requires review in the second-level journey even after reviewing its immediate component. Python 3.11: 20 tests passed across the preflight, the journey tests and docs. Real-host prompts and an external review remain NOT_RUN.
 
 **PM-23 (PARTIAL, fake-provider verification QUALIFIED).** One discriminative read-back test preserves the IDs and structure while truncating the full Question text, removing a Finding statement, or flipping the displayed blocking flag. Each change is reported as a mismatch in `System.Description`. Resolved Questions stay out of the open projection. The test passed on Windows/Python 3.12. Independent review of semantic association, locale and provider rendering remains open.
+
+### S.17 Reconciliation after parallel sessions (2026-12-18)
+
+**State.** Two agents worked on this PR. Codex sessions committed S.12–S.16 on top of `fe1ecf2`:
+
+| Commit | Item |
+| --- | --- |
+| `69cdf17` | PM-14 procedure notes |
+| `28bbfa4` | PM-35 localized |
+| `b76b20f` | PM-22 |
+| `9426abd` | Q/R portfolio reuse |
+| `b5c141e` | PM-33 |
+| `ab16b8d` | T04 |
+| `890b37c` | Q/R snapshot reuse |
+| `9a2bab6` | PM-13 |
+| `a0cbf05` | PM-17 |
+| `2882e0c` | PM-23 |
+
+Local HEAD and the remote were both `2882e0c`. The working tree held Codex's next, uncommitted slice. It was inspected, completed and qualified here rather than discarded or overwritten. An earlier uncommitted PM-14 draft from the other session was superseded by `69cdf17`, so nothing of it remains.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-27: Azure description in the run language (`--localized-context`, canonical `/ftd-azure` and `--prepare --adr`) | QUALIFIED (offline) / PARTIAL overall | Headings and fixed phrases in pt and es (English otherwise). Values, IDs, prefixes and the FTD metadata block are unchanged. Off by default. Added `LocalizedContextTests` (Portuguese pack): localized headings, default unchanged, identical metadata block. A live rendering and human review are NOT_RUN. |
+| Q/R: ADR analysis without parent evidence text | QUALIFIED (local) | `_parent_snapshot_paths` lists parent sources from the catalog without reading their text (Codex's test guards `Path.read_text` on `evidence/text`). |
+
+Targeted run on Python 3.11: 164 OK across `test_adr`, `test_case_context`, `test_azure_effective`, `test_azure_export`, `test_azure_publish`, `test_title_reason`, `test_workflow` and `test_docs`, plus 6 OK in `test_case_context` after the new test.
+
+**Full matrix.** No full-matrix log from the parallel sessions was found: S.12–S.16 record targeted runs only. The last full matrix is the one for `28a77c3` (915 OK on 3.11.18 and 3.12.10; packs 6/6). The full 3.11 working-tree run in S.11 (926 run, 2 expected errors, fixed) predates `48f1ed4`. A full matrix on this checkpoint's commit, with ten feature commits since the last one, is the next step: it is a significant integration milestone.
+
+**Next concrete step:**
+1. Full matrix on 3.11 and 3.12 from a pristine archive of this checkpoint, with packs.
+2. Then, from S.11's list (PM-35, PM-14, PM-22, PM-33 and T04 now done or partial in S.12–S.14), continue with:
+   - PM-21: typed ADR patch preview and preservation invariants;
+   - PM-15/PM-16: supersession and audited question re-association;
+   - PM-37: wrapped metadata rendering;
+   - PM-38: variant-specific conditional oracles;
+   - DGF-01/05/08/09.
+3. Live, real-host and local-inference items stay BLOCKED (S.9).

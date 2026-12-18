@@ -290,7 +290,8 @@ def attach_requirement_links(run_dir: Path, package: dict[str, Any]) -> dict[str
 
 def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool = False,
               question_details: bool = False, link_requirements: bool = False,
-              procedure_notes: bool = False) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
+              procedure_notes: bool = False, localized_context: bool = False
+              ) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
     """The verified package of a selection and its digest: the finalized delta file, or the
     effective package rebuilt from the verified effective state (never read from a file)."""
     path, package, document = _package(run_dir, adr_id)
@@ -308,6 +309,8 @@ def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool 
         azure_export.attach_question_details(package, open_questions, include_case_links=True)
     if procedure_notes:
         azure_export.attach_procedure_notes(package, document["cases"])
+    if localized_context:
+        azure_export.attach_context_locale(package, document.get("output_locale", "en"))
     if link_requirements:
         attach_requirement_links(run_dir, package)
     digest = stable_digest(package) if selection == "effective" or package.get("options") else file_digest(path)
@@ -334,7 +337,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                 layout: str = "grouped", case_context: bool = False, question_details: bool = False,
                 link_requirements: bool = False, rename_suites: bool = False,
                 rebase_unmanaged: bool = False, setup_step: bool = False, title_reason: bool = False,
-                procedure_notes: bool = False) -> dict[str, Any]:
+                procedure_notes: bool = False, localized_context: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
     Zero remote writes. The v2.7.0 opt-ins of the canonical publisher (`link_requirements`,
     `rename_suites`, `rebase_unmanaged`) apply to an ADR selection too (PM-06): none is ignored."""
@@ -342,7 +345,8 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
     run_dir = Path(run_dir).resolve()
     path, package, document, digest = _selected(run_dir, adr_id, selection, case_context=case_context,
                                                 question_details=question_details,
-                                                link_requirements=link_requirements, procedure_notes=procedure_notes)
+                                                link_requirements=link_requirements, procedure_notes=procedure_notes,
+                                                localized_context=localized_context)
     review_decisions = review_decisions or {}
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
     by_key = {r["export_key"]: r for r in package["test_cases"]}

@@ -254,7 +254,7 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
             include_blocked: bool = True, adr: str | None = None, review: dict[str, str] | None = None,
             selection: str = "delta", layout: str = "grouped", case_context: bool = False,
             question_details: bool = False, publish_consolidated: bool = False,
-            procedure_notes: bool = False, **reconcile: Any) -> dict[str, Any]:
+            procedure_notes: bool = False, localized_context: bool = False, **reconcile: Any) -> dict[str, Any]:
     """Read-only: resolve the explicit target and write the local publication plan. With `adr`,
     the plan covers that finalized ADR round's delta, or with `selection="effective"` the complete
     effective suite after it (first publication after several rounds). `layout` is `grouped` or
@@ -264,8 +264,8 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
         import adr_azure
         return adr_azure.prepare_adr(run_dir, adr, target, remote, review_decisions=review, selection=selection,
                                      layout=layout, case_context=case_context, question_details=question_details,
-                                     procedure_notes=procedure_notes, **reconcile)
-    if case_context or question_details or procedure_notes:
+                                     procedure_notes=procedure_notes, localized_context=localized_context, **reconcile)
+    if case_context or question_details or procedure_notes or localized_context:
         raise PublicationError("OPTIONS_REQUIRE_ADR", "without --adr, pass context flags to /ftd-azure")
     if selection != "delta":
         raise PublicationError("SELECTION_UNSUPPORTED", "--selection effective needs --adr <finalized round>; the "
@@ -389,6 +389,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --prepare and --adr: publish current open Question text and blocking state")
     parser.add_argument("--procedure-notes", action="store_true",
                         help="with --prepare and --adr: add procedure notes to the Azure description (PM-14)")
+    parser.add_argument("--localized-context", action="store_true",
+                        help="with --prepare and --adr: use the run language for the Azure description (PM-27)")
     parser.add_argument("--review", action="append", default=[], metavar="TC=UPDATE_SAME_TEST_CASE",
                         help="with --adr: the human decision for an executed Test Case (repeatable)")
     parser.add_argument("--create-plan", action="store_true", help="with --prepare: create --plan if no plan has that name")
@@ -409,7 +411,8 @@ def main(argv: list[str] | None = None) -> int:
                              "5 read-back mismatch, 6 incomplete (1 stays an error)")
     args = parser.parse_args(argv)
     try:
-        if (args.case_context or args.question_details or args.procedure_notes) and not (args.prepare and args.adr):
+        has_context = args.case_context or args.question_details or args.procedure_notes or args.localized_context
+        if has_context and not (args.prepare and args.adr):
             raise PublicationError("OPTIONS_REQUIRE_ADR", "publication context flags need --prepare and --adr; "
                                    "for canonical cases, pass them to /ftd-azure")
         prepare_only = [flag for flag, value in (
@@ -442,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
                              question_details=args.question_details, link_requirements=args.link_requirements,
                              rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged,
                              publish_consolidated=args.publish_consolidated, procedure_notes=args.procedure_notes,
+                             localized_context=args.localized_context,
                              **({"setup_step": True} if args.setup_step else {}),
                              **({"title_reason": True} if args.title_reason else {}))
             print(result["preview"])

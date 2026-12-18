@@ -1,10 +1,11 @@
 # ftd-azure
 
 ```text
-/ftd-azure [--run <run-id>] --output json [--chaos-id <id> ...] [--canonical-only] [--question-details] [--case-context] [--procedure-notes]
+/ftd-azure [--run <run-id>] --output json [--chaos-id <id> ...] [--canonical-only] [--question-details] [--case-context] [--procedure-notes] [--localized-context]
 ```
 
 - **Procedure notes (PM-14):** `--procedure-notes` adds a separate context section to the Azure description, also in manual-import CSV. Readiness reasons use `--case-context`. Enable the flag when generating the canonical export package, before preparing publication.
+- **Description in the run language (PM-27):** `--localized-context` writes the Azure description headings and fixed phrases in the run's language (Portuguese or Spanish; English otherwise). Values, IDs, status prefixes and the machine-readable FTD metadata block are unchanged. Off by default, so published descriptions and hashes stay as they were; switching it on is an approval-gated update.
 
 - **Opt-in human context:** `--question-details` carries the full text of each case's Questions into the Azure description; `--case-context` (v2.8.0) adds a **Priority** section (the FTD priority, its Azure number and the case's `priority_reason`) and, for a case whose procedure declared unknowns, a **What is missing before execution** section (each unknown kind, whether it blocks execution or only automation, and its detail as the procedure states it — never an invented blocker), a **Findings** section for the Findings that name the case, and an **Evidence** section listing the source references the case was designed from. Both are off by default so the published representation and its synchronization hash do not change for anyone who did not ask; switching one on prepares metadata-only UPDATEs once (steps, identities and history are untouched).
 
