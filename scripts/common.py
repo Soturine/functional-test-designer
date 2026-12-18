@@ -296,6 +296,12 @@ def negated(text: Any, language: str | None = None) -> bool | None:
 
 
 OPPOSITE_WORDING_OVERLAP = 0.8
+ORACLE_CLAUSE_BOUNDARY = re.compile(
+    r'(?P<literal>"[^"\n]*"|“[^”\n]*”|`[^`\n]*`)|'
+    r'(?P<separator>[.!?;,][ \t]+|\n+|\s+(?:and|but|e|mas|y|pero)\s+)',
+    re.IGNORECASE,
+)
+ORACLE_FIXTURE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 
 
 def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
@@ -305,7 +311,37 @@ def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
 
 
 def opposite_wording(left: Any, right: Any, language: str | None = None) -> bool:
-    return jaccard(left, right) >= OPPOSITE_WORDING_OVERLAP and not polarity_match(left, right, language)
+    """Compare polarity within aligned clauses, preserving quoted text inside each clause."""
+    before, after = _oracle_clauses(left), _oracle_clauses(right)
+    if len(before) == len(after) == 1:
+        return jaccard(left, right) >= OPPOSITE_WORDING_OVERLAP and not polarity_match(left, right, language)
+    # Splitting conjunctions is only a lexical cue. For compound phrasing, require matching
+    # clause content before treating a marker as an opposite assertion about that content.
+    before_tokens = [_oracle_clause_signature(clause) for clause in before]
+    after_tokens = [_oracle_clause_signature(clause) for clause in after]
+    return any(len(left_tokens) >= 2 and left_tokens == right_tokens
+               and (not left_fixtures or not right_fixtures or left_fixtures == right_fixtures)
+               and not polarity_match(a, b, language)
+               for a, left_tokens, left_fixtures in before_tokens
+               for b, right_tokens, right_fixtures in after_tokens)
+
+
+def _oracle_clause_signature(clause: str) -> tuple[str, set[str], set[str]]:
+    # A procedure can bind a generic design assertion to a fixture. Different explicit
+    # bindings describe different subjects even when the remaining words match.
+    return clause, content_tokens(ORACLE_FIXTURE.sub(" ", clause)), set(ORACLE_FIXTURE.findall(clause))
+
+
+def _oracle_clauses(value: Any) -> list[str]:
+    prose = str(value or "").strip()
+    clauses = []
+    start = 0
+    for match in ORACLE_CLAUSE_BOUNDARY.finditer(prose):
+        if match.lastgroup == "separator":
+            clauses.append(prose[start:match.start()])
+            start = match.end()
+    clauses.append(prose[start:])
+    return clauses
 
 
 def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:

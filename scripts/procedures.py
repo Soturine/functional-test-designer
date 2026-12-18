@@ -80,7 +80,8 @@ _META_OUTCOME = {
 }
 # Literals a designed oracle may state: a quoted message, a number, a code. Fixture-shaped
 # names (USER_A, ORDER_1) are excluded: stages may legitimately rename semantic fixtures.
-ORACLE_LITERAL = re.compile(r'"[^"]+"|“[^”]+”|\b\d+(?:[.,]\d+)?\b|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b')
+ORACLE_NUMBER = re.compile(r"(?<![\w+-])[+-]?\d+(?:[.,]\d+)?(?!\w)")
+ORACLE_LITERAL = re.compile(r'"[^"]+"|“[^”]+”|' + ORACLE_NUMBER.pattern + r'|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b')
 TRUNCATED = re.compile(
     r"(?:\b(?:and|or|the|of|to|with|e|ou|de|do|da|com|para|que|y|o|del|con)|[,:;(\-])\s*$|\.\.\.\s*$|…\s*$",
     re.IGNORECASE)
@@ -631,14 +632,15 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                         "step's result proves it (naming what the step shows and what the oracle requires)"
                     )
                 # Same words, opposite polarity ("no membership is created" / "a membership is created")
-                # is a contradiction, not a paraphrase: no alignment can explain it away. Symmetric overlap,
-                # so a longer, differently worded observation ("EMAIL_OLD is absent from the member list")
-                # is never read as the same sentence negated.
+                # is a contradiction when the negation applies to the aligned clause.
                 if opposite_wording(observed, test["expected"], locale_language(locale)):
                     errors.append(f"{label} step {oracle_step} states the opposite of the designed oracle "
                                   f"{test['expected']!r}: {observed!r}")
+                observed_numbers = set(ORACLE_NUMBER.findall(observed))
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))
-                        if not FIXTURE_SHAPE.search(value) and value not in observed and value.strip('"“”') not in observed]
+                        if not FIXTURE_SHAPE.search(value)
+                        and (value not in observed_numbers if ORACLE_NUMBER.fullmatch(value)
+                             else value.strip('"“”') not in observed)]
                 if lost:
                     errors.append(
                         f"{label} step {oracle_step} drops what the designed oracle states exactly {lost}; keep the "

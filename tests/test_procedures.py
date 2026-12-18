@@ -107,6 +107,15 @@ class ProcedureStageTests(unittest.TestCase):
         with self.assertRaisesRegex(StageError, "states the opposite of the designed oracle"):
             run.submit("procedures")
 
+    def test_an_oracle_number_must_match_the_whole_numeric_value(self) -> None:
+        def change_days(pack):
+            step = procedure(pack, "T2")["steps"][-1]
+            step["expected_result"] = step["expected_result"].replace("7 days", "17 days")
+
+        run = self.reach_procedures("saas-accounts", change_days)
+        with self.assertRaisesRegex(StageError, "drops what the designed oracle states exactly"):
+            run.submit("procedures")
+
     def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
         from procedures import malformed_prose
         self.assertFalse(malformed_prose("Values in the range [1, 10) are accepted."))
