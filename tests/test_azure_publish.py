@@ -307,6 +307,34 @@ class ApplyTests(PublisherTestCase):
         self.assertEqual("SNAPSHOT_FAILED", caught.exception.code)
         self.assertEqual([], self.azure.writes())
 
+    def test_the_opt_in_setup_step_shows_preconditions_and_fixtures_in_the_runner(self) -> None:
+        """PM-32 / T07: the runner does not show the description, so fixtures named by the steps
+        must be defined in a step; opt-in, and the metadata declares the step offset."""
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertIn("RUNNER setup step", ado.publication_preview(plan))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        op = next(o for o in plan["operations"]["test_cases"] if o["payload"].get("test_data"))
+        item = self.azure.items[self.work_item_of(op["export_key"])]
+        rendered, _ = ado.parse_steps(item["fields"]["Microsoft.VSTS.TCM.Steps"])
+        self.assertEqual(len(op["payload"]["steps"]) + 1, len(rendered))
+        self.assertTrue(rendered[0][1].startswith("Before running: ") or rendered[0][1].startswith("Test data: "))
+        for row in op["payload"]["test_data"]:
+            self.assertIn(row["name"], rendered[0][1])
+        self.assertEqual(ado.SETUP_STEP_EXPECTED, rendered[0][2])
+        self.assertEqual(op["payload"]["steps"][0]["action"], rendered[1][1])
+        metadata = ado.read_ftd_metadata(item["fields"]["System.Description"])
+        self.assertEqual(1, metadata["runner_step_offset"])
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        self.assertEqual(0, json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"])
+        self.prepare()  # switching it off is a visible, approval-gated update, never silent
+        self.assertGreater(json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"], 0)
+
+    def work_item_of(self, key: str) -> int:
+        state = json.loads((self.run.run_dir / "integration-state" / "azure-devops.json").read_text(encoding="utf-8"))
+        return int(state["test_cases"][key]["external_id"])
+
     def test_cases_synchronized_with_the_previous_representation_update_once_then_stay_unchanged(self) -> None:
         self.prepare()
         pub.apply(self.plan_path(), self.azure, approved=True)

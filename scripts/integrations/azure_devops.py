@@ -451,6 +451,8 @@ def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
     automation = payload.get("automation") or {}
     trace = payload.get("trace_refs") or {}
     optional = {key: payload[key] for key in ("blocking_question_refs", "maintenance") if payload.get(key)}
+    if setup_step_of(payload):  # opt-in --setup-step: runner step N is canonical step N - 1
+        optional["runner_step_offset"] = 1
     return {**optional,
         "schema": FTD_METADATA_VERSION, "export_key": export_key, "source_kind": payload.get("source_kind"),
         "status": payload.get("status"),
@@ -462,6 +464,24 @@ def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
         "related_test_cases": list(trace.get("related_test_cases") or []),
         "request_contract": (payload.get("execution") or {}).get("request_contract"),
     }
+
+
+SETUP_STEP_EXPECTED = ("Every precondition holds and each test datum exists as described. If not, stop: the case "
+                       "is blocked, not failed.")
+
+
+def setup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
+    """PM-32 / T07, opt-in (`--setup-step`): a first runner step that shows the preconditions and the
+    definition of every fixture the steps name, because the runner does not show the description."""
+    if not payload.get("setup_step"):
+        return None
+    preconditions = [str(p) for p in payload.get("preconditions") or []]
+    data = [f"{row.get('name')}: {row.get('description')}" for row in payload.get("test_data") or []]
+    if not preconditions and not data:
+        return None
+    parts = (["Before running: " + "; ".join(preconditions)] if preconditions else []) + \
+        (["Test data: " + "; ".join(data)] if data else [])
+    return {"action": " ".join(parts), "expected_result": SETUP_STEP_EXPECTED}
 
 
 def read_ftd_metadata(description: str) -> dict[str, Any] | None:
@@ -515,7 +535,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         section("Execution variants", [f"{v.get('kind')}: {v.get('description')}" for v in execution.get("variants", [])]),
         # front T: the runner records a result per step; each check is judged on its own step
         section("Checks judged separately (one result per step)", [
-            f"Step {', '.join(map(str, c['step_refs']))} ({c['claim_id']}): {c['expected']}"
+            f"Step {', '.join(str(n + (1 if setup_step_of(payload) else 0)) for n in c['step_refs'])} ({c['claim_id']}): "
+            f"{c['expected']}"
             for c in (payload.get("consolidation") or {}).get("checks", [])]
             + ([f"Continue after a failed check: {'yes' if payload['consolidation']['continue_after_failure'] else 'no'}"
                 f" — {payload['consolidation']['failure_note']}"] if payload.get("consolidation") else [])),
@@ -524,15 +545,16 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         "<h3>FTD metadata</h3><pre>" + FTD_METADATA_VERSION + " " + _html.escape(json.dumps(
             ftd_metadata(payload, export_key), sort_keys=True, separators=(",", ":"), ensure_ascii=False)) + "</pre>",
     ])
+    runner_steps = ([setup_step_of(payload)] if setup_step_of(payload) else []) + list(payload.get("steps", []))
     steps = "".join(
         f'<step id="{n}" type="ValidateStep"><parameterizedString isformatted="true">{step_text_of(s["action"])}'
         f'</parameterizedString><parameterizedString isformatted="true">{step_text_of(s.get("expected_result") or "")}'
         f"</parameterizedString><description/></step>"
-        for n, s in enumerate(payload.get("steps", []), 2))
+        for n, s in enumerate(runner_steps, 2))
     tags = [MANAGED_TAG, f"ftd-key:{export_key}", *status_tags(payload), *payload.get("tags", [])]
     return {"System.Title": azure_title(payload),
             "Microsoft.VSTS.Common.Priority": PRIORITY_NUMBER.get(str(payload.get("priority")), 3),
-            "Microsoft.VSTS.TCM.Steps": f'<steps id="0" last="{len(payload.get("steps", [])) + 1}">{steps}</steps>',
+            "Microsoft.VSTS.TCM.Steps": f'<steps id="0" last="{len(runner_steps) + 1}">{steps}</steps>',
             "System.Description": description, "System.Tags": "; ".join(dict.fromkeys(tags))}
 
 
@@ -540,7 +562,7 @@ def build_publication_plan(
     package: dict[str, Any], mapping: dict[str, Any], remote: Any, target: dict[str, Any], source: dict[str, Any],
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
     rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
-    uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped",
+    uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped", setup_step: bool = False,
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
@@ -589,6 +611,8 @@ def build_publication_plan(
     for case in cases:
         key = case["export_key"]
         payload = map_test_case({**case, "id": key, "tags": case.get("execution_tags", [])})
+        if setup_step:
+            payload["setup_step"] = True
         fields = emit(case, payload) if emit is not None else None
         if fields is None:  # canonical representation (also an untouched case of an effective ADR suite)
             content_hash = publication_hash(payload, key)
@@ -1360,6 +1384,8 @@ def reconciliation_lines(plan: dict[str, Any]) -> list[str]:
              ("REBASE unmanaged edit", len(r.get("rebased", []))), ("RENAME suites", r.get("rename_suites", 0)),
              ("REPAIR failed read-back", len(r.get("verify_repairs", []))),
              ("UPDATE step-text escaping", len(r.get("step_text_escaping", []))),
+             ("RUNNER setup step", sum(bool(setup_step_of(op["payload"])) for op in plan["operations"]["test_cases"]
+                                       if op["action"] in {"CREATE", "UPDATE"})),
              ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
              ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
     return [f"{label:<24}{count}" for label, count in extra if count] + change_lines(plan)

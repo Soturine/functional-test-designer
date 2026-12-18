@@ -394,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rename-suites", action="store_true", help="with --prepare: rename a suite whose FTD label changed")
     parser.add_argument("--rebase-unmanaged", action="store_true",
                         help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
+    parser.add_argument("--setup-step", action="store_true",
+                        help="with --prepare: a first runner step shows the preconditions and test data (PM-32)")
     parser.add_argument("--publish-consolidated", action="store_true",
                         help="with --prepare: publish consolidated Test Cases (front T), one result per step in the runner")
     parser.add_argument("--strict", action="store_true",
@@ -407,7 +409,8 @@ def main(argv: list[str] | None = None) -> int:
         prepare_only = [flag for flag, value in (
             ("--adr", args.adr), ("--review", args.review), ("--create-plan", args.create_plan),
             ("--link-requirements", args.link_requirements), ("--rename-suites", args.rename_suites),
-            ("--rebase-unmanaged", args.rebase_unmanaged), ("--publish-consolidated", args.publish_consolidated)) if value]
+            ("--rebase-unmanaged", args.rebase_unmanaged), ("--publish-consolidated", args.publish_consolidated),
+            ("--setup-step", args.setup_step)) if value]
         if prepare_only and not args.prepare:  # the plan already fixed these; never silently ignored (PM-06)
             raise PublicationError("OPTIONS_REQUIRE_PREPARE", f"{', '.join(prepare_only)} only take effect with "
                                    "--prepare; prepare again with them, then apply the new plan")
@@ -432,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
                              selection=args.selection, layout=args.layout, case_context=args.case_context,
                              question_details=args.question_details, link_requirements=args.link_requirements,
                              rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged,
-                             publish_consolidated=args.publish_consolidated)
+                             publish_consolidated=args.publish_consolidated,
+                             **({"setup_step": True} if args.setup_step else {}))
             print(result["preview"])
         elif args.recover:
             plan = read_json(args.recover)
