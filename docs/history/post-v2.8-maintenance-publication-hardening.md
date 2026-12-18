@@ -1836,3 +1836,45 @@ Did the change land? `applied()` reads the ACTIVE cases of the newest finalized 
 **Persistent context vs conventional:** the ADR round is FTD's persistent-context path. It works from the parent run's persisted state and bounded `lookup` excerpts, with no full rereads of the original sources. The explicit Project Context Layer (S.35) was not trialled on the host: on a pack this small its slice is larger than the sources (measured in S.35), so the trial would only repeat a negative result. It needs a large multi-source project, which stays open.
 
 **Prior strategy vs direct analysis** (`--derive-from`) was not trialled in this session. It stays open with the T10/DGF-14 remainder: more packs, repetitions, and Codex as the generating host.
+
+### S.40 Real-host trials: prior strategy (`--derive-from`) vs direct analysis; model drift
+
+Same setup as S.39, with n=1 per cell.
+- **T7:** generation with the default profile, then a `risk-focused` run derived from it (`--run-id trial-derived --derive-from <base>`).
+- **T8b:** `risk-focused` from scratch, with the model pinned (`--model claude-opus-5-5`).
+
+| Session | Model | Wall s | Turns | Output tok | Cache read | Cost est. USD | Result |
+|---|---|---|---|---|---|---|---|
+| T7 base gen (standard) | opus-5-5 | 371 | 27 | 40.0k | 2.40M | 2.14 | VALIDATED, 17 TCs |
+| T7 derived (risk-focused) | opus-5-5 | 122 | 23 | 9.8k | 1.51M | 1.07 | VALIDATED, 16 TCs, design reused |
+| T8b direct (risk-focused) | opus-5-5 | 412 | 26 | 46.1k | 2.15M | 2.27 | VALIDATED, 19 TCs |
+| T8 direct (risk-focused), unpinned | **sonnet-5-5** | 291 | 26 | 38.6k | 1.83M | 1.00 | VALIDATED, 15 TCs |
+
+**Reading:**
+- **Derive vs direct.** Deriving the new profile took about 70% less wall time, 79% fewer output tokens and about 53% less of the cost estimate than generating it directly. The derived run's `run.json` records `derived_from`:
+  - `changed_axes` = `[design_scope]`;
+  - `first_affected_stage` = `expansion`;
+  - `reused_stages` = `[design]`. The design stage took 0.2 s: the earlier payload was resubmitted through the same gates.
+
+  This is the only gap in S.38-S.40 larger than the spread between comparable full generations (Opus, standard profile: 371-469 s, $2.14-2.74). So it is a credible single observation, though still not a measured average. It also assumes the base run already exists.
+- **IDs across runs.** The derived run dropped one expansion case, and the cases after it were renumbered. That is by design: TC IDs are positional per run, design cases keep theirs (`pipeline.py`), and identity across runs is each case's `key`. Comparisons between runs must match on `key`, not on ID.
+- **Model drift (harness finding).** T8, without `--model`, ran entirely on `claude-sonnet-5-5`: the host's default model changed between sessions with no other sign. All S.38-S.39 trials and T7 ran on `claude-opus-5-5` (checked from `modelUsage`), so their comparisons hold. The harness now records `models_used` and `requested_model_ran`, and comparative trials pin the model.
+- **Model portability.** T8 is an unplanned Sonnet observation. The same FTD tree, pack and profile validated on `claude-sonnet-5-5` with no rejection, 15 TCs (vs 19 on Opus), in 291 s for an estimated $1.00. It is not a quality comparison: no review was run, to keep Codex usage low.
+
+**Real-host trial coverage after S.38-S.40**
+
+| Directive comparison | Trial | Status |
+|---|---|---|
+| Baseline vs candidate | T1/T3 + model review | measured, n=1 |
+| Sequential vs parallel | T1/T2 | measured, n=1; led to the workload bound |
+| Persistent context vs conventional | T5 ADR round (persisted state) | measured, n=1; the explicit context layer needs a large project |
+| First vs incremental run | T5/T6 | measured, n=1 |
+| Prior strategy vs direct | T7/T8b | measured, n=1 |
+| Adversarial sources (normative and technical context) | T4 | defended |
+| Model portability | T8 (Sonnet) | one observation |
+
+Not done:
+- repetitions (n>1), so no averages;
+- other packs and locales;
+- Codex as the generating host. FTD's Codex path would need `codex exec` with workspace-write, and its own usage was limited by the owner's request;
+- human review.

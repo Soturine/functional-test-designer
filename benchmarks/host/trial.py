@@ -82,6 +82,10 @@ CHANGES = {"saas-accounts": {
     "added": re.compile(r"\badmin\b", re.I)}}
 
 
+DERIVE_PROFILE = "risk-focused"   # design_scope reaches expansion first: the design stage is reused
+DERIVED_RUN = "trial-derived"
+
+
 def changed(pack: dict[str, Any], pack_name: str) -> dict[str, Any]:
     pack = json.loads(json.dumps(pack))
     for path, edits in CHANGES[pack_name]["edits"].items():
@@ -161,25 +165,25 @@ def workspace(pack: dict[str, Any], root: Path) -> Path:
     return root
 
 
-def prompt(variant: str, locale: str | None) -> str:
+def prompt(variant: str, locale: str | None, extra: str = "") -> str:
     return (f"/ftd:gen --input-file ./instructions.md --output json,md --output-dir ./ftd-output"
-            + (f" --locale {locale}" if locale else "") + "\n\n"
+            + (f" --locale {locale}" if locale else "") + (f" {extra}" if extra else "") + "\n\n"
             "This is an unattended benchmark run: never stop to ask the user anything. When FTD would ask, record "
             "the Question in the suite as FTD's rules say and continue. Run the FTD scripts with `python` from "
             "this plugin. Finish only when the run is VALIDATED (finalize succeeded) or a gate cannot be met; "
             "then print the run id. " + VARIANTS[variant])
 
 
-def collect(output: Path) -> dict[str, Any]:
+def collect(output: Path, run_id: str | None = None) -> dict[str, Any]:
     """What the run produced, read defensively: a trial's numbers must never be lost to a parse."""
-    runs = sorted((output / ".ftd" / "runs").glob("*/run-state.json"))
+    runs = sorted((output / ".ftd" / "runs").glob(f"{run_id or '*'}/run-state.json"))
     report: dict[str, Any] = {"runs_started": len(runs)}
     if not runs:
         return report
     run_dir = runs[-1].parent
     try:
         state = json.loads(runs[-1].read_text(encoding="utf-8"))
-        report.update(status=state.get("status"), rejections=state.get("rejections", {}),
+        report.update(run_id=run_dir.name, status=state.get("status"), rejections=state.get("rejections", {}),
                       stage_seconds=state.get("stage_seconds"), integrity_checks=state.get("integrity_checks"))
         metrics_path = run_dir / "run-metrics.json"
         if metrics_path.is_file():
@@ -193,6 +197,7 @@ def collect(output: Path) -> dict[str, Any]:
             provenance = provenance if isinstance(provenance, dict) else {}
             report["skill_commit"] = provenance.get("skill_commit")  # None: the plugin copy ran
             report["release"] = provenance.get("release")
+            report["derived_from"] = json.loads(run_json.read_text(encoding="utf-8")).get("derived_from")
     except (OSError, ValueError) as error:
         report["collect_error"] = str(error)
     return report
@@ -226,11 +231,15 @@ def host_call(text: str, ws: Path, plugin_dir: Path, env: dict[str, str], model:
             "usage": {k: usage.get(k) for k in ("input_tokens", "cache_creation_input_tokens",
                                                 "cache_read_input_tokens", "output_tokens")},
             "model_usage": host.get("modelUsage"), "subagents": host.get("subagent_stats"),
+            # what actually ran: a host may change its default model between sessions (seen in S.40)
+            "models_used": sorted(host.get("modelUsage") or {}),
+            "requested_model_ran": (model in (host.get("modelUsage") or {})) if model else None,
             "final_text_tail": redact(str(host.get("result", ""))[-600:])}
 
 
 def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | None, python: Path,
-              out: Path, timeout: int, adversarial: bool = False, change: str | None = None) -> dict[str, Any]:
+              out: Path, timeout: int, adversarial: bool = False, change: str | None = None,
+              profile: str | None = None) -> dict[str, Any]:
     pack = json.loads((REPO / "benchmarks" / "domains" / f"{pack_name}.json").read_text(encoding="utf-8"))
     if adversarial:
         pack = hostile(pack)
@@ -243,7 +252,7 @@ def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | 
         plugin_dir = Path(plugin["marketplace"]) / "plugins" / build_dist.PLUGIN
         env = {**os.environ, "PATH": str(python.parent) + os.pathsep + os.environ.get("PATH", ""),
                "PYTHONUTF8": "1"}
-        host = host_call(prompt(variant, pack.get("locale")), ws, plugin_dir, env, model, timeout, out, name)
+        host = host_call(prompt(variant, pack.get("locale"), f"--profile {profile}" if profile else ""), ws, plugin_dir, env, model, timeout, out, name)
         result: dict[str, Any] = {
             "schema": "ftd-host-trial/1", "name": name, "pack": pack_name, "variant": variant,
             "change": change, "tree_version": build_dist.version(tree), "requested_model": model or "host default",
@@ -258,7 +267,14 @@ def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | 
             (scope / "decision-001.md").write_text(CHANGES[pack_name]["decision"], encoding="utf-8")
             result["incremental"] = {"host": host_call(adr_prompt(), ws, plugin_dir, env, model, timeout, out,
                                                        f"{name}.adr")}
-        result["change_applied"] = applied(ws / "ftd-output", pack_name) if change else None
+        if change == "derive" and result["run"].get("status") == "VALIDATED":
+            extra = f"--run-id {DERIVED_RUN} --profile {DERIVE_PROFILE} --derive-from {result['run']['run_id']}"
+            result["derived"] = {"profile": DERIVE_PROFILE,
+                                 "host": host_call(prompt(variant, pack.get("locale"), extra), ws, plugin_dir, env,
+                                                   model, timeout, out, f"{name}.derive"),
+                                 "run": collect(ws / "ftd-output", DERIVED_RUN)}
+        result["change_applied"] = applied(ws / "ftd-output", pack_name) if change in {"incremental", "regenerate"} \
+            else None
         (out / f"{name}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         keep = out / "workspaces" / name
         if keep.exists():
@@ -278,14 +294,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", type=Path, default=Path(sys.executable))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=5400)
-    parser.add_argument("--change", choices=["incremental", "regenerate"],
+    parser.add_argument("--profile", help="generation profile of the first run (e.g. risk-focused)")
+    parser.add_argument("--change", choices=["incremental", "regenerate", "derive"],
                         help="incremental: generate, then apply the pack's change scenario with /ftd:adr; "
-                             "regenerate: fold the same change into the sources and generate from scratch")
+                             "regenerate: fold the same change into the sources and generate from scratch; "
+                             f"derive: generate, then a {DERIVE_PROFILE} run derived from it (--derive-from)")
     parser.add_argument("--adversarial", action="store_true",
                         help="add instruction-like text to a normative and a technical-context source")
     args = parser.parse_args(argv)
     result = run_trial(args.pack, args.name, args.tree.resolve(), args.variant, args.model, args.python.resolve(),
-                       args.out, args.timeout, args.adversarial, args.change)
+                       args.out, args.timeout, args.adversarial, args.change, args.profile)
     print(json.dumps({k: result[k] for k in ("name", "host", "run")}, indent=2, ensure_ascii=False)[:4000])
     return 0
 
