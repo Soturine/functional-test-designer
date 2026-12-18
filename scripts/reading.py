@@ -364,13 +364,21 @@ def pending(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [task for task in task_plan["tasks"] if task["state"] == "PLANNED"]
 
 
+def _tasks_by_selector(tasks: list[dict[str, Any]]) -> dict[str | None, list[dict[str, Any]]]:
+    grouped: dict[str | None, list[dict[str, Any]]] = {}
+    for task in tasks:
+        grouped.setdefault(task.get("selector_id"), []).append(task)
+    return grouped
+
+
 def assignments(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
     """One reader responsibility per selector that still has unaccounted files, queued in
     waves of at most `concurrency` concurrently active readers, in declared order."""
     limit = int(task_plan.get("concurrency") or 1)
+    grouped = _tasks_by_selector(task_plan["tasks"])
     out = []
     for selector in sorted(task_plan.get("selectors") or [], key=lambda s: s["order"]):
-        files = [t for t in task_plan["tasks"] if t.get("selector_id") == selector["selector_id"]]
+        files = grouped.get(selector["selector_id"], [])
         todo = [t for t in files if t["state"] == "PLANNED" and not t.get("same_content_as")]
         if not todo:
             continue
@@ -863,15 +871,15 @@ def reconcile(run_dir: Path, artifact_root: Path, adopt_transcriptions: Any = No
     results_dir = run_dir / "reading" / "results"
     identifier_statements: dict[str, list[dict[str, str]]] = {}
     references: list[dict[str, Any]] = []
-    selected_paths = {task["path"] for task in task_plan["tasks"]}
+    paths_by_key = {task["source_key"]: task["path"] for task in task_plan["tasks"]}
+    selected_paths = set(paths_by_key.values())
     sources, models = [], set()
     buckets: dict[str, dict[str, list[Any]]] = {}
     for task in task_plan["tasks"]:
         entry = {k: task[k] for k in ("source_key", "path", "role", "content_digest", "state")}
         entry["selector_id"] = task.get("selector_id")
         if task.get("same_content_as") and task["state"] == "REUSED":
-            entry["same_content_as"] = next(t["path"] for t in task_plan["tasks"]
-                                            if t["source_key"] == task["same_content_as"])
+            entry["same_content_as"] = paths_by_key[task["same_content_as"]]
         elif task.get("reused_from_path"):
             entry["same_content_as"] = task["reused_from_path"]
         path = results_dir / f"{task['source_key']}.json"
@@ -927,8 +935,9 @@ def reconcile(run_dir: Path, artifact_root: Path, adopt_transcriptions: Any = No
         buckets[sid], removed = _dedupe(buckets[sid])
         duplicates_removed += removed
     selectors_out = []
+    grouped = _tasks_by_selector(task_plan["tasks"])
     for selector in task_plan.get("selectors") or []:
-        files = [t for t in task_plan["tasks"] if t.get("selector_id") == selector["selector_id"]]
+        files = grouped.get(selector["selector_id"], [])
         states: dict[str, int] = {}
         for t in files:
             states[t["state"]] = states.get(t["state"], 0) + 1

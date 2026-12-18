@@ -58,8 +58,11 @@ def build(run_dir: Path) -> dict[str, Any]:
     for item in reconciliation.get("identifier_references", []):
         referenced.setdefault(str(item["identifier"]), set()).add(str(item["source"]))
     selectors = []
+    files_by_selector: dict[str | None, list[dict[str, Any]]] = {}
+    for source in sources:
+        files_by_selector.setdefault(source.get("selector_id"), []).append(source)
     for selector in sorted(reconciliation.get("selectors", []), key=lambda s: s.get("path", "")):
-        files = [s for s in sources if s.get("selector_id") == selector["selector_id"]]
+        files = files_by_selector.get(selector["selector_id"], [])
         selectors.append({"path": selector["path"], "role": selector["role"], "files": [
             {k: s[k] for k in ("path", "content_digest", "reading_status", "same_content_as") if s.get(k)}
             for s in sorted(files, key=lambda s: s["path"])]})
