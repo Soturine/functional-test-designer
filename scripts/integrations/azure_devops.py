@@ -743,14 +743,26 @@ class _RenderedText(HTMLParser):
         self.parts.append(data)
 
 
+def _feed(parser: HTMLParser, fragment: str) -> str:
+    """Feed a whole fragment and return the markup the parser could not finish (an unterminated
+    "<word ..." or comment at the end), or "". close() is called only when nothing of that kind is
+    left: what close() does with it changed between CPython patch releases (older ones drop it,
+    newer ones emit it as text), and a canonical form must not depend on the interpreter."""
+    parser.feed(fragment)
+    leftover = parser.rawdata
+    if "<" in leftover:
+        return leftover
+    parser.close()
+    return ""
+
+
 def rendered_text(fragment: str) -> str:
     """What a reader sees of an HTML fragment: exactly one decoding layer, block tags as line
     breaks. Whitespace at a line boundary is representation; whitespace inside a line is kept.
     Lossy on purpose (no attributes, no structure): use it to say *that* text differs, never to
     certify that two fragments are equivalent - that is html_structure's job."""
     parser = _RenderedText()
-    parser.feed(fragment)
-    parser.close()
+    _feed(parser, fragment)  # unfinished markup at the end shows nothing (HTML5: EOF in a tag)
     lines = "".join(parser.parts).replace("\r\n", "\n").split("\n")
     return "\n".join(line.strip() for line in lines if line.strip())
 
@@ -787,10 +799,8 @@ def html_structure(fragment: str) -> tuple[tuple[Any, ...], ...]:
     <pre>) and one attribute-free <p>/<div> around the whole fragment. Comments are dropped;
     unfinished markup at the end is kept verbatim, so text a parser would lose still counts."""
     parser = _Structure()
-    parser.feed(fragment)
-    leftover = parser.rawdata  # markup the parser could not finish (an unterminated "<word ...")
-    parser.close()  # ...which close() would silently drop: keep it as evidence instead
-    tokens = parser.tokens + ([("!", leftover)] if "<" in leftover else [])
+    leftover = _feed(parser, fragment)  # unfinished markup: kept verbatim, so changed text inside counts
+    tokens = parser.tokens + ([("!", leftover)] if leftover else [])
     merged: list[Any] = []
     for token in tokens:  # adjacent text (split by a dropped comment) is one text
         if token[0] == "#" and merged and merged[-1][0] == "#" and merged[-1][2] == token[2]:
