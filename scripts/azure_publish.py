@@ -23,9 +23,13 @@ integrations/azure_devops.py; this module only ties them to a finalized FTD run.
 
 from __future__ import annotations
 
+import contextlib
+import os
+import platform
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -39,7 +43,7 @@ import pipeline  # noqa: E402
 from integrations.azure_devops import (  # noqa: E402
     AzureCliCredential, EnvironmentCredential, InteractiveCredential, PublicationError, RestAzureRemote,
     apply_publication_plan, approval_phrase, build_publication_plan, load_integration_state,
-    persist_integration_state, publication_preview, record_verification, verify_publication,
+    persist_integration_state, publication_preview, record_verification, recovery_preview, verify_publication,
 )
 
 # --strict (PM-31): a stable exit status per outcome for automation. Without it the documented
@@ -54,11 +58,85 @@ def outcome_exit_code(phase: str, result: dict[str, Any]) -> int:
     if phase == "prepare":
         summary = result.get("summary", {})
         return EXIT_NEEDS_DECISION if summary.get("conflicts") or summary.get("review_required") else EXIT_OK
+    if phase == "recover":  # every journaled write proven and recorded, or nothing to recover
+        unresolved = {k: v for k, v in result.get("summary", {}).items() if k not in {"CONVERGED", "RECOVERABLE", "NOT_APPLIED"}}
+        if unresolved:
+            return EXIT_NEEDS_DECISION
+        return EXIT_OK if result.get("status") in {"RECOVERED", "NOTHING_TO_RECOVER"} else EXIT_NOT_APPLIED
     if phase == "apply":
         status = result.get("status")
         return EXIT_OK if status == "APPLIED" else (EXIT_NEEDS_DECISION if status == "CONFLICTS" else EXIT_NOT_APPLIED)
     status = result.get("status")
     return {"VERIFIED": EXIT_OK, "INCOMPLETE": EXIT_INCOMPLETE}.get(status, EXIT_MISMATCH)
+
+
+LOCK_FILE = "azure-devops.lock"
+
+
+@contextlib.contextmanager
+def state_lock(run_dir: Path, purpose: str) -> Iterator[None]:
+    """One writer of a run's integration state at a time (PM-40 / H06): apply, verify and recover.
+    An existing lock is never taken over or removed automatically: whether its holder still runs
+    cannot be proven portably, and adopting another writer's state is exactly the risk."""
+    path = Path(run_dir) / "integration-state" / LOCK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        holder = path.read_text(encoding="utf-8", errors="replace").strip() or "unknown"
+        raise PublicationError("STATE_LOCKED", f"another publication holds {path} ({holder}); if no publisher is "
+                                               "running for this run, delete that file and retry") from None
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps({"pid": os.getpid(), "host": platform.node(), "purpose": purpose,
+                                 "since": datetime.now(timezone.utc).isoformat()}))
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def persisting(run_dir: Path, save: Any) -> Any:
+    """A checkpoint that says what to do when the local state cannot be saved after a remote write:
+    the write itself is journaled, so `--recover` can prove and record it (PM-39/40)."""
+    def checkpoint(value: dict[str, Any]) -> None:
+        try:
+            save(value)
+        except OSError as error:
+            raise PublicationError("STATE_PERSIST_FAILED", f"a remote write succeeded and is journaled, but the local "
+                                   f"state could not be saved ({error}); nothing was lost: run --recover with this plan "
+                                   "to preview, then --recover --approved to record it") from error
+    return checkpoint
+
+
+def recover(plan_path: Path, remote: Any, *, approved: bool = False) -> dict[str, Any]:
+    """PM-39: preview (read-only) which journaled writes of this plan the local mapping misses and
+    whether each is proven complete; with approval, record only the RECOVERABLE ones locally.
+    Never writes remotely. Continue the remaining operations with a new prepare and approval."""
+    plan_path = Path(plan_path)
+    plan = read_json(plan_path)
+    run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
+    digest = file_digest(plan_path)
+    with state_lock(run_dir, "recover"):
+        mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
+        receipts = [e for e in read_receipts(run_dir) if e.get("plan_digest") == digest]
+        preview = recovery_preview(plan, remote, mapping, receipts)
+        recoverable = [c for c in preview["cases"] if c["outcome"] == "RECOVERABLE"]
+        status = "NOTHING_TO_RECOVER" if not recoverable else "PREVIEW"
+        if recoverable and approved:
+            annotate = (__import__("adr_azure").lineage_annotator(plan_path)
+                        if plan.get("operation") == "ADR_PUBLICATION_PLAN" else (lambda state: None))
+            record = journal_for(run_dir, digest)
+            for case in recoverable:
+                mapping.setdefault("test_cases", {})[case["export_key"]] = dict(case["entry"])
+            annotate(mapping)
+            persist_integration_state(run_dir, mapping)
+            for case in recoverable:
+                record({"event": "DONE", "kind": "recover_mapping", "export_key": case["export_key"],
+                        "work_item_id": int(case["work_item_id"]), "rev": case["entry"]["last_synchronized_version"]})
+            status = "RECOVERED"
+        result = {**preview, "status": status, "remaining": "prepare again and approve to continue the other operations"}
+        write_json(plan_path.with_name("publication-recovery.json"), result)
+        return result
 
 
 def _package_path(run_dir: Path) -> Path:
@@ -112,7 +190,8 @@ def uncertain_creates(run_dir: Path) -> list[str]:
             continue
         if event["event"] == "INTENT" and event.get("kind") == "create_test_case":
             pending.add(key)
-        elif event["event"] == "DONE" and event.get("kind") in {"create_test_case", "update_test_case", "adopt_test_case"}:
+        elif event["event"] == "DONE" and event.get("kind") in {"create_test_case", "update_test_case", "adopt_test_case",
+                                                                  "recover_mapping"}:
             pending.discard(key)  # confirmed, or adopted by its ftd-key (PM-01: without a write)
     return sorted(pending)
 
@@ -176,9 +255,15 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
 def apply(plan_path: Path, remote: Any, *, confirmation: str | None = None, approved: bool = False) -> dict[str, Any]:
     """Write the prepared plan after digest, target and version checks and explicit approval."""
     plan = read_json(Path(plan_path))
-    if plan.get("operation") == "ADR_PUBLICATION_PLAN":
-        import adr_azure
-        return adr_azure.apply_adr(Path(plan_path), remote, confirmation=confirmation, approved=approved)
+    with state_lock(run_of_plan(plan_path, plan["source"]["run_id"]), "apply"):
+        if plan.get("operation") == "ADR_PUBLICATION_PLAN":
+            import adr_azure
+            return adr_azure.apply_adr(Path(plan_path), remote, confirmation=confirmation, approved=approved)
+        return _apply_canonical(plan_path, plan, remote, confirmation=confirmation, approved=approved)
+
+
+def _apply_canonical(plan_path: Path, plan: dict[str, Any], remote: Any, *, confirmation: str | None,
+                     approved: bool) -> dict[str, Any]:
     source = plan["source"]
     run_dir = run_of_plan(plan_path, source["run_id"])
     package_path = _package_path(run_dir)
@@ -189,7 +274,7 @@ def apply(plan_path: Path, remote: Any, *, confirmation: str | None = None, appr
     mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
     result = apply_publication_plan(plan, remote, mapping, confirmation=confirmation, approved=approved,
                                     journal=journal_for(run_dir, file_digest(Path(plan_path))),
-                                    checkpoint=lambda value: persist_integration_state(run_dir, value))
+                                    checkpoint=persisting(run_dir, lambda value: persist_integration_state(run_dir, value)))
     if result["status"] == "APPLIED":
         persist_integration_state(run_dir, result.pop("mapping"))
     record = {key: value for key, value in result.items() if key != "mapping"}
@@ -202,11 +287,12 @@ def verify(plan_path: Path, remote: Any) -> dict[str, Any]:
     Writes `publication-verification.json` next to the plan; performs no remote write."""
     plan = read_json(Path(plan_path))
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
-    mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
-    report = verify_publication(plan, remote, mapping)
-    write_json(Path(plan_path).with_name("publication-verification.json"), {**report, "target": plan["target"]})
-    # local only: the next Prepare must see an unresolved read-back failure (PM-31)
-    persist_integration_state(run_dir, record_verification(mapping, report, plan, file_digest(Path(plan_path))))
+    with state_lock(run_dir, "verify"):
+        mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
+        report = verify_publication(plan, remote, mapping)
+        write_json(Path(plan_path).with_name("publication-verification.json"), {**report, "target": plan["target"]})
+        # local only: the next Prepare must see an unresolved read-back failure (PM-31)
+        persist_integration_state(run_dir, record_verification(mapping, report, plan, file_digest(Path(plan_path))))
     return report
 
 
@@ -233,6 +319,9 @@ def main(argv: list[str] | None = None) -> int:
     phase.add_argument("--apply", type=Path, metavar="PLAN", help="apply a prepared publication-plan.json")
     phase.add_argument("--verify", type=Path, metavar="PLAN",
                        help="read back an applied publication-plan.json: every managed field and placement (no writes)")
+    phase.add_argument("--recover", type=Path, metavar="PLAN",
+                       help="after an interrupted apply: preview which journaled writes are proven complete (no writes); "
+                            "with --approved, record them in the local state only (PM-39)")
     parser.add_argument("--run", type=Path, help="finalized run (with --prepare); default: the current validated run")
     parser.add_argument("--output-dir", type=Path, help="artifact root holding .ftd/current-run.json (default ./ftd-output)")
     parser.add_argument("--organization", help="organization URL, e.g. https://dev.azure.com/<org>")
@@ -297,6 +386,10 @@ def main(argv: list[str] | None = None) -> int:
                              question_details=args.question_details, link_requirements=args.link_requirements,
                              rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged)
             print(result["preview"])
+        elif args.recover:
+            plan = read_json(args.recover)
+            result = recover(args.recover, remote_for(plan["target"]["organization"]["url"], args.auth),
+                             approved=args.approved)
         elif args.verify:
             plan = read_json(args.verify)
             result = verify(args.verify, remote_for(plan["target"]["organization"]["url"], args.auth))
@@ -311,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     except (PublicationError, ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))
         return 1
-    phase = "prepare" if args.prepare else ("verify" if args.verify else "apply")
+    phase = "prepare" if args.prepare else ("verify" if args.verify else ("recover" if args.recover else "apply"))
     code = outcome_exit_code(phase, result)
     print(json.dumps({**{k: v for k, v in result.items() if k != "preview"}, "strict_exit_code": code},
                      indent=2, ensure_ascii=False, default=str))

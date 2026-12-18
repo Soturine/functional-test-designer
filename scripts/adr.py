@@ -217,9 +217,7 @@ def mark_current_adr(run_dir: Path, adr_id: str, document: dict[str, Any]) -> Pa
     data["lineages"][Path(run_dir).name] = {
         "run_dir": str(run_dir), "canonical_digest": document["parent"]["canonical_digest"],
         "adr_run_id": adr_id, "effective_digest": document["effective_digest"], "finalized_at": now()}
-    temporary = path.with_name(f".{POINTER_FILE}.{adr_id}.tmp")
-    write_json(temporary, data)
-    temporary.replace(path)
+    write_json(path, data)  # atomic and durable (common.write_text_atomic)
     return path
 
 
@@ -481,9 +479,7 @@ def status(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
 def _set_status(round_dir: Path, lineage: dict[str, Any], status_value: str, **changes: Any) -> None:
     """One atomic replacement of the round's lineage record; nothing else advances the state."""
     lineage.update(status=status_value, **changes)
-    temporary = round_dir / f".{ROUND_FILE}.tmp"
-    write_json(temporary, lineage)
-    temporary.replace(round_dir / ROUND_FILE)
+    write_json(round_dir / ROUND_FILE, lineage)  # atomic and durable (common.write_text_atomic)
 
 
 def _open_round(run_dir: Path, adr_id: str, expected: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:

@@ -434,6 +434,36 @@ def preview(plan: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _annotator(package: dict[str, Any], plan: dict[str, Any]) -> Any:
+    """Mark the mapping entries this ADR plan wrote with their lineage (one owner, used by apply
+    and by journal recovery, PM-39)."""
+    source = plan["source"]
+    definitions = {r["export_key"]: r["adr"] for r in package["test_cases"] if "adr" in r}
+    written = {op["export_key"]: op["content_hash"] for op in plan["operations"]["test_cases"]
+               if op["action"] in {"CREATE", "UPDATE"}}
+
+    def annotate(state: dict[str, Any]) -> None:
+        for key, entry in state["test_cases"].items():
+            if key in definitions and key in written and entry.get("content_hash") == written[key]:
+                definition = definitions[key]
+                entry.update(adr_run_id=definition["adr_run_id"], effective_digest=source["effective_digest"],
+                             effective_definition_digest=definition["effective_definition_digest"])
+    return annotate
+
+
+def lineage_annotator(plan_path: Path) -> Any:
+    """The ADR lineage annotator of a plan whose package is still the one it was prepared from."""
+    import azure_publish
+    plan = read_json(Path(plan_path))
+    source = plan["source"]
+    run_dir = azure_publish.run_of_plan(plan_path, source["run_id"])
+    _, package, _, digest = _selected(run_dir, source["adr_run_id"], source.get("selection", "delta"),
+                                      **source.get("options", {}))
+    if digest != source["package_digest"]:
+        raise ado.PublicationError("PACKAGE_CHANGED", "the ADR delta changed since prepare; recovery cannot prove lineage")
+    return _annotator(package, plan)
+
+
 def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, approved: bool = False) -> dict[str, Any]:
     """Write the reviewed ADR plan after re-verifying package, effective state, canonical digest,
     target and remote revisions, and only with explicit approval. REVIEW_REQUIRED and supersede
@@ -458,16 +488,12 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
            for op in operations):
         raise ado.PublicationError("REPREPARE_REQUIRED", "this ADR plan has a CREATE that was already attempted; "
                                   "prepare again to reconcile it by export key")
-    definitions = {r["export_key"]: r["adr"] for r in package["test_cases"] if "adr" in r}
-    written = {op["export_key"]: op["content_hash"] for op in operations if op["action"] in {"CREATE", "UPDATE"}}
+    annotate = _annotator(package, plan)
 
-    def checkpoint(state: dict[str, Any]) -> None:
-        for key, entry in state["test_cases"].items():
-            if key in definitions and key in written and entry.get("content_hash") == written[key]:
-                definition = definitions[key]
-                entry.update(adr_run_id=definition["adr_run_id"], effective_digest=source["effective_digest"],
-                             effective_definition_digest=definition["effective_definition_digest"])
+    def save(state: dict[str, Any]) -> None:
+        annotate(state)
         ado.persist_integration_state(run_dir, state)
+    checkpoint = azure_publish.persisting(run_dir, save)
 
     result = ado.apply_publication_plan(
         plan, remote, mapping, confirmation=confirmation, approved=approved,

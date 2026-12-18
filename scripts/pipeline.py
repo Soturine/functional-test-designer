@@ -1576,11 +1576,9 @@ def _mark_current_run(run_dir: Path, artifact_root: Path, canonical: dict[str, A
     runs, failed or unfinished runs never reach this point."""
     target = Path(artifact_root).resolve() / ".ftd" / CURRENT_RUN_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f".{CURRENT_RUN_FILE}.{run_dir.name}.tmp")
     # `run_dir` is informational (kept for older readers); resolution uses run_id under the root.
-    write_json(temporary, {"run_id": run_dir.name, "run_dir": str(run_dir),
-                           "canonical_digest": canonical.get("semantic_fingerprint"), "validated_at": now()})
-    temporary.replace(target)
+    write_json(target, {"run_id": run_dir.name, "run_dir": str(run_dir),
+                        "canonical_digest": canonical.get("semantic_fingerprint"), "validated_at": now()})
     return target
 
 

@@ -9,6 +9,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -547,6 +548,111 @@ class RepresentationAwareVerifyTests(Base):
         pub.verify(self.plan_path, self.azure)
         operation = self.ops(self.prepare())[self.key]
         self.assertEqual(("CONFLICT", "VERIFY_UNVERIFIABLE"), (operation["action"], operation["reason"]))
+
+
+class RecoveryTests(Base):
+    """PM-39/40, H02/H03/H06/H07: a journaled remote write is recorded only when proven complete;
+    recovery never writes remotely and one writer holds the integration state at a time."""
+
+    def state_path(self) -> Path:
+        return self.run.run_dir / "integration-state" / "azure-devops.json"
+
+    def fail_persistence_after(self, saves: int):
+        real, calls = pub.persist_integration_state, {"n": 0}
+
+        def flaky(run_dir, value):
+            calls["n"] += 1
+            if calls["n"] > saves:
+                raise PermissionError(13, "synthetic: state file held by another process")
+            return real(run_dir, value)
+        return mock.patch.object(pub, "persist_integration_state", side_effect=flaky)
+
+    def force_update(self) -> tuple[str, int]:
+        self.publish()
+        key, entry = next(iter(json.loads(self.state_path().read_text(encoding="utf-8"))["test_cases"].items()))
+        state = json.loads(self.state_path().read_text(encoding="utf-8"))
+        state["test_cases"][key]["content_hash"] = "changed-locally"
+        self.state_path().write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual("UPDATE", self.ops(self.prepare())[key]["action"])
+        return key, int(entry["external_id"])
+
+    def test_an_acknowledged_create_whose_state_was_not_saved_is_recovered_not_repeated(self) -> None:
+        self.prepare()
+        with self.fail_persistence_after(1):
+            with self.assertRaises(ado.PublicationError) as raised:
+                pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertEqual("STATE_PERSIST_FAILED", raised.exception.code)
+        created = len(self.azure.items)
+        preview = pub.recover(self.plan_path, self.azure)
+        self.assertEqual(("PREVIEW", {"CONVERGED": 1, "RECOVERABLE": 1}), (preview["status"], preview["summary"]))
+        self.assertEqual(1, len(json.loads(self.state_path().read_text(encoding="utf-8"))["test_cases"]))  # preview wrote nothing
+        writes = len(self.azure.writes())
+        self.assertEqual("RECOVERED", pub.recover(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual(writes, len(self.azure.writes()))  # recovery never writes remotely
+        self.assertEqual(created, len(self.azure.items))
+        self.assertEqual([], pub.uncertain_creates(self.run.run_dir))
+        plan = self.prepare()  # the remaining operations, under a new plan and approval
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        cases = len(plan["operations"]["test_cases"])
+        self.assertEqual(cases, len(self.azure.items))  # nothing created twice
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path, self.azure)["status"])
+        self.assertEqual("NOTHING_TO_RECOVER", pub.recover(self.plan_path, self.azure)["status"])
+
+    def test_a_person_editing_after_the_write_blocks_recovery(self) -> None:
+        self.prepare()
+        with self.fail_persistence_after(1):
+            with self.assertRaises(ado.PublicationError):
+                pub.apply(self.plan_path, self.azure, approved=True)
+        lost = next(c for c in pub.recover(self.plan_path, self.azure)["cases"] if c["outcome"] == "RECOVERABLE")
+        self.azure.edit(int(lost["work_item_id"]), **{"System.Description": "<p>edited by a tester</p>"})
+        result = pub.recover(self.plan_path, self.azure, approved=True)
+        case = next(c for c in result["cases"] if c["export_key"] == lost["export_key"])
+        self.assertEqual(("NOTHING_TO_RECOVER", "CONFLICT", "REMOTE_CHANGED_AFTER_WRITE"),
+                         (result["status"], case["outcome"], case["reason"]))
+        self.assertNotIn(lost["export_key"], json.loads(self.state_path().read_text(encoding="utf-8"))["test_cases"])
+        self.assertEqual(pub.EXIT_NEEDS_DECISION, pub.outcome_exit_code("recover", result))
+
+    def test_an_update_whose_response_was_lost_is_proven_by_revision_and_content(self) -> None:
+        for performed, outcome in ((True, "RECOVERABLE"), (False, "NOT_APPLIED")):
+            with self.subTest(performed=performed):
+                self.setUp()
+                key, work_item = self.force_update()
+                original = self.azure.update_test_case
+
+                def lost(project_id, work_item_id, fields, expected_rev):
+                    if performed:
+                        original(project_id, work_item_id, fields, expected_rev)
+                    raise LostResponse("connection reset")
+                with mock.patch.object(self.azure, "update_test_case", side_effect=lost):
+                    with self.assertRaises(LostResponse):
+                        pub.apply(self.plan_path, self.azure, approved=True)
+                case = next(c for c in pub.recover(self.plan_path, self.azure)["cases"] if c["export_key"] == key)
+                self.assertEqual(outcome, case["outcome"])
+
+    def test_receipts_of_another_plan_are_ignored(self) -> None:
+        self.prepare()
+        with self.fail_persistence_after(1):
+            with self.assertRaises(ado.PublicationError):
+                pub.apply(self.plan_path, self.azure, approved=True)
+        self.plan_path.write_text(self.plan_path.read_text(encoding="utf-8") + " ", encoding="utf-8")  # another digest
+        self.assertEqual("NOTHING_TO_RECOVER", pub.recover(self.plan_path, self.azure)["status"])
+
+    def test_one_writer_at_a_time_and_a_held_lock_is_never_taken_over(self) -> None:
+        self.prepare()
+        lock = self.run.run_dir / "integration-state" / pub.LOCK_FILE
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text('{"pid": 1, "purpose": "apply"}', encoding="utf-8")
+        for call in (lambda: pub.apply(self.plan_path, self.azure, approved=True),
+                     lambda: pub.verify(self.plan_path, self.azure), lambda: pub.recover(self.plan_path, self.azure)):
+            with self.assertRaises(ado.PublicationError) as raised:
+                call()
+            self.assertEqual("STATE_LOCKED", raised.exception.code)
+        self.assertTrue(lock.exists())
+        self.assertEqual([], [w for w in self.azure.writes() if w != "list_plan_test_cases"])
+        lock.unlink()
+        with self.fail_persistence_after(0), self.assertRaises(ado.PublicationError):
+            pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertFalse(lock.exists())  # released after a failure too
 
 
 class StrictExitCodeTests(unittest.TestCase):

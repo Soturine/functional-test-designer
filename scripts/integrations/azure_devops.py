@@ -955,6 +955,84 @@ def compare_fields(expected: dict[str, Any], actual: dict[str, Any]) -> tuple[li
     return differences, representation
 
 
+RECOVERY_KINDS = ("create_test_case", "update_test_case", "adopt_test_case")
+
+
+def recovery_preview(plan: dict[str, Any], remote: Any, mapping: dict[str, Any],
+                     receipts: list[dict[str, Any]]) -> dict[str, Any]:
+    """PM-39, read-only: which journaled Test Case operations of *this* plan (receipts already
+    filtered by its digest) the local mapping does not reflect, and whether each one is proven
+    complete. RECOVERABLE needs identity (journaled Work Item id), the exact revision the write
+    produced (the acknowledged one, or expected + 1 for an UPDATE whose response was lost, or the
+    unchanged one for an adopt) and the intended content read back (compare_fields). A later
+    revision or other content is a CONFLICT (a person's edit is never absorbed); a CREATE with no
+    recorded id is PENDING_UNKNOWN (prepare adopts it by ftd-key, PM-01). Nothing is written."""
+    remote = ReadOnlyRemote(remote)
+    project_id = plan["target"]["project"]["id"]
+    operations = {op["export_key"]: op for op in plan["operations"]["test_cases"]}
+    entries = mapping.get("test_cases", {})
+    journaled: dict[str, dict[str, Any]] = {}
+    for event in receipts:
+        key = event.get("export_key")
+        if event.get("kind") not in RECOVERY_KINDS or key not in operations:
+            continue
+        if event["event"] == "INTENT":
+            journaled[key] = {"intent": event, "done": None}
+        elif event["event"] == "DONE" and key in journaled:
+            journaled[key]["done"] = event
+    can_read = remote.supports("get_work_item_detail")
+    cases = []
+    for key in sorted(journaled):
+        op, intent, done = operations[key], journaled[key]["intent"], journaled[key]["done"]
+        kind = intent["kind"]
+        work_item_id = (done or {}).get("work_item_id") or intent.get("work_item_id")
+        entry = entries.get(key) or {}
+        case: dict[str, Any] = {"export_key": key, "kind": kind, "work_item_id": work_item_id,
+                                "acknowledged_rev": (done or {}).get("rev")}
+        if done and str(entry.get("external_id")) == str(work_item_id) and \
+                int(entry.get("last_synchronized_version", -1)) >= int(done["rev"]) and \
+                entry.get("content_hash") == op.get("content_hash"):
+            cases.append({**case, "outcome": "CONVERGED"})
+            continue
+        if work_item_id is None:
+            cases.append({**case, "outcome": "PENDING_UNKNOWN",
+                          "reason": "a CREATE was started with no recorded result; prepare again to adopt it by ftd-key"})
+            continue
+        if not can_read:
+            cases.append({**case, "outcome": "UNKNOWN", "reason": "the remote cannot be read field by field"})
+            continue
+        detail = remote.get_work_item_detail(project_id, int(work_item_id))
+        rev = int(detail.get("rev", -1))
+        case["remote_rev"] = rev
+        if done:
+            produced = int(done["rev"])
+        elif kind == "update_test_case":
+            if rev == int(intent["expected_rev"]):
+                cases.append({**case, "outcome": "NOT_APPLIED", "reason": "the remote is still at the expected revision"})
+                continue
+            produced = int(intent["expected_rev"]) + 1
+        else:  # an adopt writes nothing remotely
+            produced = int(intent["expected_rev"])
+        if rev != produced:
+            cases.append({**case, "outcome": "CONFLICT", "reason": "REMOTE_CHANGED_AFTER_WRITE", "expected_rev": produced})
+            continue
+        expected = op.get("fields") or work_item_fields(op["payload"], key)
+        differences, representation = compare_fields(expected, detail.get("fields") or {})
+        if differences:
+            cases.append({**case, "outcome": "CONFLICT", "reason": "WRITTEN_CONTENT_DIFFERS", "differences": differences})
+            continue
+        cases.append({**case, "outcome": "RECOVERABLE", **({"representation_only": representation} if representation else {}),
+                      "entry": {"external_id": str(work_item_id), "project_id": project_id,
+                                "last_synchronized_version": rev, "content_hash": op["content_hash"],
+                                "field_hashes": field_hashes(expected), "structure_hashes": structure_hashes(expected),
+                                "tags": split_tags(expected.get("System.Tags"))}})
+    summary: dict[str, int] = {}
+    for case in cases:
+        summary[case["outcome"]] = summary.get(case["outcome"], 0) + 1
+    return {"schema_version": "1", "operation": "RECOVERY_PREVIEW", "generated_at": _now(),
+            "target": plan["target"], "cases": cases, "summary": summary}
+
+
 def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
     """The recorded read-back failure that still describes the remote (same revision, nothing
     written since), or None."""

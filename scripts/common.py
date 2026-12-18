@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import secrets
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,15 +61,61 @@ def read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+# PM-40: Windows reports a file briefly held by another process (an indexer, a scanner, a
+# concurrent reader) as access denied (5), a sharing violation (32) or a lock violation (33).
+# Only those are retried, a bounded number of times; anything else - a read-only path, a full
+# disk, a POSIX permission error - fails at once, with the previous file intact.
+TRANSIENT_WINERRORS = frozenset({5, 32, 33})
+REPLACE_ATTEMPTS = 6
+REPLACE_DELAY = 0.05  # seconds, doubled per attempt: at most about 1.6 s in total
+
+
+def _temporary_for(path: Path) -> Path:
+    """A temporary sibling no other writer shares (two writers never truncate each other's)."""
+    return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+
+
+def replace_durably(temporary: Path, path: Path) -> None:
+    """os.replace with the bounded transient retry above, then a best-effort directory flush so
+    the new entry survives a crash (POSIX; Windows has no directory handle to flush)."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, path)
+            break
+        except PermissionError as error:
+            if attempt == REPLACE_ATTEMPTS - 1 or getattr(error, "winerror", None) not in TRANSIENT_WINERRORS:
+                raise
+            time.sleep(REPLACE_DELAY * 2 ** attempt)
+    if os.name == "posix":
+        try:
+            handle = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(handle)
+        except OSError:
+            pass
+        finally:
+            os.close(handle)
+
+
 def write_text_atomic(path: Path, value: str, newline: str | None = None) -> None:
     """Write UTF-8 text by replacing the directory entry: an interrupted write never leaves half
     a file, and a destination that is a hard link shared with another tree (a `cp -l` copy of an
-    artifact root) is detached instead of written through."""
+    artifact root) is detached instead of written through. The content is flushed to disk before
+    the rename; a failure removes the temporary file and leaves the previous file untouched."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(value, encoding="utf-8", newline=newline)
-    temporary.replace(path)
+    temporary = _temporary_for(path)
+    try:
+        with temporary.open("w", encoding="utf-8", newline=newline) as handle:
+            handle.write(value)
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_durably(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -79,9 +128,13 @@ def copy_atomic(source: Path, destination: Path) -> None:
     import shutil
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(f".{destination.name}.tmp")
-    shutil.copy2(source, temporary)
-    temporary.replace(destination)
+    temporary = _temporary_for(destination)
+    try:
+        shutil.copy2(source, temporary)
+        replace_durably(temporary, destination)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def detach_hard_link(path: Path) -> None:
