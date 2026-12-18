@@ -547,6 +547,45 @@ class StepTextEscapingTests(Base):
         self.assertIn("UPDATE step-text escaping", plan["preview"] if isinstance(plan.get("preview"), str) else ado.publication_preview(plan))
 
 
+class UpdateChangesTests(Base):
+    """PM-03: an UPDATE is approved by its content: the preview names the fields and steps it rewrites."""
+
+    def changed(self, payload: dict) -> dict:
+        steps = [dict(step) for step in payload["steps"]]
+        steps[0]["expected_result"] = steps[0]["expected_result"] + " (revised)"
+        steps.append({**steps[-1], "action": "Repeat the last check", "expected_result": "The same result"})
+        return {**payload, "steps": steps}
+
+    def test_the_preview_names_each_changed_field_and_step(self) -> None:
+        self.assertEqual("APPLIED", self.publish()["status"])
+        key = next(iter(self.mapping()["test_cases"]))
+        self.assertTrue(self.mapping()["test_cases"][key]["step_hashes"])
+        count = len(json.loads(self.plan_path.read_text(encoding="utf-8"))["operations"]["test_cases"][0]["payload"]["steps"])
+        with mock.patch.object(ado, "map_test_case", side_effect=lambda case, real=ado.map_test_case: self.changed(real(case))):
+            plan = self.prepare()
+        op = self.ops(plan)[key]
+        self.assertEqual("UPDATE", op["action"])
+        self.assertIn("Microsoft.VSTS.TCM.Steps", op["changes"]["fields"])
+        self.assertEqual([{"step": 1, "change": "CHANGED"}, {"step": count + 1, "change": "ADDED"}],
+                         [{k: s[k] for k in ("step", "change")} for s in op["changes"]["steps"]])
+        self.assertTrue(op["changes"]["steps"][0]["expected"].endswith("(revised)"))
+        preview = ado.publication_preview(plan)
+        self.assertIn(f"  {key} (#{op['work_item_id']}): ", preview)
+        self.assertIn(f"Steps [1 changed, {count + 1} added]", preview)
+
+    def test_a_mapping_without_field_hashes_says_the_change_is_unknown(self) -> None:
+        self.assertEqual("APPLIED", self.publish()["status"])
+        state_path = self.run.run_dir / "integration-state" / "azure-devops.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        for entry in state["test_cases"].values():
+            entry.pop("field_hashes", None)
+            entry["content_hash"] = "an-older-definition"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        plan = self.prepare()
+        self.assertTrue(all(op["changes"] is None for op in plan["operations"]["test_cases"] if op["action"] == "UPDATE"))
+        self.assertIn("changed fields unknown", ado.publication_preview(plan))
+
+
 class RepresentationAwareVerifyTests(Base):
     def setUp(self) -> None:
         super().setUp()

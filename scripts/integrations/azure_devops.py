@@ -622,7 +622,8 @@ def build_publication_plan(
                     same = prior.get("content_hash") == content_hash
                     operations.append({**entry, "action": "UNCHANGED" if same else "UPDATE", "work_item_id": work_item_id,
                                        "expected_rev": int(current["rev"]), "rebased_from_rev": prior.get("last_synchronized_version"),
-                                       "diagnosis": diagnosis})
+                                       "diagnosis": diagnosis,
+                                       **({} if same else {"changes": update_changes(prior, entry.get("fields") or work_item_fields(payload, key))})})
                 else:
                     operations.append({**entry, "action": "CONFLICT", "reason": "REMOTE_CHANGED_SINCE_LAST_SYNC",
                                        "work_item_id": work_item_id, "remote_rev": current["rev"], "diagnosis": diagnosis})
@@ -650,7 +651,8 @@ def build_publication_plan(
                 if escaping:
                     reconciliation.setdefault("step_text_escaping", []).append(key)
                 operations.append({**entry, "action": "UPDATE", "work_item_id": work_item_id, "expected_rev": int(current["rev"]),
-                                   **({"reason": "STEP_TEXT_ESCAPING"} if escaping else {})})
+                                   **({"reason": "STEP_TEXT_ESCAPING"} if escaping else {}),
+                                   "changes": update_changes(prior, entry.get("fields") or work_item_fields(payload, key))})
         elif len(by_key.get(key, [])) > 1:
             reconciliation["duplicate_keys"].append(key)
             operations.append({**entry, "action": "CONFLICT", "reason": "DUPLICATE_FTD_KEY",
@@ -1048,6 +1050,7 @@ def recovery_preview(plan: dict[str, Any], remote: Any, mapping: dict[str, Any],
                       "entry": {"external_id": str(work_item_id), "project_id": project_id,
                                 "last_synchronized_version": rev, "content_hash": op["content_hash"],
                                 "field_hashes": field_hashes(expected), "structure_hashes": structure_hashes(expected),
+                                "step_hashes": step_hashes(expected),
                                 "tags": split_tags(expected.get("System.Tags"))}})
     summary: dict[str, int] = {}
     for case in cases:
@@ -1186,6 +1189,38 @@ def field_hashes(fields: dict[str, Any]) -> dict[str, str]:
             for name, value in fields.items()}
 
 
+def step_hashes(fields: dict[str, Any]) -> list[str] | None:
+    """PM-03: what each step FTD wrote reads as (type, action, expected), one hash per step, so
+    the next prepare can name the steps an update changes without reading the remote."""
+    parsed = parse_steps(fields.get("Microsoft.VSTS.TCM.Steps"))
+    return [_hash({"v": list(step)}) for step in parsed[0]] if parsed else None
+
+
+def update_changes(prior: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any] | None:
+    """PM-03: the managed fields an UPDATE rewrites, against what FTD last wrote, and for Steps
+    each step that changes (positionally: an inserted step shifts the later ones), with the text
+    it will have. None when the mapping predates field hashes (the preview then says so)."""
+    base = prior.get("field_hashes")
+    if not base:
+        return None
+    now = field_hashes(fields)
+    changes: dict[str, Any] = {"fields": sorted(n for n in set(now) | set(base) if now.get(n) != base.get(n))}
+    old = prior.get("step_hashes")
+    if "Microsoft.VSTS.TCM.Steps" in changes["fields"] and old is not None:
+        parsed = parse_steps(fields.get("Microsoft.VSTS.TCM.Steps"))
+        rendered = parsed[0] if parsed else []
+        new = [_hash({"v": list(step)}) for step in rendered]
+        steps = []
+        for index in range(max(len(old), len(new))):
+            kind = ("ADDED" if index >= len(old) else "REMOVED" if index >= len(new)
+                    else "CHANGED" if old[index] != new[index] else None)
+            if kind:
+                steps.append({"step": index + 1, "change": kind,
+                              **({"action": rendered[index][1], "expected": rendered[index][2]} if kind != "REMOVED" else {})})
+        changes["steps"] = steps
+    return changes
+
+
 # PM-29 in the three-way base: the canonical structure FTD wrote, per structured field, so a
 # provider re-serialization after an unrelated revision is not read as a managed edit. Versioned:
 # another normalization version falls back to the raw hash (conservative, never a looser match).
@@ -1315,7 +1350,31 @@ def reconciliation_lines(plan: dict[str, Any]) -> list[str]:
              ("UPDATE step-text escaping", len(r.get("step_text_escaping", []))),
              ("ADD Tests links", r.get("links", 0)), ("DUPLICATE ftd-key", len(r.get("duplicate_keys", []))),
              ("UNCERTAIN previous CREATE", len(r.get("uncertain_creates", [])))]
-    return [f"{label:<24}{count}" for label, count in extra if count]
+    return [f"{label:<24}{count}" for label, count in extra if count] + change_lines(plan)
+
+
+def change_lines(plan: dict[str, Any]) -> list[str]:
+    """PM-03: what each UPDATE rewrites, so approval is of the content, not of a count."""
+    lines = []
+    for op in plan["operations"]["test_cases"]:
+        if op["action"] != "UPDATE":
+            continue
+        changes = op.get("changes")
+        where = f"  {op['export_key']} (#{op.get('work_item_id')})"
+        if op.get("reason") == "VERIFY_MISMATCH_REPAIR":
+            lines.append(f"{where}: rewrite what the last read-back found different")
+        elif not changes:
+            lines.append(f"{where}: changed fields unknown (mapped before field hashes; see the plan payload)")
+        else:
+            names = []
+            for name in changes["fields"]:
+                short = name.rsplit(".", 1)[-1]
+                if name == "Microsoft.VSTS.TCM.Steps" and "steps" in changes:
+                    detail = ", ".join(f"{s['step']} {s['change'].lower()}" for s in changes["steps"]) or "markup only"
+                    short = f"{short} [{detail}]"
+                names.append(short)
+            lines.append(f"{where}: {', '.join(names) or 'no managed field (writer contract)'}")
+    return (["", "UPDATE changes (step texts in the plan):"] + lines) if lines else []
 
 
 PLAN_SEAL = "plan_digest"
@@ -1409,6 +1468,7 @@ def apply_publication_plan(
             entries[key] = {"external_id": str(created["id"]), "project_id": project_id,
                             "last_synchronized_version": created["rev"], "content_hash": op["content_hash"],
                             "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "step_hashes": step_hashes(fields),
                             "tags": split_tags(fields.get("System.Tags"))}
             record({"event": "DONE", "kind": "create_test_case", "export_key": key, "work_item_id": int(created["id"]),
                     "rev": created["rev"]})
@@ -1425,6 +1485,7 @@ def apply_publication_plan(
             entries[key] = {"external_id": str(op["work_item_id"]), "project_id": project_id,
                             "last_synchronized_version": updated["rev"], "content_hash": op["content_hash"],
                             "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "step_hashes": step_hashes(fields),
                             "tags": split_tags(fields.get("System.Tags"))}
             record({"event": "DONE", "kind": "update_test_case", "export_key": key, "rev": updated["rev"]})
             save(mapping)
@@ -1435,6 +1496,7 @@ def apply_publication_plan(
             entries[key] = {"external_id": str(op["work_item_id"]), "project_id": project_id,
                             "last_synchronized_version": int(op["expected_rev"]), "content_hash": op["content_hash"],
                             "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "step_hashes": step_hashes(fields),
                             "tags": split_tags(fields.get("System.Tags"))}
             save(mapping)
             record({"event": "DONE", "kind": "adopt_test_case", "export_key": key, "rev": int(op["expected_rev"])})
