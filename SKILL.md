@@ -81,7 +81,7 @@ Authority the runtime cannot extract (a scanned PDF, a PDF without pypdf, an ima
   - **Sharding.** Split an oversized selector into internal shards only when real context limits require it. Shards are submitted with the same `selector_id` and reconcile back into one selector catalog.
   - **Submission.** Submit with `pipeline.py reading-submit`, then run `pipeline.py reading-reconcile`, which refuses while any physical file is unaccounted.
   - **User preferences win.** Honor a worker count, a model, or "sequential" / "no subagents". For no subagents, restart with `--reading-strategy SEQUENTIAL` and read the sources yourself. Never claim a model or mode you did not use.
-  - **Reuse.** Unchanged files reuse cached catalogs (`REUSED`); only changed files under a selector are read again.
+  - **Reuse.** Unchanged files reuse cached catalogs (`REUSED`); only changed files under a selector are read again. Identical content selected under another path (same bytes, role and format) is read once; the copy is not assigned to any reader and gets that reading under its own path (`same_content_as`).
   - **Semantic barrier.** While readers finish, you may prepare an authority-only normative skeleton: identifiers, titles and candidate obligations. The domain model, claims, Test Cases, Findings and Questions are decided, and Design is submitted, only after reconciliation.
 - **You alone own the semantic synthesis**, working from the reconciled catalog, the evidence snapshots and `authority-text/`:
   - decomposing requirements into claims and deciding oracles;

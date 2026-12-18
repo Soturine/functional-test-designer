@@ -698,5 +698,93 @@ class HonestReadingMetricsTests(unittest.TestCase):
         self.assertEqual(len(plan["tasks"]), metrics["source_files_accounted"])
 
 
+def with_copy(target: str, role: str | None = None):
+    """A pack mutation that selects a byte-identical copy of the implementation file."""
+    def mutate(pack: dict) -> None:
+        original = pack["sources"]["src/invitations.py"]
+        pack["sources"][target] = {**original, "role": role or original["role"]}
+    return mutate
+
+
+class SameContentReadingTests(unittest.TestCase):
+    """Sections Q.3/R.3: identical content is read once, every path stays accounted for with its
+    own provenance, and roles or formats are never collapsed."""
+
+    def plan_with(self, target: str, role: str | None = None) -> tuple[PackRun, dict]:
+        run = PackRun("saas-accounts", with_copy(target, role))
+        self.addCleanup(run.close)
+        start(run)
+        return run, {t["path"]: t for t in task_plan(run)["tasks"]}
+
+    def test_a_copy_waits_for_one_reading_and_keeps_its_own_path(self) -> None:
+        run, tasks = self.plan_with("vendor/invitations.py")
+        original, copy = tasks["src/invitations.py"], tasks["vendor/invitations.py"]
+        self.assertEqual(original["source_key"], copy["same_content_as"])
+        assigned = [t["path"] for a in reading.assignments(task_plan(run)) for t in a["files_pending"]]
+        self.assertNotIn("vendor/invitations.py", assigned)
+        self.assertIn("src/invitations.py", assigned)
+        self.assertNotIn(copy["selector_id"], [a["selector_id"] for a in reading.assignments(task_plan(run))])
+        pipeline.submit_reading(run.run_dir, [reader_result(tasks[p]) for p in assigned])
+        states = {t["path"]: t["state"] for t in task_plan(run)["tasks"]}
+        self.assertEqual("REUSED", states["vendor/invitations.py"])
+        copied = json.loads((run.run_dir / "reading" / "results" / f"{copy['source_key']}.json").read_text("utf-8"))
+        self.assertEqual(("vendor/invitations.py", copy["source_key"], "src/invitations.py"),
+                         (copied["path"], copied["source_key"], copied["same_content_as"]))
+        pipeline.reconcile_reading(run.run_dir)
+        reconciliation = json.loads((run.run_dir / "reading" / "reconciliation.json").read_text("utf-8"))
+        self.assertEqual(1, reconciliation["telemetry"]["file_readings_shared_by_content"])
+        sources = json.loads((run.run_dir / "reading" / "source-catalog.json").read_text("utf-8"))["sources"]
+        entry = next(s for s in sources if s["path"] == "vendor/invitations.py")
+        self.assertEqual(("src/invitations.py", "COMPLETE"), (entry["same_content_as"], entry["reading_status"]))
+        selector = next(s for s in reconciliation["selectors"] if s["path"] == "vendor/invitations.py")
+        facts = json.loads((run.run_dir / "reading" / selector["catalog_ref"]).read_text("utf-8"))["catalog"]
+        self.assertEqual({"vendor/invitations.py"}, {item["file"] for item in facts["headings"]})
+
+    def test_the_same_bytes_under_another_role_are_read_again(self) -> None:
+        run, tasks = self.plan_with("vendor/invitations.py", "TECHNICAL_CONTEXT")
+        self.assertNotIn("same_content_as", tasks["vendor/invitations.py"])
+        assigned = [t["path"] for a in reading.assignments(task_plan(run)) for t in a["files_pending"]]
+        self.assertIn("vendor/invitations.py", assigned)
+
+    def test_the_identity_separates_what_the_runtime_knows_about_the_original(self) -> None:
+        base = {"path": "a.md", "role": "TECHNICAL_CONTEXT", "content_digest": "d" * 64, "format": "text",
+                "snapshot": "FULL_TEXT"}
+        same = reading.content_identity(base)
+        self.assertEqual(same, reading.content_identity({**base, "path": "elsewhere/b.md", "transcription_digest": ""}))
+        for change in ({"format": "pdf", "snapshot": "EXTRACTED_TEXT"}, {"page_count": 3},
+                       {"transcription_digest": "t" * 64}, {"role": "FUNCTIONAL_AUTHORITY"}, {"content_digest": "e" * 64}):
+            self.assertNotEqual(same, reading.content_identity({**base, **change}), change)
+
+    def test_a_failed_reading_is_never_copied_and_the_copy_is_then_read_itself(self) -> None:
+        run, tasks = self.plan_with("vendor/invitations.py")
+        failed = reader_result(tasks["src/invitations.py"], status="FAILED", error="reader could not open it",
+                               catalog={})
+        failed.pop("catalog")
+        pipeline.submit_reading(run.run_dir, [failed])
+        copy = next(t for t in task_plan(run)["tasks"] if t["path"] == "vendor/invitations.py")
+        self.assertEqual("PLANNED", copy["state"])
+        self.assertNotIn("same_content_as", copy)
+        assigned = [t["path"] for a in reading.assignments(task_plan(run)) for t in a["files_pending"]]
+        self.assertIn("vendor/invitations.py", assigned)
+
+    def test_a_moved_file_reuses_the_catalog_of_its_identical_content_in_a_later_run(self) -> None:
+        run = PackRun("saas-accounts")
+        self.addCleanup(run.close)
+        start(run)
+        read_everything(run)
+        moved = run.workspace / "lib" / "invitations.py"
+        moved.parent.mkdir(parents=True)
+        moved.write_bytes((run.workspace / "src" / "invitations.py").read_bytes())
+        (run.workspace / "src" / "invitations.py").unlink()
+        del run.pack["sources"]["src/invitations.py"]
+        run.pack["sources"]["lib/invitations.py"] = {"role": "IMPLEMENTATION_EVIDENCE"}
+        second = start(run, run_id="second")
+        self.assertEqual(len(run.pack["sources"]), second["reading_states"]["REUSED"])
+        task = next(t for t in task_plan(run)["tasks"] if t["path"] == "lib/invitations.py")
+        self.assertEqual("src/invitations.py", task["reused_from_path"])
+        result = json.loads((run.run_dir / "reading" / "results" / f"{task['source_key']}.json").read_text("utf-8"))
+        self.assertEqual("lib/invitations.py", result["path"])
+
+
 if __name__ == "__main__":
     unittest.main()

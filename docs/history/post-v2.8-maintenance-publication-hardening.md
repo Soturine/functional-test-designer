@@ -1017,4 +1017,23 @@ A headless Edge `--dump-dom` of the generated page shows the outputs filled for 
 
 The full matrix has not been rerun: that is step (5).
 
-**Next concrete step:** (4) Q/R: dedup duplicate content in reading, and strategy reuse; (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes) for the owner. S.9's pending decisions are unchanged.
+**Step (4) — Q/R, read identical content once (Q.3 "read once, reuse verified evidence", R.3, SCALE-C04/C05 mechanics).** Before this, a physical file reached by two selectors was already owned and read once (`_selector_entries`). Identical bytes under two paths were read twice, and the file catalog cache, keyed by path, missed a copied or moved file.
+
+`reading.content_identity` covers the bytes, the role and what the runtime knows about the original: format, snapshot kind, page count, user transcription and reading hints.
+
+- **Within a plan:** the first file in selection order with a given identity is assigned to a reader. The others carry `same_content_as` and appear in no assignment. When that result is recorded (or was already reused from the cache), each one gets it re-addressed to its own path, source key and `file` tags, and becomes `REUSED`. A failed reading is never copied: the link is dropped and the copy is assigned on its own.
+- **Across runs:** `refresh_file_cache` also writes a content index (`catalog-cache/by-content/`). A file without a usable catalog under its own path reuses the catalog of identical content cached under another path, only under the current reading policy, with the same format and a valid declaration (`reused_from_path`).
+- **Unchanged:** roles are never shared, every path keeps its own task, selector, result and provenance, and reconciliation, the gates and the identifier rules are untouched. Telemetry `file_readings_shared_by_content`.
+- **Strategy-first:** the normalization contract has a new rule. A strategy written earlier is guidance; what it says a source contains is a hint until reading verifies it; it never marks a file read, never replaces a selection and never becomes authority; the host does not re-analyze sources to write a new one.
+
+What this reduces is reader assignments: one per duplicate. Host token savings are not measured (EFF-C02 and the real-host baseline remain NOT_RUN/BLOCKED).
+
+Strategy *projection* is NOT_IMPLEMENTED: a mechanical strategy export from accepted run records, for the next area. It is deferred under Q.6 (no new machinery before evidence justifies it). Cross-area preparation reuse rests on the file catalog cache, by path and now by content.
+
+Evidence (3.11):
+- `SameContentReadingTests` 5 OK: a copy waits and keeps its own path, selector catalog and provenance; another role is read again; the identity separates format, pages, transcription, role and bytes; a failure is not copied; a moved file is reused in a later run.
+- 182 OK across `test_ingestion`, `test_preflight`, `test_adr`, `test_challenge`, `test_guards`, `test_stage_packet` and `test_local_runner`.
+- the 6 domain packs PASS (`benchmark.py packs`).
+- 69 OK across `test_instructions`, `test_docs`, `test_profiles` and `test_panel`.
+
+**Next concrete step:** (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes) for the owner. S.9's pending decisions are unchanged.

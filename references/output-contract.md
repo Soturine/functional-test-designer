@@ -26,6 +26,7 @@ v2.3 publishes schema `2.2` with additive optional fields. Schema `1.2` suites r
     |                          run-metrics.json, challenges/<chaos-id>/ (internal chaos state),
     |                          source-snapshots/ (only on request: index.json, objects/<sha256>)
     |-- catalog-cache/         validated reader catalogs, keyed by source key + digest + role
+    |   `-- by-content/        pointers from a content identity to its cached catalog (copies, moves)
     `-- text-cache/            extracted source text, keyed by content digest
 ```
 
