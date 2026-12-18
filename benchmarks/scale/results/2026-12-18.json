@@ -1,0 +1,98 @@
+{
+ "schema": "ftd-scale-measure/1",
+ "python": "3.12.10",
+ "platform": "Windows",
+ "note": "runtime only; no model tokens, cost or quality are measured here",
+ "sizes": [
+  {
+   "features": 10,
+   "files": 102,
+   "corpus_bytes": 25773,
+   "start_seconds": 1.7,
+   "files_in_scope": 82,
+   "distinct_reads": 63,
+   "identifiers": {
+    "expected": 77,
+    "indexed": 77,
+    "missing": 0,
+    "unexpected": 0,
+    "source_qualified": 57
+   },
+   "reading_plan": {
+    "units": 8,
+    "shards": 0,
+    "agents": 2,
+    "waves": 4,
+    "largest_unit_lines": 413
+   },
+   "work_order_bytes": 52027,
+   "authority_index_bytes": 30346,
+   "corpus_cases": {
+    "duplicates": 0,
+    "divergences": 0,
+    "revisions": 0,
+    "hostile": 0
+   }
+  },
+  {
+   "features": 60,
+   "files": 502,
+   "corpus_bytes": 132406,
+   "start_seconds": 6.2,
+   "files_in_scope": 382,
+   "distinct_reads": 269,
+   "identifiers": {
+    "expected": 354,
+    "indexed": 354,
+    "missing": 0,
+    "unexpected": 0,
+    "source_qualified": 334
+   },
+   "reading_plan": {
+    "units": 8,
+    "shards": 0,
+    "agents": 4,
+    "waves": 2,
+    "largest_unit_lines": 2344
+   },
+   "work_order_bytes": 193905,
+   "authority_index_bytes": 143137,
+   "corpus_cases": {
+    "duplicates": 1,
+    "divergences": 1,
+    "revisions": 1,
+    "hostile": 0
+   }
+  },
+  {
+   "features": 300,
+   "files": 2422,
+   "corpus_bytes": 645708,
+   "start_seconds": 22.0,
+   "files_in_scope": 1822,
+   "distinct_reads": 1197,
+   "identifiers": {
+    "expected": 1710,
+    "indexed": 1710,
+    "missing": 0,
+    "unexpected": 0,
+    "source_qualified": 1690
+   },
+   "reading_plan": {
+    "units": 9,
+    "shards": 2,
+    "agents": 4,
+    "waves": 3,
+    "largest_unit_lines": 5834
+   },
+   "work_order_bytes": 834677,
+   "authority_index_bytes": 693330,
+   "corpus_cases": {
+    "duplicates": 8,
+    "divergences": 5,
+    "revisions": 7,
+    "hostile": 6
+   }
+  }
+ ]
+}

@@ -1,0 +1,230 @@
+{
+ "schema": "ftd-host-trial/1",
+ "name": "t9-resume-from-280",
+ "pack": "saas-accounts",
+ "variant": "sequential",
+ "change": null,
+ "tree_version": "2.9.0",
+ "requested_model": "claude-opus-5-5",
+ "interrupted_session": {
+  "tree_version": "2.8.0",
+  "host": {
+   "exit": 0,
+   "wall_seconds": 153.5,
+   "duration_ms": 144813,
+   "duration_api_ms": 119627,
+   "num_turns": 18,
+   "total_cost_usd_reported": 0.8478958,
+   "is_error": false,
+   "usage": {
+    "input_tokens": 30,
+    "cache_creation_input_tokens": 50387,
+    "cache_read_input_tokens": 811899,
+    "output_tokens": 14115
+   },
+   "model_usage": {
+    "claude-opus-5-5": {
+     "inputTokens": 30,
+     "outputTokens": 14115,
+     "cacheReadInputTokens": 811899,
+     "cacheCreationInputTokens": 50387,
+     "webSearchRequests": 0,
+     "costUSD": 0.8478958,
+     "contextWindow": 1000000,
+     "maxOutputTokens": 128000,
+     "thinkingTokens": 1906,
+     "cacheCreationEphemeral5mInputTokens": 0,
+     "cacheCreationEphemeral1hInputTokens": 50387,
+     "canonicalModel": "claude-opus-5-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   },
+   "subagents": {
+    "spawned": 0,
+    "requested": {
+     "background": 0,
+     "foreground": 0,
+     "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+     "parent": 0,
+     "user": 0,
+     "system": 0
+    },
+    "refused": {
+     "depth_limit": 0,
+     "concurrency_limit": 0,
+     "budget": 0
+    },
+    "by_type": {}
+   },
+   "models_used": [
+    "claude-opus-5-5"
+   ],
+   "requested_model_ran": true,
+   "final_text_tail": "seat limit.\n  3. What happens when someone accepts an invitation after the account's seats have filled.\n  4. What a non-Owner sees when they try to invite or remove a member.\n- **Findings (2):**\n  - **Implementation differs from the requirement:** `invite()` counts pending invitations toward the seat limit, but BR-01 limits only active members. An Owner with free seats but outstanding invitations would get \"No seats available\".\n  - **Missing implementation:** the selected code has only `invite()`. There is nothing for accepting invitations, expiry handling, removing members or the member list."
+  },
+  "run": {
+   "runs_started": 1,
+   "run_id": "ftd-20261218-162858",
+   "status": "IN_PROGRESS",
+   "rejections": {},
+   "stage_seconds": {
+    "design": 94.727
+   },
+   "integrity_checks": 1,
+   "skill_commit": null,
+   "release": "2.8.0",
+   "derived_from": null
+  }
+ },
+ "host": {
+  "exit": 0,
+  "wall_seconds": 500.0,
+  "duration_ms": 494289,
+  "duration_api_ms": 442757,
+  "num_turns": 34,
+  "total_cost_usd_reported": 2.4975974,
+  "is_error": false,
+  "usage": {
+   "input_tokens": 46,
+   "cache_creation_input_tokens": 125762,
+   "cache_read_input_tokens": 1895087,
+   "output_tokens": 55615
+  },
+  "model_usage": {
+   "claude-opus-5-5": {
+    "inputTokens": 46,
+    "outputTokens": 55615,
+    "cacheReadInputTokens": 1895087,
+    "cacheCreationInputTokens": 125762,
+    "webSearchRequests": 0,
+    "costUSD": 2.4975974,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 14365,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 125762,
+    "canonicalModel": "claude-opus-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "subagents": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "models_used": [
+   "claude-opus-5-5"
+  ],
+  "requested_model_ran": true,
+  "final_text_tail": " it.\n- **Existing tests:** 2 are already covered by suite test cases (TC-001 and TC-008). The SHA-256 token test is out of scope, because `hash_token` and invitation tokens appear in no selected source.\n- **Warning:** 64% of procedure steps reuse another step's wording, mostly the repeated `invite()` calls. It was only a warning and did not block validation.\n- No benchmark baseline was loaded (`baseline: NOT_APPLIED`), and no follow-up actions were requested.\n\nOutputs (JSON and Markdown, one file per test case, plus `execution-plan.md`) are in `ftd-output/output/`.\n\nRun id: ftd-20261218-162858"
+ },
+ "run": {
+  "runs_started": 1,
+  "run_id": "ftd-20261218-162858",
+  "status": "VALIDATED",
+  "rejections": {},
+  "stage_seconds": {
+   "design": 94.727,
+   "expansion": 292.231,
+   "procedures": 188.173
+  },
+  "integrity_checks": 3,
+  "metrics": {
+   "test_cases": 24,
+   "by_basis": {
+    "ACCEPTANCE": 15,
+    "CHARACTERIZATION": 2,
+    "DERIVED": 3,
+    "E2E": 1,
+    "EXPLORATORY": 3
+   },
+   "by_status": {
+    "EXPLORATORY": 3,
+    "NEEDS_REVIEW": 14,
+    "READY": 7
+   },
+   "identifier_coverage_by_kind": {
+    "FUNCTIONAL_REQUIREMENT": {
+     "total": 2,
+     "covered": 2
+    },
+    "BUSINESS_RULE": {
+     "total": 2,
+     "covered": 2
+    },
+    "USE_CASE": {
+     "total": 1,
+     "covered": 1
+    }
+   },
+   "identifier_dispositions": {
+    "COVERED_BY_ATOMIC_TC": 1,
+    "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+   },
+   "gap_metrics": {
+    "unmapped_extracted_claims": 0,
+    "unaccounted_normative_units": 0,
+    "uncovered_use_case_flows": 0,
+    "unresolved_business_test_assets": 0,
+    "unresolved_questions": 12,
+    "blocked_normative_tests": 0
+   },
+   "questions": 12,
+   "findings": 3,
+   "procedures_generated": 24,
+   "average_steps": 2.67
+  },
+  "skill_commit": null,
+  "release": "2.8.0",
+  "derived_from": null
+ },
+ "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge",
+ "change_applied": null,
+ "resume_evidence": {
+  "run_adopted": "same run id across both sessions (runs_started 1)",
+  "manifest_generators": {
+   "SOURCE_SELECTION": "2.8.0",
+   "SEMANTIC_EXTRACTION": "2.8.0",
+   "TEST_DESIGN": "2.8.0",
+   "EXPANSION": "2.9.0",
+   "PROCEDURES": "2.9.0",
+   "VALIDATION": "2.9.0",
+   "RENDER": "2.9.0",
+   "PUBLICATION": "2.9.0"
+  },
+  "event": {
+   "event": "resumed",
+   "runtime": "functional-test-designer/2.9.0",
+   "started_by": "functional-test-designer/2.8.0",
+   "next_stage": "expansion"
+  }
+ }
+}

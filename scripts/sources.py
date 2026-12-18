@@ -12,7 +12,7 @@ import ast
 import glob
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 from common import detect_language, file_digest, normalize, normalize_identifier, write_text_atomic
@@ -163,21 +163,21 @@ def _safe(path: Path, boundary: Path, label: str) -> Path:
     return resolved
 
 
-def _expand(path: Path, workspace: Path) -> list[Path]:
-    _safe(path, workspace, "selected path")
-    if path.is_file():
-        return [path]
-    if not path.is_dir():
+def _expand(path: Path, workspace: Path, resolved: Path) -> list[Path]:
+    """Resolved files under one checked selector match (`resolved` is `path` already resolved
+    inside the boundary): each discovered path is resolved once and stays inside it."""
+    if resolved.is_file():
+        return [resolved]
+    if not resolved.is_dir():
         return []
-    root = _safe(path, workspace, "selected directory")
     files = []
     for candidate in path.rglob("*"):
         if _ignored(candidate, workspace) or not candidate.is_file():
             continue
-        resolved = _safe(candidate, workspace, "discovered path")
-        if not _within(resolved, root):
+        found = _safe(candidate, workspace, "discovered path")
+        if not _within(found, resolved):
             raise ScopeError(f"discovered path escapes selected directory: {candidate}")
-        files.append(candidate)
+        files.append(found)
     return files
 
 
@@ -218,11 +218,11 @@ def resolve_selected_scope(workspace: Path, selectors: list[str]) -> dict[str, l
         if not matches:
             raise ScopeError(f"selected source was not found: {selector}")
         for match in matches:
-            _safe(match, workspace, "selected path")
-            roots.append(match)
-            files.extend(_expand(match, workspace))
-    unique_roots = sorted({path.resolve() for path in roots}, key=str)
-    unique_files = sorted({path.resolve() for path in files}, key=str)
+            resolved = _safe(match, workspace, "selected path")
+            roots.append(resolved)
+            files.extend(_expand(match, workspace, resolved))
+    unique_roots = sorted(set(roots), key=str)
+    unique_files = sorted(set(files), key=str)
     return {
         "selected_scope_roots": [path.relative_to(workspace).as_posix() for path in unique_roots],
         "resolved_scope_paths": [path.relative_to(workspace).as_posix() for path in unique_files],
@@ -271,18 +271,22 @@ def assign_roles(workspace: Path, sources: list[dict[str, Any]]) -> dict[str, An
     if not sources:
         raise ScopeError("at least one selected source with an explicit role is required")
     roles: dict[str, str] = {}
-    selectors: list[str] = []
+    scope_roots: set[str] = set()
     for item in sources:
         selector = str(item.get("path", "")).strip()
         role = str(item.get("role", "")).strip().upper()
         if role not in ROLES:
             raise ScopeError(f"selected source {selector or '<missing>'} requires a role in {sorted(ROLES)}")
-        selectors.append(selector)
-        for path in resolve_selected_scope(workspace, [selector])["resolved_scope_paths"]:
+        resolved = resolve_selected_scope(workspace, [selector])
+        scope_roots.update(resolved["selected_scope_roots"])
+        for path in resolved["resolved_scope_paths"]:
             if roles.get(path, role) != role:
                 raise ScopeError(f"{path} was selected with two roles: {roles[path]} and {role}")
             roles[path] = role
-    scope = resolve_selected_scope(workspace, selectors)
+    # The union of the per-selector resolutions, in resolve_selected_scope's own order.
+    base = Path(workspace).resolve()
+    scope = {"selected_scope_roots": sorted(scope_roots, key=lambda rel: str(base / rel)),
+             "resolved_scope_paths": sorted(roles, key=lambda rel: str(base / rel))}
     if not any(role == "FUNCTIONAL_AUTHORITY" for role in roles.values()):
         raise ScopeError("at least one selected source must be FUNCTIONAL_AUTHORITY")
     return {**scope, "roles": roles}
@@ -426,9 +430,11 @@ def extract_identifiers(text: str, path: str, pattern: str | None = None) -> lis
     identifier merely mentioned inside prose (`... (REQ-4)`) is a reference, not a unit.
     """
     identifier = pattern or DEFAULT_IDENTIFIER
+    # Emphasis around the identifier is markup, not part of it (`- **FR-001**: System MUST ...`,
+    # the Spec Kit form, or `**FR-001:** ...`).
     definition = re.compile(
-        _DEFINITION_PREFIX + rf"(?P<id>{identifier})(?![\w.]*\w)" + _TITLE_SEPARATOR
-        + r"(?P<title>[^\W\d_][^\n]{1,200})$"
+        _DEFINITION_PREFIX + rf"(?:\*\*)?(?P<id>{identifier})(?![\w.]*\w)(?:\*\*)?" + _TITLE_SEPARATOR
+        + r"(?:\*\*)?\s*(?P<title>[^\W\d_][^\n]{1,200})$"
     )
     lines = text.splitlines()
     starts: list[tuple[int, str, str]] = []
@@ -471,20 +477,49 @@ def extract_identifiers(text: str, path: str, pattern: str | None = None) -> lis
 def index_authority(
     records: list[dict[str, Any]], texts: dict[str, str], pattern: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Identifiers defined in functional authority; duplicates across files are errors."""
-    entries: dict[str, dict[str, Any]] = {}
+    """Identifiers defined in functional authority, one entry per definition.
+
+    Portfolios restart numbering per document (every Spec Kit feature has its own FR-001), so
+    an identifier defined in more than one authority source is not one requirement: each
+    definition is kept, source-qualified (`001-checkout/FR-001`), with `local_identifier`
+    holding the text the source prints. An identifier defined once keeps its plain form.
+    """
+    found: list[dict[str, Any]] = []
     for record in records:
         if record["role"] != "FUNCTIONAL_AUTHORITY" or record["path"] not in texts:
             continue
-        for entry in extract_identifiers(texts[record["path"]], record["path"], pattern):
-            key = normalize_identifier(entry["identifier"])
-            if key in entries and entries[key]["source"] != entry["source"]:
-                raise ScopeError(
-                    f"identifier {entry['identifier']} is defined in two authority sources: "
-                    f"{entries[key]['source']} and {entry['source']}"
-                )
-            entries.setdefault(key, entry)
+        found.extend(extract_identifiers(texts[record["path"]], record["path"], pattern))
+    owners: dict[str, set[str]] = {}
+    for entry in found:
+        owners.setdefault(normalize_identifier(entry["identifier"]), set()).add(entry["source"])
+    repeated = {key for key, paths in owners.items() if len(paths) > 1}
+    qualifiers = source_qualifiers(sorted({e["source"] for e in found
+                                           if normalize_identifier(e["identifier"]) in repeated}))
+    entries: dict[str, dict[str, Any]] = {}
+    for entry in found:
+        if normalize_identifier(entry["identifier"]) in repeated:
+            entry = {**entry, "identifier": f"{qualifiers[entry['source']]}/{entry['identifier']}",
+                     "local_identifier": entry["identifier"]}
+        entries.setdefault(normalize_identifier(entry["identifier"]), entry)
     return list(entries.values())
+
+
+def source_qualifiers(paths: list[str]) -> dict[str, str]:
+    """The shortest path part that tells sources apart: `specs/001-a/spec.md` -> `001-a`."""
+    parts = {path: PurePosixPath(path.replace("\\", "/")).with_suffix("").parts for path in paths}
+    if len(paths) < 2:
+        return {path: "/".join(value) for path, value in parts.items()}
+    lead = 0
+    while all(len(p) > lead + 1 for p in parts.values()) and len({p[lead] for p in parts.values()}) == 1:
+        lead += 1
+    trail = 0
+    while (all(len(p) > lead + trail + 1 for p in parts.values())
+           and len({p[-1 - trail] for p in parts.values()}) == 1):
+        trail += 1
+    qualified = {path: "/".join(value[lead:len(value) - trail]) for path, value in parts.items()}
+    if len(set(qualified.values())) < len(qualified):  # never merge two sources under one name
+        qualified = {path: "/".join(value) for path, value in parts.items()}
+    return qualified
 
 
 def infer_locale(explicit: str | None, authority_texts: Iterable[str], request_text: str = "") -> dict[str, str]:

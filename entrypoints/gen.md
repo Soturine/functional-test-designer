@@ -22,6 +22,18 @@ Natural language reaches the same dispatcher: the host resolves the intent (`res
 
 Generation profile (`scripts/profiles.py`, front T): `--profile <preset>` (`standard`, `atomic`, `balanced`, `manual-compact`, `hybrid`, `risk-focused`, `legacy`) or the axes `--granularity LEGACY|ATOMIC|BALANCED|CONSOLIDATED`, `--modality` and `--design-scope FULL|RISK_FOCUSED`; the instructions file may carry the same keys, and an explicit option wins over the file. The default is byte-identical to v2.8. Under `BALANCED` the design agent **materializes directly** a Test Case that checks several observations of one action; `CONSOLIDATED` also allows one shared setup sequence. It never generates the atomic cases first. Such a case declares `consolidation`: its kind, a rationale, a failure note, `continue_after_failure`, and one check per claim, each with its own failure domain, expected result and a distinct step. Every claim keeps its own oracle and trace, and the reports, the handoff and the Azure package show the checks judged separately. Cases that would mask a failure stay atomic. `hybrid` (`BALANCED` + `MIXED`) keeps one canonical design with two views: a person runs each consolidated case once, and an automated executor (FTE) runs each of its checks on its own from the handoff. `risk-focused` (`design_scope=RISK_FOCUSED`) lets the expansion stage leave a low-risk expansion candidate out as `OUT_OF_SCOPE`, each with a reason of at least five words. An authority obligation can never be left out. The run lists every exclusion in the index (`scope_exclusions`) and in a scope banner at the top of the catalog and the HTML report. A `FULL` run refuses `OUT_OF_SCOPE`. A partial profile (one axis or one preset) is completed from the default and recorded with every axis. `IMPACTED` scope is refused (not implemented). The effective profile is recorded in the index (`generation_profile`) and bound to its fingerprint.
 
+Resuming an interrupted run: the run directory is the checkpoint. After an interruption (the session or its usage window ended, a subagent failed, the process stopped mid-submit or mid-finalize), run the same `/ftd-gen` again. Without `--run-id`, the runtime adopts the one IN_PROGRESS run of the same selection in the artifact root. If several match, it refuses and names them; never delete `.ftd/runs`. Then follow the new `work-order.json`. What the resume does:
+
+- Accepted stages are kept, including those accepted by FTD 2.8.0.
+- A submit cut after its manifest record is completed from the recorded files, not redone.
+- A finalize cut short is redone whole. It calls no model.
+- A project moved to another folder or machine is followed when its bytes and roles are unchanged.
+- The stage models you ask for now apply to the remaining stages.
+- A profile change applies only when every stage it reaches is still pending. Otherwise it is refused: finish the run, then use `--derive-from`.
+- Changed sources start a new run. The interrupted one is archived under `.ftd/invalidated-runs/`, never deleted.
+- The resume is recorded in `run-state.json` (`events`: runtime, `started_by`, what was completed or relocated), and each manifest record keeps the FTD version that accepted it.
+- Parallel workers that stopped mid-batch lose nothing official: a batch check records nothing, so check unfinished batches again and submit the merged stage once.
+
 Changing the profile of a validated run (T09): `--derive-from <run-id>` with a new `--run-id`, the same sources and the new profile. Each axis reaches one stage first:
 
 - `granularity` reaches design;

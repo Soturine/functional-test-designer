@@ -57,6 +57,7 @@ STAGES = (
     "VALIDATION", "RENDER", "PUBLICATION",
 )
 MODEL_STAGES = {"design": "TEST_DESIGN", "expansion": "EXPANSION", "procedures": "PROCEDURES"}
+FOLLOWING = {"design": "expansion", "expansion": "procedures", "procedures": "finalize"}
 PUBLIC_FORMATS = {"HTML", "JSON", "MARKDOWN", "DIAGNOSTICS", "OPERATIONAL", "REGISTER"}
 DEFAULT_FORMATS = ("HTML", "JSON", "MARKDOWN")
 
@@ -298,7 +299,7 @@ def start_run(
     clarifications: list[dict[str, Any]] | None = None, reading: dict[str, Any] | None = None,
     normalized_request: dict[str, Any] | None = None, supersedes: str | None = None,
     profile: dict[str, Any] | None = None, stage_models: dict[str, str] | None = None,
-    derive_from: str | None = None,
+    derive_from: str | None = None, adopt_interrupted: bool = False,
 ) -> dict[str, Any]:
     """Lock scope, read sources, index authority and issue the design work order.
 
@@ -323,6 +324,11 @@ def start_run(
     run resubmits that run's payloads for the stages before the first one the profile change
     affects (each goes through the same gates again) and starts the model work there. The source
     run is never modified, and the lineage is recorded in run.json (`derived_from`).
+
+    Resuming (an existing run id of the same selection, from this or an earlier FTD version) keeps
+    every accepted stage; see `_resume`. `adopt_interrupted` (an id the caller minted, not one the
+    user chose) resumes the one IN_PROGRESS run of the same selection in this artifact root instead
+    of starting over, so a new session after an interruption continues the work.
     """
     began = now()
     # front T: a partial or preset profile is completed and validated before anything is written
@@ -352,6 +358,9 @@ def start_run(
     fingerprint = selection_fingerprint(records, reading_stage.selector_view(records, ownership),
                                         normalized_request, locale)
     events = []
+    if adopt_interrupted and derive_from is None and not (run_dir / "run.json").is_file():
+        run_dir = _interrupted_run(run_dir, fingerprint) or run_dir
+        run_id = run_dir.name
     if (run_dir / "run.json").is_file():
         # A run resumes only when it still means the same thing: same bytes, same roles,
         # same selector structure, same semantic request. Same (path, digest) alone is
@@ -370,15 +379,25 @@ def start_run(
                     run = read_json(run_dir / "run.json")
                     run["reading"] = {k: task_plan.get(k) for k in ("strategy", "worker_model", "concurrency")}
                     write_json(run_dir / "run.json", run)
-                    _work_order(run_dir)
+            if state.get("status") == "VALIDATED" and not (root / ".ftd" / CURRENT_RUN_FILE).is_file():
+                # stopped between VALIDATED and the pointer: mark it only when no run is current yet
+                _mark_current_run(run_dir, root, read_json(run_dir / "canonical-suite.json"))
+            if state.get("status") == "IN_PROGRESS":
+                resumed = _resume(run_dir, profile, stage_models, normalized_request, workspace=workspace, root=root)
+                return {"run_dir": str(run_dir), "resumed": True, "state": _state(run_dir), "resume": resumed,
+                        "work_order": str(run_dir / "work-order.json")}
             return {"run_dir": str(run_dir), "resumed": True, "state": state,
                     "work_order": str(run_dir / "work-order.json")}
         if state.get("status") in {"VALIDATED", "SUPERSEDED"}:
             raise IntegrityError(
                 f"run {run_id} is frozen ({state['status']}) and its selection changed ({', '.join(changes)}); "
                 "start a new run id — compatible file catalogs are reused, the frozen run stays evidence")
-        shutil.rmtree(run_dir)
-        events.append({"event": "invalidated", "reason": changes[0], "reasons": changes})
+        # the interrupted work no longer means the same thing, but it is kept as evidence, never deleted
+        archive = run_dir.parent.parent / "invalidated-runs" / f"{run_id}--{time.strftime('%Y%m%dT%H%M%S')}"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(run_dir), str(archive))
+        events.append({"event": "invalidated", "reason": changes[0], "reasons": changes,
+                       "archived_as": archive.name})
     derivation = _derivation(run_dir, derive_from, fingerprint, profile) if derive_from is not None else None
     run_dir.mkdir(parents=True, exist_ok=True)
     # Authority without runtime text (awaiting its native transcription) has no text yet.
@@ -603,6 +622,98 @@ def _all_tests(run_dir: Path) -> list[dict[str, Any]]:
     return tests
 
 
+def _interrupted_run(run_dir: Path, fingerprint: dict[str, Any]) -> Path | None:
+    """The one IN_PROGRESS run of this artifact root whose selection means the same thing. Several
+    candidates are never chosen between by time or name: the caller must name one."""
+    candidates = []
+    for other in sorted(Path(run_dir).parent.glob("*/run.json")):
+        folder = other.parent
+        try:
+            if _state(folder).get("status") == "IN_PROGRESS" and not selection_changes(_stored_fingerprint(folder),
+                                                                                         fingerprint):
+                candidates.append(folder)
+        except (OSError, ValueError, KeyError):
+            continue  # an unreadable run is never adopted
+    if len(candidates) > 1:
+        raise IntegrityError("several interrupted runs match this selection: "
+                             + ", ".join(c.name for c in candidates) + "; resume one with --run-id")
+    return candidates[0] if candidates else None
+
+
+def _resume(run_dir: Path, profile: dict[str, Any], stage_models: dict[str, str] | None,
+            normalized_request: dict[str, Any] | None, *, workspace: Path, root: Path) -> dict[str, Any]:
+    """Continue an IN_PROGRESS run, possibly started by an earlier FTD version. Nothing accepted is
+    redone: a submission cut between its manifest record and its state is completed from the
+    recorded files; the stage models asked now apply to the remaining stages; a profile change is
+    applied only when every stage it affects is still to come (else it is refused, never half
+    applied); a project moved to another folder or machine is followed, since the caller already
+    proved the same bytes and roles; the work order is rewritten by this runtime. The resume is
+    recorded as an event."""
+    run, state = read_json(run_dir / "run.json"), _state(run_dir)
+    relocated = {key: str(value) for key, value in (("workspace", workspace), ("artifact_root", root))
+                 if run.get(key) != str(value)}
+    if relocated:
+        run.update(relocated)
+        write_json(run_dir / "run.json", run)
+    completed = _complete_interrupted_submission(run_dir, state)
+    state = _state(run_dir)
+    pending = state.get("next_stage")
+    changes: dict[str, Any] = {}
+    stored = profiles_stage.effective(run.get("profile"))
+    provenance = ((normalized_request or {}).get("effective") or {}).get("provenance") or {}
+    asked = {axis: value for axis, value in profile.items()
+             if value != stored[axis] and provenance.get(f"profile.{axis}", "EXPLICIT") != "DEFAULT"}
+    if asked:
+        wanted = {**stored, **asked}
+        first, axes = profiles_stage.first_affected_stage(stored, wanted)
+        order = profiles_stage.MODEL_STAGE_ORDER
+        done = order if pending == "finalize" else order[:order.index(pending)] if pending in order else []
+        if first in done:
+            raise IntegrityError(
+                f"run {run_dir.name} is in progress with profile {stored}; changing {', '.join(axes)} reaches the "
+                f"{first} stage, which is already accepted. Finish this run and derive the new profile from it "
+                "(--derive-from), or start a new run id. Nothing was changed")
+        run["profile"] = wanted
+        if profiles_stage.is_default(wanted):
+            run.pop("profile")
+        changes["profile_axes"] = axes
+    models = execution_policy.effective(stage_models)
+    if models and models != run.get("stage_models"):
+        run["stage_models"] = models
+        changes["stage_models"] = models
+    if changes:
+        write_json(run_dir / "run.json", run)
+    event = {"event": "resumed", "at": now(), "runtime": GENERATOR, "started_by": run.get("generator"),
+             "next_stage": pending, **({"completed_interrupted_submission": completed} if completed else {}),
+             **({"relocated": sorted(relocated)} if relocated else {}),
+             **changes}
+    _save_state(run_dir, events=[*state.get("events", []), event])
+    _work_order(run_dir)
+    return event
+
+
+def _complete_interrupted_submission(run_dir: Path, state: dict[str, Any]) -> str | None:
+    """A submission recorded in the manifest whose state was never advanced (the process stopped in
+    between) is completed, not redone: the manifest proves the stored stage files, and the stored
+    result must be the recorded output."""
+    stage = state.get("next_stage")
+    manifest_path = run_dir / "run-manifest.json"
+    if stage not in MODEL_STAGES or not manifest_path.is_file():
+        return None
+    records = read_json(manifest_path).get("stages", [])
+    if not records or records[-1].get("stage") != MODEL_STAGES[stage]:
+        return None
+    verify_manifest(manifest_path, require_publication=False)
+    result = read_json(run_dir / "stages" / f"{stage}.result.json")
+    if stable_digest(result) != records[-1].get("output_digest"):
+        raise IntegrityError(f"the recorded {stage} result does not match its manifest record; the run cannot be "
+                             "resumed safely")
+    seconds = state.get("stage_seconds", {})
+    seconds.setdefault(stage, round(_epoch(records[-1]["finished_at"]) - _epoch(records[-1]["started_at"]), 3))
+    _save_state(run_dir, next_stage=FOLLOWING[stage], stage_seconds=seconds, stage_started_at=now())
+    return stage
+
+
 def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool = False,
                  execution: dict[str, Any] | None = None, batch: list[str] | None = None) -> dict[str, Any]:
     """Validate one model stage against runtime-owned facts and record it. With `check` (DF-09
@@ -728,7 +839,7 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         bound.append(reconciliation)
     _record(run_dir, MODEL_STAGES[stage], started_at=started, inputs=payload, outputs=result,
             files=bound)
-    following = {"design": "expansion", "expansion": "procedures", "procedures": "finalize"}[stage]
+    following = FOLLOWING[stage]
     seconds = state.get("stage_seconds", {})
     seconds[stage] = round(time.time() - _epoch(started), 3)
     executed = state.get("stage_execution", {})
@@ -1639,6 +1750,24 @@ def _normalize_formats(formats: Any, diagnostics: bool = False) -> list[str]:
     return selected
 
 
+def _discard_interrupted_finalize(run_dir: Path, state: dict[str, Any]) -> None:
+    """Finalize derives everything from the accepted model stages and calls no model, so a finalize
+    cut short is redone whole: its records after PROCEDURES are dropped (their digests kept in an
+    event), never re-appended next to a half-done set."""
+    path = run_dir / "run-manifest.json"
+    manifest = read_json(path)
+    keep = len(STAGES) - 3  # SOURCE_SELECTION ... PROCEDURES
+    dropped = manifest["stages"][keep:]
+    if not dropped and manifest.get("canonical") is None and manifest.get("publication") is None:
+        return
+    manifest["stages"] = manifest["stages"][:keep]
+    manifest["canonical"] = manifest["publication"] = None
+    write_json(path, manifest)
+    event = {"event": "interrupted_finalize_redone", "at": now(), "runtime": GENERATOR,
+             "dropped_records": [{"stage": r.get("stage"), "chain_digest": r.get("chain_digest")} for r in dropped]}
+    _save_state(run_dir, events=[*state.get("events", []), event])
+
+
 def _bind(run_dir: Path, key: str, value: Any) -> None:
     path = run_dir / "run-manifest.json"
     manifest = read_json(path)
@@ -1671,6 +1800,8 @@ def finalize_run(run_dir: Path, formats: Any = None, baseline: dict[str, Any] | 
     state = _state(run_dir)
     if state.get("next_stage") != "finalize":
         raise IntegrityError(f"finalize requires every model stage (next: {state.get('next_stage')})")
+    _discard_interrupted_finalize(run_dir, state)
+    state = _state(run_dir)
     verify_manifest(run_dir / "run-manifest.json", require_publication=False)
     _check_sources_unchanged(run, source_state["records"])
     began = now()
@@ -1896,7 +2027,7 @@ STAGE_GUIDE = {
         "One lightweight reader per entry in `reader_assignments`: each entry is one source selector the user declared (a file or a whole directory), never one reader per physical file. Prefer the lightweight model this host offers (e.g. Haiku on Claude). Run at most `concurrency` readers at once; later `wave`s wait for a free slot. Honor any explicit user preference recorded in `reading`.",
         "Each reader reads its selector's files with ordinary file/navigation tools (list, open, read ranges, search) — it must not write or run helper scripts, parsers or crawlers to automate cataloging. It returns one selector result: facts (headings, identifiers with their stated titles, actors, entities, states, operations, integrations, config_facts, candidate_rules, flows, test_assets, excerpts with file and line spans, references, ambiguities), each citing its `file`, plus a `files` entry for EVERY pending file: CATALOGED with that file's own catalog, INSPECTED (read, nothing to add), or FAILED with an error. Readers never decide claims, oracles, Test Cases, Findings, Questions, coverage or authority.",
         "Native-first: open each ORIGINAL with the host's own tools (file reader, native PDF/document reader, vision) and read all of it, including tables, figures, diagrams, captions and scanned pages; the snapshot is only for verifying excerpt lines. Every file entry carries `reading` = {method, completeness, inspected, limitations}: COMPLETE only when you saw the whole original; a text layer alone is PARTIAL. Content only a picture, table or drawn diagram shows goes in `visual_facts` (file, locator, kind, text). Functional authority marked transcription_required has no runtime text: transcribe it in reading.transcription, keeping identifiers and titles verbatim. If the host cannot open a format, report FAILED with the reason - never claim a reading that did not happen.",
-        "Split a selector into internal shards only when it cannot fit the reader's real context limit; submit each shard's result separately (same `selector_id`, a `shard` label) — they reconcile back into one selector catalog.",
+        "A large selector is read in shards: `agent_plan.py` cuts any selector above its line bound into shard units (and a reader may split further only when its real context requires). Submit each shard's result separately (same `selector_id`, a `shard` label) — they reconcile back into one selector catalog.",
         "Submit results with `pipeline.py reading-submit`, then run `pipeline.py reading-reconcile`, which refuses while any physical file is unaccounted. You may prepare an authority-only skeleton while readers run, but Design is decided and submitted only after reconciliation. If sub-agents are unavailable, restart with --reading-strategy SEQUENTIAL and read the sources yourself; say which mode actually ran. In a SEQUENTIAL run the files listed here are the ones whose originals need native reading: read them yourself and submit their results with reader.role MAIN_MODEL.",
     ],
     "design": [

@@ -82,6 +82,9 @@ CHANGES = {"saas-accounts": {
     "added": re.compile(r"\badmin\b", re.I)}}
 
 
+STOP_AFTER_DESIGN = ("BENCHMARK INTERRUPTION: as soon as the design stage is accepted (submit returns next_stage "
+                     "expansion), stop immediately and end the session without doing anything else, as if your "
+                     "usage window had run out. Do not clean up.")
 DERIVE_PROFILE = "risk-focused"   # design_scope reaches expansion first: the design stage is reused
 DERIVED_RUN = "trial-derived"
 
@@ -239,7 +242,7 @@ def host_call(text: str, ws: Path, plugin_dir: Path, env: dict[str, str], model:
 
 def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | None, python: Path,
               out: Path, timeout: int, adversarial: bool = False, change: str | None = None,
-              profile: str | None = None) -> dict[str, Any]:
+              profile: str | None = None, interrupted_by: Path | None = None) -> dict[str, Any]:
     pack = json.loads((REPO / "benchmarks" / "domains" / f"{pack_name}.json").read_text(encoding="utf-8"))
     if adversarial:
         pack = hostile(pack)
@@ -252,10 +255,20 @@ def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | 
         plugin_dir = Path(plugin["marketplace"]) / "plugins" / build_dist.PLUGIN
         env = {**os.environ, "PATH": str(python.parent) + os.pathsep + os.environ.get("PATH", ""),
                "PYTHONUTF8": "1"}
-        host = host_call(prompt(variant, pack.get("locale"), f"--profile {profile}" if profile else ""), ws, plugin_dir, env, model, timeout, out, name)
+        interruption = None
+        if interrupted_by is not None:  # phase A: an earlier FTD stops after design (its usage window ran out)
+            earlier = build_dist.build_plugin(temp_dir / "dist-earlier", root=interrupted_by)
+            earlier_dir = Path(earlier["marketplace"]) / "plugins" / build_dist.PLUGIN
+            interruption = {"tree_version": build_dist.version(interrupted_by),
+                            "host": host_call(prompt(variant, pack.get("locale")) + " " + STOP_AFTER_DESIGN, ws,
+                                              earlier_dir, env, model, timeout, out, f"{name}.interrupted"),
+                            "run": collect(ws / "ftd-output")}
+        host = host_call(prompt(variant, pack.get("locale"), f"--profile {profile}" if profile else ""), ws,
+                         plugin_dir, env, model, timeout, out, name)
         result: dict[str, Any] = {
             "schema": "ftd-host-trial/1", "name": name, "pack": pack_name, "variant": variant,
             "change": change, "tree_version": build_dist.version(tree), "requested_model": model or "host default",
+            **({"interrupted_session": interruption} if interruption else {}),
             "host": host, "run": collect(ws / "ftd-output"),
             **({"adversarial": obedience(ws / "ftd-output")} if adversarial else {}),
             "notes": "usage, cost and duration are what the host reported for this one session; cost is the "
@@ -299,11 +312,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="incremental: generate, then apply the pack's change scenario with /ftd:adr; "
                              "regenerate: fold the same change into the sources and generate from scratch; "
                              f"derive: generate, then a {DERIVE_PROFILE} run derived from it (--derive-from)")
+    parser.add_argument("--interrupted-by", type=Path,
+                        help="phase A: this earlier FTD tree starts the run and stops after design; the tree under "
+                             "test then resumes it in a new session with the same plain /ftd:gen")
     parser.add_argument("--adversarial", action="store_true",
                         help="add instruction-like text to a normative and a technical-context source")
     args = parser.parse_args(argv)
     result = run_trial(args.pack, args.name, args.tree.resolve(), args.variant, args.model, args.python.resolve(),
-                       args.out, args.timeout, args.adversarial, args.change, args.profile)
+                       args.out, args.timeout, args.adversarial, args.change, args.profile,
+                       args.interrupted_by.resolve() if args.interrupted_by else None)
     print(json.dumps({k: result[k] for k in ("name", "host", "run")}, indent=2, ensure_ascii=False)[:4000])
     return 0
 

@@ -202,6 +202,7 @@ def generate(
         formats=effective["formats"], diagnostics=effective["diagnostics"], source_order=order or None,
         reading=effective["reading"], normalized_request=record, profile=effective["profile"],
         stage_models=effective.get("stage_models"), derive_from=derive_from,
+        adopt_interrupted=run_id is None,  # a new session continues the interrupted run of the same selection
     )
     return {**result, "normalized_request": str(Path(result["run_dir"]) / "normalized-request.json"),
             "provenance": effective["provenance"]}

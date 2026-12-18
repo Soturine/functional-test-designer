@@ -1922,3 +1922,106 @@ Not done:
   - the side-effect imports marked `noqa`.
 - **Gates:** none removed. The one that cost the real-host trials a detour, `--input-file` must be named `instructions.md`/`.txt`, is intentional: the name marks the file as guidance, never authority. Its message used to say only "rename your file". An agent will not rename a user's file, so in S.38 it copied the file outside the workspace. The message now offers the non-destructive option: an unchanged copy named `instructions.md` beside the original.
 - **SKILL.md:** not rewritten. It is calibrated by the activation tests, and the trials showed the agent finds profiles and `--derive-from` through the `/ftd-gen` entrypoint it loads. Repeating them in SKILL.md would only add context to every run.
+
+### S.42 Attempt traces: a verified FAIL must end in a functional failure
+
+**Owner review of S.41.** The S.41 rule refused only a contradiction: a PASS ending in a non-pass, or a FAIL ending in `pass`/`passed`. So a FAIL with `ASSERTION_VERIFIED` and `attempt_statuses` of `["timedOut"]`, `["skipped"]`, `["interrupted"]`, `[null]`, `[""]` or `["crashed"]` was **accepted** as evidence of a functional failure.
+
+**What the executor actually emits** (read from FTE PR #6, `3db19e1`): attempts in Playwright's words (`passed`, `failed`, `timedOut`, `skipped`, `interrupted`). Its `decide()` returns FAIL + ASSERTION_VERIFIED only when the earliest failure is a bound product assertion diagnosed `PRODUCT_DEFECT`. A timeout, an environment problem or a harness defect becomes INCONCLUSIVE, BLOCKED or ERROR there. So a strict rule here costs the executor nothing.
+
+**Fix** (`scripts/project_context.py`, `attempt_outcomes`). Each attempt is classified:
+
+| Runner word (case-insensitive) | Outcome |
+|---|---|
+| `passed` / `pass` | PASSED |
+| `failed` / `fail` | FUNCTIONAL_FAILURE |
+| `timedOut` / `timeout` | TIMEOUT |
+| `skipped` / `skip` | SKIPPED |
+| `interrupted` / `aborted` | INTERRUPTED |
+| `error` / `blocked` | INFRASTRUCTURE_ERROR |
+| anything else, including null or empty | UNKNOWN |
+
+Rules:
+- A verdict needs every attempt readable (no UNKNOWN). A PASS must end in PASSED; earlier failures are allowed, since a flaky run that passed on retry is still the executor's call. A FAIL must end in FUNCTIONAL_FAILURE.
+- Non-verdict statuses (ERROR, BLOCKED, SKIPPED, ABORTED, INCONCLUSIVE, ...) need no verified level, but any attempts they list must be readable.
+- `result_standing` now records `final_attempt` and `independently_verified_by_ftd: false`. An executor's declaration is stored as a declaration, never as FTD's own proof.
+
+**Qualification (targeted, no LLM runs, no repeated audits):**
+- New test `test_only_a_functional_failure_attempt_can_end_a_verified_fail`:
+  - refuses a FAIL ending in `timedOut` (also after a failure), `skipped`, `interrupted` or `error`;
+  - refuses null, empty, unknown and object attempts, and an unreadable attempt in the middle of a trace;
+  - refuses a PASS whose earlier attempts are unreadable, and an INCONCLUSIVE with an unreadable trace;
+  - accepts `FAILED` (case-insensitive), a PASS after a timed-out retry, ERROR with `timedOut`, SKIPPED with `skipped`, and BLOCKED with no trace, each recorded with `independently_verified_by_ftd: false`;
+  - a verified FAIL with `["failed"]` records `final_attempt: FUNCTIONAL_FAILURE`.
+
+  The old rule would fail this test on `["timedOut"]` and the other cases.
+- `test_project_context` 13/13 on Python 3.11 and 3.12; pyflakes clean.
+- FTE's own round trip (`observation_roundtrip.py`, PR #6 `3db19e1`) against this tree gives the same result as recorded in PR #6: 3 accepted, idempotent, fields preserved; the ADR-bound observation refused; the context unchanged.
+- Contract (`references/execution-handoff.md`) and CHANGELOG updated.
+
+### S.43 Resuming a run interrupted under v2.8.0 (and any interrupted run)
+
+The owner asked that v2.9.0 resume runs interrupted under v2.8.0, including runs stopped because the usage window ran out, at every stage. Resume must be idempotent, with no duplicates and no data loss, and must redo only what is incomplete. There was already a recovery mechanism: same run id plus unchanged sources resumes. It is reused, not duplicated. The audit found two windows where a run got stuck, and no way to resume without knowing the run id.
+
+**Implemented (`scripts/pipeline.py`, `scripts/workflow.py`):**
+- **Adoption.** A plain `gen` with no `--run-id` adopts the single interrupted run whose sources and selection are unchanged. Two candidates are refused; the error names them and asks for `--run-id`.
+- **Cut submission.** A crash between the manifest record and the state update is completed. This only happens when the stored result's digest equals the recorded `output_digest`; otherwise it is refused.
+- **Cut finalize.** VALIDATION, RENDER and PUBLICATION records left by a cut finalize are dropped, and finalize is redone. The event `interrupted_finalize_redone` records it.
+- **Relocation.** A workspace or artifact root that moved is updated in `run.json` and the change is recorded.
+- **Changed settings on resume.**
+  - A profile change that reaches only pending stages is applied.
+  - A change that reaches an accepted stage is refused, with nothing changed; the error points to `--derive-from` or a new run id.
+  - Values with DEFAULT provenance count as not asked.
+- **Changed sources.** The run dir is archived to `.ftd/invalidated-runs/<run_id>--<timestamp>` instead of being deleted.
+- **Event.** Every resume writes a `resumed` event naming the runtime that resumes and the generator that started the run. Records keep the generator that wrote them.
+
+**Qualified:**
+- `tests/test_resume.py`, 11 tests, OK on 3.11 and 3.12:
+  - 3 submission windows × 3 stages, plus a tampered stored result that is refused;
+  - 4 finalize windows;
+  - adoption, an ambiguous adoption refused, a VALIDATED run never adopted, changed sources archived;
+  - settings changes;
+  - 5 real v2.8.0 interruption points from `tests/fixtures/v2_8_0_runs/saas-accounts.zip`, written by the v2.8.0 code itself (`generate.py`) with paths neutralized.
+
+  For every v2.8.0 point: the run is adopted and relocated, only the missing stages are redone, earlier records keep generator 2.8.0, and the final suite equals an uninterrupted run's.
+- **Real host, T9** (`benchmarks/host/results/2026-12-18/t9-resume-from-280.json`, Opus pinned, n=1):
+  - Phase A: the v2.8.0 plugin was stopped after design (153 s wall, 14.1k output tokens, $0.85 host estimate).
+  - Phase B: the v2.9.0 plugin ran a plain `/ftd:gen`. It adopted the same run id; the manifest shows SOURCE_SELECTION, SEMANTIC_EXTRACTION and TEST_DESIGN by 2.8.0 and the rest by 2.9.0, with the `resumed` event. The run reached VALIDATED with 24 TCs, no rejections, in 500 s wall, 55.6k output tokens, $2.50.
+  - Work avoided: the design stage was not repeated (95 s of stage time and its output, as measured in phase A).
+  - Phase B alone was **not** cheaper than the earlier full-generation sessions (T1 414 s/$2.48, T5 445 s/$2.43, T7 371 s/$2.14). n=1 per arm and host variance dominate, so no token saving is claimed.
+
+### S.44 Scale: ~300-spec portfolios (directive context-scale-resume §5/§9; SCALE-C03/C04)
+
+**Scenario.** `benchmarks/scale/speckit_corpus.py` builds a deterministic synthetic portfolio in the Spec Kit layout. Per feature: spec, plan, tasks, data-model, contracts, research, quickstart and checklist. Every feature restarts at FR-001. The portfolio has shared rules, dependencies, duplicates, divergences, revisions, hostile lines, ticked checklists and code. A manifest records each case. `benchmarks/scale/run.py` measures the runtime only: no model, no tokens.
+
+**Found and fixed:**
+1. **Spec Kit identifiers were not recognized.** The `- **FR-001**: ...` form (bold ID) was not a definition, so a Spec Kit portfolio was indexed with **0** authority identifiers, and identifier coverage was not enforced. Emphasis around the ID is now markup.
+2. **Repeated numbering would have stopped the run.** With (1) fixed, `index_authority` refused any identifier defined in two authority files.
+   - An identifier defined in several sources is now source-qualified (`001-checkout/FR-001`), with `local_identifier` holding the printed text.
+   - An identifier defined once is unchanged, so earlier suites stay compatible.
+   - Design refuses a bare repeated identifier in `source_identifier`, claim identifiers and related identifiers, and lists the qualified forms.
+3. **One reader for the whole portfolio.** The reading plan gave one reader all 301 specs.
+   - `agent_plan` now cuts a selector above `MAX_READER_LINES` (6000, a conservative default with `--max-reader-lines` to override) into balanced shard units.
+   - Shards use the existing `shard` label and per-file accounting of `reading-submit`. No new mechanism, and never one reader per file.
+4. **Start time.** Each discovered path was resolved three times, and `assign_roles` resolved every selector twice. Now each path is resolved once and the per-selector results are reused. The 300-spec start (under the profiler) went from 58 s to 26 s. The per-snapshot fsync is kept on purpose, because it is what makes resume safe.
+
+**Measured** (`benchmarks/scale/results/2026-12-18.json`, Python 3.12, Windows, runtime only):
+
+| features | files | in scope | distinct reads | identifiers expected / indexed / qualified | start | reading units (shards) / agents / waves | work order |
+|---|---|---|---|---|---|---|---|
+| 10 | 102 | 82 | 63 | 77 / 77 / 57 | 1.7 s | 8 (0) / 2 / 4 | 52 KB |
+| 60 | 502 | 382 | 269 | 354 / 354 / 334 | 6.2 s | 8 (0) / 4 / 2 | 194 KB |
+| 300 | 2422 | 1822 | 1197 | 1710 / 1710 / 1690 | 22.0 s | 9 (2) / 4 / 3 | 835 KB |
+
+Nothing was missing and nothing unexpected at any size. Identical content is read once: 1822 files in scope give 1197 distinct reads.
+
+**Not qualified, a real limit:**
+- Design is CENTRAL by design: one agent reconciles every obligation.
+- At 300 specs the design work order is 835 KB, of which 693 KB is the authority index with excerpts. That is one agent's context for 1710 obligations.
+- No real-host design was run at this size. Its cost would be large, and a single session would most likely not finish it.
+- **Recommendation for large portfolios:** generate per functional area (one run per group of features, with the shared rules selected as authority in each run). Use `--derive-from` and the ADR flow for changes, not one run over the whole portfolio.
+- Partitioned design inside a single run, with central reconciliation of cross-area rules, is a design change left for after v2.9.0, not done here.
+
+**Qualified:**
+- `tests/test_scale.py`, 9 tests: bold IDs, qualification and qualifiers, the ambiguity message, shards (balanced, none duplicated, oversized file kept whole), and a 24-feature end-to-end start whose index equals the manifest.
+- Identifier-sensitive suites (263 tests) OK on 3.11.

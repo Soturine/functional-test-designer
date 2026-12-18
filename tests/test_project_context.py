@@ -218,6 +218,40 @@ class ObservationTests(unittest.TestCase):
         pc.contribute(self.path, {**result, "statement": "Runner green, assertions not verified.",
                                   "result": {"status": "INCONCLUSIVE", "verification_level": "RUNNER_ONLY"}})
 
+    def test_only_a_functional_failure_attempt_can_end_a_verified_fail(self) -> None:
+        result = {**self.observation, "kind": "RESULT", "statement": "Verified failure on the oracle step."}
+        fail = {"status": "FAIL", "verification_level": "ASSERTION_VERIFIED"}
+        for attempts, message in ((["timedOut"], "timeout"),            # a timeout is not a functional failure
+                                  (["failed", "timedOut"], "timeout"),
+                                  (["skipped"], "skipped"),             # a run that did not happen
+                                  (["interrupted"], "interrupted"),
+                                  (["error"], "infrastructure_error"),  # infrastructure, not the product
+                                  ([None], "unreadable"), ([""], "unreadable"), (["crashed"], "unreadable"),
+                                  ([{"status": "failed"}], "unreadable"),
+                                  (["failed", None, "failed"], "unreadable")):  # every attempt must be readable
+            with self.subTest(attempts=attempts), self.assertRaisesRegex(pc.ContextError, message):
+                pc.contribute(self.path, {**result, "result": {**fail, "attempt_statuses": attempts}})
+        for status, attempts in (("PASS", [None, "passed"]), ("PASS", ["unknown", "passed"])):
+            with self.subTest(attempts=attempts), self.assertRaisesRegex(pc.ContextError, "unreadable"):
+                pc.contribute(self.path, {**result, "result": {**fail, "status": status, "attempt_statuses": attempts}})
+        with self.assertRaisesRegex(pc.ContextError, "unreadable"):  # a non-verdict trace must be readable too
+            pc.contribute(self.path, {**result, "result": {"status": "INCONCLUSIVE", "verification_level": "RUNNER_ONLY",
+                                                           "attempt_statuses": [None]}})
+        self.assertFalse((self.path.parent / "observations").exists())
+
+        # accepted: the FTE vocabulary, a flaky run that passed on retry, and non-verdicts kept as what they are
+        for row in ({**fail, "attempt_statuses": ["FAILED"]},
+                    {**fail, "status": "PASS", "attempt_statuses": ["timedOut", "passed"]},
+                    {"status": "ERROR", "verification_level": "RUNNER_ONLY", "attempt_statuses": ["timedOut"]},
+                    {"status": "SKIPPED", "verification_level": "RUNNER_ONLY", "attempt_statuses": ["skipped"]},
+                    {"status": "BLOCKED", "verification_level": "NONE"}):
+            with self.subTest(row=row):
+                record = json.loads(pc.contribute(self.path, {**result, "result": row}).read_text(encoding="utf-8"))
+                self.assertFalse(record["result_standing"]["independently_verified_by_ftd"])
+        record = json.loads(pc.contribute(self.path, {**result, "result": {**fail, "attempt_statuses": ["failed"]}})
+                            .read_text(encoding="utf-8"))
+        self.assertEqual("FUNCTIONAL_FAILURE", record["result_standing"]["final_attempt"])
+
     def test_the_handoff_contract_is_unchanged(self) -> None:
         package = handoff.build_handoff(self.run.run_dir)
         self.assertEqual("ftd-execution-handoff/1", package["schema"])

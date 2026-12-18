@@ -32,8 +32,10 @@ requirement, rule or oracle.
 
 A RESULT carries `result.status` and `result.verification_level`. A PASS or FAIL must be
 ASSERTION_VERIFIED and must show the attempts that produced it (`attempt_statuses`, in the
-runner's own words; a PASS cannot end in a failed attempt, nor a FAIL in a passed one). Anything
-weaker is INCONCLUSIVE on the executor's side, never a result here. Even then the level is the executor's declaration: FTD did not watch the execution,
+runner's own words). Every attempt must be readable, a PASS must end in a passed attempt and a
+FAIL in a functional failure: a timeout, a skipped or interrupted run or an infrastructure error
+is not a FAIL. Anything weaker is INCONCLUSIVE, ERROR, BLOCKED, SKIPPED or ABORTED on the
+executor's side, never a verdict here. Even then the level is the executor's declaration: FTD did not watch the execution,
 so the record says what FTD checked and that the execution itself was not observed.
 
     python scripts/project_context.py build --run <run> [--adr <adr-id>] [--project <id>] [--output <dir>]
@@ -83,7 +85,15 @@ RESULT_STATUSES = ("PASS", "FAIL", "BLOCKED", "ERROR", "INCONCLUSIVE", "ABORTED"
                    "NOT_RUN")
 VERIFICATION_LEVELS = ("ASSERTION_VERIFIED", "RUNNER_ONLY", "CLAIM_ONLY", "NONE", "UNVERIFIED")
 VERDICTS = ("PASS", "FAIL")
-PASSED_ATTEMPT = {"pass", "passed"}
+# What one runner attempt ended in, in the runner's own words (Playwright's, as FTE sends them, or the
+# observation vocabulary). Anything else, including null, is UNKNOWN and is never evidence of a verdict.
+ATTEMPT_OUTCOMES = {"passed": "PASSED", "pass": "PASSED",
+                    "failed": "FUNCTIONAL_FAILURE", "fail": "FUNCTIONAL_FAILURE",
+                    "timedout": "TIMEOUT", "timeout": "TIMEOUT",
+                    "skipped": "SKIPPED", "skip": "SKIPPED",
+                    "interrupted": "INTERRUPTED", "aborted": "INTERRUPTED",
+                    "error": "INFRASTRUCTURE_ERROR", "blocked": "INFRASTRUCTURE_ERROR"}
+VERDICT_ATTEMPT = {"PASS": "PASSED", "FAIL": "FUNCTIONAL_FAILURE"}
 URL_CREDENTIALS = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@", re.I)
 SECRET = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*\S{6,}"
                     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b")
@@ -318,7 +328,10 @@ def contribute(context_path: Path, observation: dict[str, Any]) -> Path:
         record["result_standing"] = {
             "declared_by": observation["observed_by"],
             "checked_by_ftd": ["status and verification level vocabulary",
-                               "a PASS or FAIL is ASSERTION_VERIFIED with an attempt trace consistent with it"],
+                               "a PASS ends in a passed attempt and a FAIL in a functional failure, both ASSERTION_VERIFIED, every "
+                               "attempt readable"],
+            "final_attempt": attempt_outcomes((observation["result"].get("attempt_statuses") or [None])[-1:])[0],
+            "independently_verified_by_ftd": False,
             "not_observed_by_ftd": "the execution itself: the verification level is the executor's declaration"}
     digest = stable_digest(record)
     path = Path(context_path).parent / "observations" / f"{Path(context_path).stem}--{digest[:16]}.json"
@@ -358,10 +371,28 @@ def _result_problems(observation: dict[str, Any]) -> list[str]:
         if not isinstance(attempts, list) or not attempts:
             problems.append(f"a {status} needs result.attempt_statuses, the attempts that produced it: a "
                             "verification level alone does not show an execution")
-        elif (str(attempts[-1]).strip().lower() in PASSED_ATTEMPT) != (status == "PASS"):
-            # attempts keep the runner's own words (`passed`, `failed`, `timedOut`): only a contradiction is refused
-            problems.append(f"a {status} cannot end in a {attempts[-1]!r} attempt")
+        else:
+            outcomes = attempt_outcomes(attempts)
+            if "UNKNOWN" in outcomes:
+                problems.append(f"result.attempt_statuses holds an unreadable attempt ({attempts!r}); every attempt "
+                                f"must be one of {sorted(ATTEMPT_OUTCOMES)}")
+            elif outcomes[-1] != VERDICT_ATTEMPT[status]:
+                problems.append(f"a {status} cannot end in a {attempts[-1]!r} attempt ({outcomes[-1].lower()}): "
+                                + ("a timeout, a skipped or interrupted run or an infrastructure error is not a "
+                                   "functional failure; report it as ERROR, BLOCKED, SKIPPED, ABORTED or INCONCLUSIVE"
+                                   if status == "FAIL" else "only an attempt that passed can end a PASS"))
+    elif result.get("attempt_statuses") not in (None, []):
+        attempts = result["attempt_statuses"]
+        if not isinstance(attempts, list) or "UNKNOWN" in attempt_outcomes(attempts):
+            problems.append(f"result.attempt_statuses holds an unreadable attempt ({attempts!r}); every attempt "
+                            f"must be one of {sorted(ATTEMPT_OUTCOMES)}")
     return problems
+
+
+def attempt_outcomes(attempts: list[Any]) -> list[str]:
+    """Classify each runner attempt; a missing, empty or unknown value is UNKNOWN, never a failure."""
+    return [ATTEMPT_OUTCOMES.get(a.strip().lower(), "UNKNOWN") if isinstance(a, str) else "UNKNOWN"
+            for a in attempts]
 
 
 def main(argv: list[str] | None = None) -> int:

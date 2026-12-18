@@ -10,7 +10,8 @@ limits into a bounded, explained plan; the host runs it and reports what actuall
 (`submit --executed-by/--agents`).
 
 Per stage:
-- reading: one reader per declared selector (the existing reader assignments), in waves;
+- reading: one reader per declared selector (the existing reader assignments), in waves; a
+  selector above MAX_READER_LINES snapshot lines becomes several shard units, never one reader per file;
 - design and expansion: CENTRAL. One agent reconciles every authority and dimension, because
   splitting would let independent agents write conflicting official decisions;
 - procedures: PARALLEL proposals, one unit per Scenario Family batch of the work order. Each
@@ -27,7 +28,7 @@ applied is listed with its reason. A local model that does not fit makes the pla
 is no silent cloud fallback.
 
     python scripts/agent_plan.py --run <run> [--host-max-agents N] [--max-agents N]
-        [--allowance normal|limited] [--min-items-per-agent N] [--area-model FAMILY=MODEL] [--local-model-params-b 7 --local-bits 4]
+        [--allowance normal|limited] [--min-items-per-agent N] [--max-reader-lines N] [--area-model FAMILY=MODEL] [--local-model-params-b 7 --local-bits 4]
 """
 from __future__ import annotations
 
@@ -54,6 +55,11 @@ UNKNOWN_HOST_LIMIT = 4      # host did not declare its limit: stay conservative
 # 1.3x the wall time and 2x the host-reported usage, because each worker reloaded the context. One
 # observation, so this is a conservative default, not a fitted constant; override per run.
 MIN_ITEMS_PER_AGENT = 25
+# A reader holds every file of its unit in context. A selector above this many snapshot lines is
+# cut into shards (same selector_id, a `shard` label; `reading-reconcile` joins them), so a
+# 300-spec portfolio is not one reader's context. A conservative default, not a measured
+# limit: override with --max-reader-lines for the host's real context.
+MAX_READER_LINES = 6000
 LIMITED_ALLOWANCE = 1       # limited usage allowance: sequential work loses least on interruption
 ALLOWANCES = ("normal", "limited")
 
@@ -103,11 +109,37 @@ def concurrency(units: int, *, host_max_agents: int | None, max_agents: int | No
     return max(value, 0), bounds
 
 
-def _units(order: dict[str, Any]) -> list[dict[str, Any]]:
+def _shards(files: list[dict[str, Any]], max_lines: int) -> list[list[dict[str, Any]]]:
+    """Consecutive groups of at most `max_lines` snapshot lines (a file larger than that stays whole),
+    evened out so the last shard is not a remnant."""
+    total = sum(int(f.get("line_count") or 1) for f in files)
+    if total <= max_lines:
+        return [files]
+    count = math.ceil(total / max_lines)
+    target = total / count
+    groups: list[list[dict[str, Any]]] = [[]]
+    lines = 0
+    for item in files:
+        if groups[-1] and lines >= target and len(groups) < count:
+            groups.append([])
+            lines = 0
+        groups[-1].append(item)
+        lines += int(item.get("line_count") or 1)
+    return groups
+
+
+def _units(order: dict[str, Any], max_reader_lines: int = MAX_READER_LINES) -> list[dict[str, Any]]:
     stage = order["next_stage"]
     if stage == "reading":
-        return [{"unit": a["selector_id"], "area": a["selector_path"], "items": [f["path"] for f in a["files_pending"]]}
-                for a in order.get("reader_assignments", []) if a.get("files_pending")]
+        units = []
+        for a in order.get("reader_assignments", []):
+            groups = _shards(a.get("files_pending") or [], max_reader_lines) if a.get("files_pending") else []
+            for number, group in enumerate(groups, 1):
+                shard = {"shard": f"{number}/{len(groups)}"} if len(groups) > 1 else {}
+                units.append({"unit": a["selector_id"] + (f"#{number}" if shard else ""), "area": a["selector_path"],
+                              "selector_id": a["selector_id"], **shard, "items": [f["path"] for f in group],
+                              "lines": sum(int(f.get("line_count") or 1) for f in group)})
+        return units
     if stage == "procedures":
         return [{"unit": batch["family"], "area": batch["family"], "items": list(batch["tests"])}
                 for batch in order.get("batches", [])]
@@ -115,13 +147,14 @@ def _units(order: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int | None = None,
-         allowance: str = "normal", min_items_per_agent: int = MIN_ITEMS_PER_AGENT, area_models: dict[str, str] | None = None,
+         allowance: str = "normal", min_items_per_agent: int = MIN_ITEMS_PER_AGENT,
+         max_reader_lines: int = MAX_READER_LINES, area_models: dict[str, str] | None = None,
          local_model: dict[str, Any] | None = None, resources: dict[str, Any] | None = None) -> dict[str, Any]:
     run_dir = Path(run_dir).resolve()
     if allowance not in ALLOWANCES:
         raise ValueError(f"allowance must be one of {ALLOWANCES}")
     for name, value in (("host_max_agents", host_max_agents), ("max_agents", max_agents),
-                        ("min_items_per_agent", min_items_per_agent)):
+                        ("min_items_per_agent", min_items_per_agent), ("max_reader_lines", max_reader_lines)):
         if value is not None and int(value) < 1:
             raise ValueError(f"{name} must be a positive integer")
     order = read_json(run_dir / "work-order.json")
@@ -135,7 +168,7 @@ def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int |
                  if not isinstance(model, str) or not execution_policy._MODEL.match(model))
     if bad:
         raise ValueError(f"area model for {', '.join(bad)}: a model name (letters, digits, . _ : / @ + -)")
-    units = _units(order)
+    units = _units(order, max_reader_lines)
     slots_info = None
     if local_model:
         snapshot = resources if resources is not None else host_resources.observe(run_dir)
@@ -164,7 +197,8 @@ def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int |
         "schema": SCHEMA, "run_id": run_dir.name, "stage": stage, "mode": mode, "agents": agents,
         "bounds": bounds, "units": assignments, "waves": max((a["wave"] for a in assignments), default=0),
         "allowance": allowance,
-        "reconciliation": ("each reader returns its catalog; `reading-reconcile` accepts them centrally"
+        "reconciliation": ("each reader returns its catalog (a shard unit submits with its selector_id and `shard` "
+                           "label); `reading-reconcile` accepts them centrally"
                            if stage == "reading" else
                            "workers preflight their batch with `submit --check --batch <family>`; one central agent "
                            "merges the batch files (`submit --file a --file b ...`) and submits the stage whole"
@@ -198,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allowance", choices=ALLOWANCES, default="normal")
     parser.add_argument("--min-items-per-agent", type=int, default=MIN_ITEMS_PER_AGENT,
                         help="workload per extra agent (Test Cases or files); lower it when workers are cheap")
+    parser.add_argument("--max-reader-lines", type=int, default=MAX_READER_LINES,
+                        help="cut a reading selector into shards above this many snapshot lines")
     parser.add_argument("--area-model", action="append", default=[], metavar="AREA=MODEL",
                         help="requested model for one area (a Scenario Family, or a reading selector); repeatable")
     parser.add_argument("--local-model-params-b", type=float, help="plan for a local model of this size (billions)")
@@ -208,7 +244,8 @@ def main(argv: list[str] | None = None) -> int:
         local = ({"params_b": args.local_model_params_b, "bits": args.local_bits, "context": args.local_context}
                  if args.local_model_params_b else None)
         result = plan(args.run, host_max_agents=args.host_max_agents, max_agents=args.max_agents,
-                      allowance=args.allowance, min_items_per_agent=args.min_items_per_agent, area_models=_pairs(args.area_model), local_model=local)
+                      allowance=args.allowance, min_items_per_agent=args.min_items_per_agent,
+                      max_reader_lines=args.max_reader_lines, area_models=_pairs(args.area_model), local_model=local)
     except (OSError, ValueError, KeyError) as error:
         print(f"agent_plan: {error}", file=sys.stderr)
         return 1
