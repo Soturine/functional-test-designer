@@ -1,4 +1,6 @@
-# HANDOFF — PR #8 post-v2.8 hardening (updated in session 3, 2026-12-18)
+# HANDOFF — PR #8 post-v2.8 hardening (updated at the session 3 transfer, 2026-12-18)
+
+> **The evolution is not complete.** The v2.9.0 release candidate (`4252592`) was qualified but **not approved** by the owner: it is a preserved checkpoint and evidence, not a declaration of completion. Current status, reconciliation of A–R, T01–T13, PM-01–40, DGF-01–14 and controls, blockers and the next step: **ledger [S.9](post-v2.8-maintenance-publication-hardening.md#s9-session-3-after-the-release-candidate--owner-response-work-done-reconciliation-transfer-2026-12-18)**. No merge, tag or final release without the owner's final approval.
 
 This file states where the work stands and how to continue on another machine. Session 1 ran on the first machine; session 2 continued on a second one (ledger S.6–S.7). It does not replace the sources of truth:
 
@@ -18,8 +20,9 @@ It lives in `docs/history/` because the repository root is reserved for entry-po
 | Last commit fully qualified locally on 3.11 **and** green in CI | `9c71382`/`e083f59` (812 OK, 6/6 packs on 3.11; CI pass) and `362ea15` on 3.11 (817 OK, 6/6), whose CI Windows run failed (fixed in `2a5d39e`, see S.6) |
 | Latest implementation commit, qualified | `e86b026` (PM-01): 825 OK and 6/6 packs on 3.11 (Windows 10); CI pass on Ubuntu and Windows (3.12) |
 | Session 3 qualification | `ad62179` (front T slice 1): full suite on 3.11 = 851 run, 1 error (a test stub missing the new `step_text` keyword, fixed in `2623820`); packs 6/6 PASS. Later commits: targeted modules only (firewall, Azure modules, handoff, profiles, docs), all OK |
-| Release candidate | `4252592` (v2.9.0, untagged): 875 OK on 3.11.18 and on 3.12.6, packs 6/6 on both, CI pass (Ubuntu, Windows). Awaiting the owner's approval |
-| HEAD | the commit that updates this file (documentation only) |
+| Release candidate (last fully qualified checkpoint) | `4252592` (v2.9.0, untagged): 875 OK on 3.11.18 and on 3.12.6, packs 6/6 on both, CI pass (Ubuntu, Windows). **Not approved** by the owner; kept as a checkpoint |
+| After the RC | `7ce5ef3` · `81e3144` · `a4b679f` · `c20dbcf` · `5cd3f5b` · `8686d2d` · `3689c87` · `4e078b4`: targeted modules only, all OK (ledger S.9). Full matrix NOT_RUN since the RC. CI was in progress for `c20dbcf`…`3689c87` at transfer; `4e078b4` not yet checked |
+| HEAD | the commit that updates this file (documentation only), on top of `4e078b4` |
 
 Session 2 commits (oldest first): `7084a89` addendum rev. 1 · `e6a1c00` addendum rev. 2 · `362ea15` PM-29 structure-aware comparison and UNVERIFIABLE never rewrites · `03abf3d` PM-29 in three-way · `2a5d39e` HTML canonical form independent of the CPython patch · `e86b026` PM-01 adoption compares before it writes · then the ledger S.7 audit and this update.
 
@@ -75,6 +78,20 @@ All local runs were on Windows 11 with isolated uv venvs, run from isolated copi
 Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-host FTD generation, Q/R usage measurement, human runner walkthroughs.
 
 ## 4. Next exact point of implementation
+
+**At the transfer (authoritative):** ledger S.9 "Next concrete step": check CI; finish the front T modes (end-to-end OUT_OF_SCOPE test, docs); T12 optional panel; Q/R dedup and strategy reuse; then full matrix on 3.11 and 3.12 and a refreshed RC for the owner. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+
+**Resume on another machine:**
+
+```sh
+git clone https://github.com/Soturine/functional-test-designer.git && cd functional-test-designer
+git switch docs/post-v2.8-maintenance-publication-hardening && git pull --ff-only
+git log --oneline -12   # HEAD should match the remote SHA in the PR #8 description
+# rebuild the venvs as in section 6, then targeted check of the last slice:
+cd tests && python -X utf8 -m unittest test_profiles test_expansion test_render test_regression_firewall test_instructions
+```
+
+Then read this file, ledger S.9, and continue with its next step.
 
 Session 3 status: the v2.9.0 release candidate is qualified (section 1). Nothing is tagged, released or merged. After the owner approves: (1) set the CHANGELOG date and the README/README.pt-BR "Published version" and `--branch v2.9.0` lines; (2) merge PR #8 into `develop`, then follow the repository's usual develop→main flow; (3) tag `v2.9.0` on the merged commit and publish the GitHub release from `docs/v2.9.0/release-notes.md`. Open items that need a real host, a live organization or owner decisions: the Q/R measured baseline, PM-30 provider semantics, T04/T07/T10, DGF-04 licensing, an opt-in single primary placement, and a 3.11 CI job.
 

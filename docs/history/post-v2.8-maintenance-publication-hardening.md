@@ -906,11 +906,70 @@ Controls T01–T13 (addendum rev. 2 §6), status after slice 1, the selection sl
 | T03 discriminative dedup | PARTIAL | An undeclared merge stays refused even when consolidating, and only declared same-action or shared-setup groups pass. False-grouping rates are not measured (T10). |
 | T04 variant matrix | NOT_RUN | No parameterized or per-channel variant projection was built; the Azure writer has no parameters (S.7). |
 | T05 isolation and result | PASS (contract) · runner NOT_RUN | One check per distinct step; `continue_after_failure` and a failure note are mandatory; reports, the handoff and the Azure section show the checks judged separately. Whether a given runner records a result per step is the publisher's opt-in warning (`--publish-consolidated`). |
-| T06 risk focus | PASS (local) | `--execution-selection` writes a separate handoff and inventories every excluded case with its reason; the full handoff and suite are unchanged (`ExecutionSelectionTests`). The `risk-focused` design scope stays refused (not implemented), so no report claims reduced design coverage. |
+| T06 risk focus | PASS (local) · design scope PARTIAL | `--execution-selection` writes a separate handoff and inventories every excluded case with its reason (`ExecutionSelectionTests`). `4e078b4` adds the `risk-focused` design scope: only expansion candidates may be OUT_OF_SCOPE, listed in `scope_exclusions` and a declared-scope banner; no end-to-end test yet (S.9). |
 | T07 runner and aliases | NOT_RUN | Needs a reviewer unfamiliar with the suite. |
 | T08 projections | PASS (local + fake provider) | JSON, Markdown, HTML, handoff, Azure package and fake-provider publication carry the same checks (`test_profiles` end to end). FTE consumption is not exercised. |
 | T09 maintenance | PARTIAL | An ADR update keeps checks only for still-exercised claims (`AdrCarriesConsolidationTests`), and the stale plan is rejected (PM-03 seal). Recomputing only the dependencies affected by a profile change is not implemented: a different profile is a new run. |
 | T10 quality and economy | NOT_RUN | Needs paired real-host runs (directive §5 / section Q). |
 | T11 robustness | PARTIAL | The checks are generic (no example- or count-based rule; no pack names in runtime code). Multi-language and adversarial corpora have not been run. |
-| T12 UX and configuration | PARTIAL | CLI, instructions and natural language (agent-normalized) are equivalent and headless; no optional panel. |
+| T12 UX and configuration | PARTIAL | CLI, instructions and natural language (agent-normalized) are equivalent and headless; `hybrid` and `risk-focused` presets exist (`4e078b4`); optional panel NOT_IMPLEMENTED (S.9). |
 | T13 FTE and human readability | PARTIAL | Bindings and oracles are unchanged per claim, and the handoff adds `checks` only for consolidated cases. No unfamiliar evaluator was run. |
+
+### S.9 Session 3 after the release candidate — owner response, work done, reconciliation, transfer (2026-12-18)
+
+**Owner response to the RC (`4252592`):** not approved. The RC is kept as a qualified checkpoint and as evidence, **not** as completion of the directive, REV2 or PR #8. No merge, tag or final release until the applicable evolution is complete and the owner gives final approval. The evolution is **not complete**.
+
+**Commits after the RC (all pushed; targeted tests only, on 3.11.18):**
+
+| Commit | Item | Targeted evidence | Status |
+| --- | --- | --- | --- |
+| `7ce5ef3` | Interrupted v2.8.0 publication: `recover` and `verify` accept an unsealed plan only when the receipts journal holds an event for that exact plan file digest (`LEGACY_JOURNALED`). `written_fields` recomputes what the v2.8 writer actually sent, so recovery adopts instead of reporting CONFLICT. `apply` still requires a seal. No remote write is repeated. | Azure modules 138 OK; discrimination run (without `written_fields` → CONFLICT) | PASS (fake provider) · live NOT_RUN |
+| `81e3144` | PM-24: `.log` is text; UTF-16/32 decoded by BOM; NUL bytes without a BOM fail with a reason instead of being read as Latin-1 | 121 OK (decoding, sources, firewall) | PASS (local) |
+| `a4b679f` | `stage_packet.py`: the next model stage's input as one bounded packet (work order, catalog texts, reconciliation, only that stage's contract section) | 6 OK. Measured 9–25k chars per stage on the 6 packs vs 117k for SKILL.md plus all references (structural size, **not host tokens**) | PARTIAL (no real-host token measurement) |
+| `c20dbcf` | `local_runner.py`: provider-neutral runner over an OpenAI-compatible endpoint (loopback only by default; validate, feed errors back, record the endpoint-reported model and usage) | 6 OK against a fake local HTTP server | PASS (transport) · **real local inference BLOCKED** |
+| `5cd3f5b` | `host_resources.py`: read-only RAM/GPU/disk diagnostic and an admission estimate per model size and quantization (basis ESTIMATE) | 8 OK; real run on this machine: RTX 3050 4 GB, 31 GB RAM (3 GB free at the time) → 3B q4 FITS_GPU, 7B+ DOES_NOT_FIT at that moment | PASS (estimate) · not a measured model fit |
+| `8686d2d` | `preflight.py`: mechanical preflight of a source selection before reading (files, bytes, formats, overlaps, duplicate content, cache candidates, unsupported, ESTIMATE of text tokens) | 3 OK | PASS (local); duplicate content is reported, not yet deduplicated in reading |
+| `3689c87` | PM-32/T07: opt-in runner setup step (`--setup-step`) shows preconditions and test data in the runner, where Description is hidden | 158 OK (Azure, profiles, firewall) | PARTIAL (no runner or human check) |
+| `4e078b4` | Front T: `hybrid` (BALANCED + MIXED) and `risk-focused` (design_scope RISK_FOCUSED) presets; only expansion candidates may be `OUT_OF_SCOPE`, with a ≥5-word reason, listed in `scope_exclusions` and in a declared-scope banner (catalog, HTML) | 140 OK (profiles, expansion, render, firewall, instructions); one intermediate run failed on stale "refused" assertions, then fixed | PARTIAL: no end-to-end OUT_OF_SCOPE run test, no docs, no pt/en guide text |
+
+No full matrix was run after the RC (CANCELLED by the transfer; planned at the next integration boundary). CI on `c20dbcf`…`3689c87` was in progress at transfer time; check it on resume.
+
+**Reconciliation (economical; statuses: IMPLEMENTED = local/fake-provider qualified; PARTIAL; NOT_IMPLEMENTED; NOT_QUALIFIED = no real host/runner/human evidence; CONSOLIDATED; BLOCKED; PRE_EXISTING).** Sections A–R keep their acceptance criteria above; this is the status view.
+
+| Area | Status | Note |
+| --- | --- | --- |
+| P0 safety (A–N publication integrity: seal, digest approval, receipts, recovery, lock, snapshot, offline guard) | IMPLEMENTED · live NOT_QUALIFIED | Fake provider only; live Azure BLOCKED (needs a disposable organization and authorization) |
+| Digest approval compatibility with v2.8.0 runs | IMPLEMENTED | `7ce5ef3`: recover/verify accept a journaled unsealed plan; apply needs a re-prepare |
+| O/P provider independence | PARTIAL | Stage models and attribution (DGF-07/10), local runner transport, resource admission estimate |
+| O/P effective local inference (Gemma, Qwen, Llama; Ollama, llama.cpp, LM Studio, vLLM) | **BLOCKED** | No runtime installed; installing one or downloading models is a global install that needs the owner's authorization. Configuration ≠ inference: nothing was run on a real model |
+| O/P adaptive model and hardware selection | PARTIAL | Admission estimate only; no automatic model choice, no measured fit |
+| Q context/token economy | PARTIAL | Stage packets (structural reduction measured), preflight, reading cache reuse (PRE_EXISTING). Telemetry ≠ optimization: host token savings are NOT_QUALIFIED (real-host baseline BLOCKED) |
+| R large portfolios, strategy reuse, resume | PARTIAL | Preflight and packets; strategy reuse across runs and duplicate-content dedup NOT_IMPLEMENTED |
+| T01 · T05 · T06 · T08 | IMPLEMENTED (local) | See HANDOFF table |
+| T02 · T03 · T09 · T11 · T13 | PARTIAL | Need varied/real corpora or reviewers |
+| T04 variant matrix | NOT_IMPLEMENTED | |
+| T06 risk-focused design scope | PARTIAL (`4e078b4`) | |
+| T07 runner and aliases · T13 human readability | BLOCKED | Need a reviewer unfamiliar with the suite; setup step is in place |
+| T10 quality and economy | BLOCKED | Paired real-host runs |
+| T12 optional panel | NOT_IMPLEMENTED | Next step (offline single HTML from `profiles.py`) |
+| Resolvable aliases (T07) | PARTIAL | UPPER_SNAKE fixtures must be described in test_data (PRE_EXISTING rule) and shown by the setup step; no alias resolver |
+| FTE compatibility | PARTIAL | Handoff carries per-claim `checks`; no FTE consumption run |
+| PM-01 · PM-03 · PM-06 · PM-11 · PM-24 · PM-29 · PM-34 · PM-39/40 | IMPLEMENTED (fake provider/local) | Ledger S.2 rows |
+| PM-02 | CONSOLIDATED into PM-01/PM-39 | |
+| PM-05 | CONSOLIDATED into PM-29/PM-03 | |
+| PM-07 · PM-19 | PRE_EXISTING | `--rebase-unmanaged` + PM-06; v2.8 root isolation |
+| PM-04 · PM-12 · PM-17 · PM-28 · PM-32 | PARTIAL | PM-04 shared mapper + `written_fields`; PM-12 see its S.2 row; PM-17 `submit --check`; PM-28 stage packet; PM-32 setup step |
+| PM-08 · PM-09 · PM-10 | NOT_IMPLEMENTED · BLOCKED for qualification | Need a live organization |
+| PM-13 | NOT_QUALIFIED | Not audited this session |
+| PM-14 · 15 · 16 · 18 · 20 · 21 · 22 · 23 · 26 · 27 · 33 · 35 · 36 · 37 · 38 | NOT_IMPLEMENTED | Ledger rows keep their acceptance criteria |
+| PM-30 | BLOCKED | Provider semantics need a live organization |
+| DGF-07 · DGF-10 | IMPLEMENTED (local) | Stage models, attribution |
+| DGF-03 · DGF-06 · DGF-13 | PARTIAL | DGF-03 front T modes; DGF-06 packets; DGF-13 see its S.2 row |
+| DGF-01 · DGF-05 · DGF-08 · DGF-09 | NOT_IMPLEMENTED | |
+| DGF-04 | Owner decision | Licensing |
+| DGF-14 | BLOCKED | Real host |
+| Controls EFF / LOCAL / SCALE / DGF-C | LOCAL-C08 offline guard IMPLEMENTED; the rest NOT_RUN or BLOCKED with their section | No synthetic test is counted as real qualification |
+
+**Next concrete step:** (1) check CI for `c20dbcf`…`4e078b4`; (2) finish the front T modes: an end-to-end test where a RISK_FOCUSED run declares an OUT_OF_SCOPE candidate (index, catalog and HTML banner) and one where a FULL run is refused for it; docs in `references/`, entrypoints and CHANGELOG; (3) T12 optional panel (`scripts/panel.py`, offline single HTML generated from `profiles.py`, with a drift test); (4) Q/R: dedup duplicate content in reading, strategy reuse; (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes now outdated) for the owner.
+
+**Pending decisions:** owner — authorize installing a local runtime and downloading a model (unblocks real local inference), a disposable Azure DevOps organization, DGF-04 licensing, a 3.11 CI job, the single primary placement, final approval. Human — an unfamiliar reviewer for T07/T13. Technical — the S.4 writer escaping contract.
