@@ -896,3 +896,21 @@ The owner's instruction of session 2 overrides the S.7 direction (views over an 
 | (S.8 qualification) Full 3.11 matrix on `2ef6420`: 862 OK, packs 6/6 PASS | QUALIFIED | local Windows 10 |
 | `--execution-selection full\|critical\|smoke\|impacted` on the handoff (`scripts/execution_selection.py`): separate file, every excluded case inventoried with a reason, explicit rules only (agent priority, ADR history, agent declaration with rationale) | IMPLEMENTED | `tests/test_handoff.py` (`ExecutionSelectionTests`, ADR impacted) |
 | Azure publication of an execution selection | NOT_IMPLEMENTED | the publisher keeps `--selection delta\|effective`; a selected subset is not a publication target yet |
+
+Controls T01–T13 (addendum rev. 2 §6), status after slice 1, the selection slice and the ADR carry-over. Local synthetic evidence only; no real host, runner or human reviewer.
+
+| Control | Status | Evidence or reason |
+| --- | --- | --- |
+| T01 default and compatibility | PASS (local) | Regression firewall unchanged for every pack; the profile layers explicit > file > preset > default with per-axis provenance (`test_profiles`). |
+| T02 complete profiles | PARTIAL | `legacy`/`standard`/`atomic` keep the atomic contract; `balanced`/`manual-compact` keep one oracle and witness per claim by construction (each check has its own claim, failure domain, expected result and step; expansion `covered_by` per check). Not shown: an independent obligation enumeration across varied corpora (needs real-host runs, T10). |
+| T03 discriminative dedup | PARTIAL | An undeclared merge stays refused even when consolidating, and only declared same-action or shared-setup groups pass. False-grouping rates are not measured (T10). |
+| T04 variant matrix | NOT_RUN | No parameterized or per-channel variant projection was built; the Azure writer has no parameters (S.7). |
+| T05 isolation and result | PASS (contract) · runner NOT_RUN | One check per distinct step; `continue_after_failure` and a failure note are mandatory; reports, the handoff and the Azure section show the checks judged separately. Whether a given runner records a result per step is the publisher's opt-in warning (`--publish-consolidated`). |
+| T06 risk focus | PASS (local) | `--execution-selection` writes a separate handoff and inventories every excluded case with its reason; the full handoff and suite are unchanged (`ExecutionSelectionTests`). The `risk-focused` design scope stays refused (not implemented), so no report claims reduced design coverage. |
+| T07 runner and aliases | NOT_RUN | Needs a reviewer unfamiliar with the suite. |
+| T08 projections | PASS (local + fake provider) | JSON, Markdown, HTML, handoff, Azure package and fake-provider publication carry the same checks (`test_profiles` end to end). FTE consumption is not exercised. |
+| T09 maintenance | PARTIAL | An ADR update keeps checks only for still-exercised claims (`AdrCarriesConsolidationTests`), and the stale plan is rejected (PM-03 seal). Recomputing only the dependencies affected by a profile change is not implemented: a different profile is a new run. |
+| T10 quality and economy | NOT_RUN | Needs paired real-host runs (directive §5 / section Q). |
+| T11 robustness | PARTIAL | The checks are generic (no example- or count-based rule; no pack names in runtime code). Multi-language and adversarial corpora have not been run. |
+| T12 UX and configuration | PARTIAL | CLI, instructions and natural language (agent-normalized) are equivalent and headless; no optional panel. |
+| T13 FTE and human readability | PARTIAL | Bindings and oracles are unchanged per claim, and the handoff adds `checks` only for consolidated cases. No unfamiliar evaluator was run. |
