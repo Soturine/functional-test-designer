@@ -42,6 +42,15 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
    `retired_predecessors`; the executor decides how to restore that state instead of running a
    retired case.
 
+## Optional project context
+
+`scripts/project_context.py` can project a validated run, or a finalized ADR round, into `ftd-project-context/1`. It works offline, makes no model call and is not required by this handoff, whose contract is unchanged. Each entry has an id, an authority level, source locators, the sources it depends on and a digest. The authority levels are CONFIRMED, INFERENCE, HYPOTHESIS, APPROVED_DECISION and OPEN.
+
+- `check --workspace` marks STALE only the entries whose sources changed.
+- `slice --for fte` gives an executor the oracles, fixtures, dependencies, open Questions and decisions in a compact form, with its size next to the size of the sources it stands for.
+- `contribute` records an executor observation (`ftd-execution-observation/1`). It must be bound to a case's export key and definition digest, and it is written once. It never edits a requirement, rule or oracle; a DISCREPANCY goes to review.
+- Text that looks like an instruction to an agent is flagged, never followed or deleted.
+
 ## Shape
 
 | Field | Content |

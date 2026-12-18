@@ -1631,3 +1631,103 @@ Python 3.11: 69 OK together with `test_repair`, `test_pipeline`, the offline gua
 | LOCAL-C04 and LOCAL-C12 | Synthetic mechanics QUALIFIED | Measured peaks against estimates need a local runtime (BLOCKED) |
 
 **Next concrete step:** the Project Context Layer directive. Version it, audit the existing mechanisms, then build the minimal increment (S.35).
+
+### S.35 Project Context Layer: audit, alternatives and increment 1
+
+Directive versioned at [directive-project-context-layer.md](directive-project-context-layer.md).
+
+**Audit of what exists (directive §2):**
+
+| Mechanism | What it already holds | Gap for a shared context |
+| --- | --- | --- |
+| `design` stage `domain_model` | Actors, entities, states, operations, invariants, permissions, integrations, events, dependencies, observables, failure surfaces | Flat strings with no per-item provenance. Reused only inside the run (ADR, chaos); never by the FTE or a later run. |
+| Canonical suite (`index`, `cases`, `questions`) | Requirements, coverage points, cases with oracle, `test_basis`, fixtures in `test_data`, Questions, Findings, all with ids and locators | Spread over several files; no authority level; no per-entry validity |
+| ADR effective suite | Decisions with status and provenance, case states and history, superseded obligations | Same |
+| `sources.json`, source catalog, reading cache | Digest, role and size of every source; catalog reuse by digest (Q/R) | Already the right invalidation key; reused here, not duplicated |
+| `strategy.py` | Reading-level projection: selectors, digests, where identifiers are defined | Stays the reading guide; the context projects semantic records instead |
+| `stage_packet.py` | Bounded input for the next model stage | Stays the stage input; the context is optional and cross-run |
+| Handoff `ftd-execution-handoff/1` | Executable view per case | Unchanged; the context is a separate, optional file |
+| Checkpoints, resume, ADR impact | Digest-bound stages, `--patch`, round lineage | Unchanged |
+
+Conclusion: no new memory and no second semantic pass are needed. What the directive asks to preserve is already produced by analyses that run anyway. Increment 1 is a mechanical projection with the missing properties.
+
+**Alternatives (directive §4):**
+
+| Alternative | Decision | Reason |
+| --- | --- | --- |
+| Structured JSON projection | **Chosen** | Covers identity, authority, provenance, versions and validity with no dependency. It is deterministic, diffable and readable by the FTE without installing FTD. It builds in 18–48 ms on the six packs. |
+| SQLite and text indexes (stdlib `sqlite3`) | Deferred | Useful once a context has tens of thousands of entries. The packs have 49–69 entries, and the synthetic 360-item portfolio is far below any lookup-latency problem. The JSON contract can be loaded into SQLite later without changing it. |
+| Hybrid retrieval, semantic RAG, local embeddings | Rejected for the core; possible as a later experiment | They need an embedding model (a provider or local runtime) and break provider neutrality. Retrieval cannot replace the full obligation coverage check (§8). No measurement shows a need. |
+| Knowledge graph or GraphRAG | Not built | The relationships already exist as ids (requirement → claim → coverage point → case, decision → case, dependency). A graph is a view of this JSON, not a new store. GraphRAG adds model calls to build it, which the directive tells us to avoid without demonstrated benefit. |
+| Incremental cache | Reused | Validity is the existing source-digest key. `check` gives selective invalidation without a rebuild. |
+| Context packages per responsibility | Implemented as slices | `design`, `procedures`, `fte` and `adr`, each limited to one area's cases if asked. |
+
+**Increment 1, `scripts/project_context.py`:**
+- `build` adds zero model calls and rereads no source.
+- Entries cover requirements, claims, coverage points, domain items, oracles, fixtures, dependencies, open Questions, Findings, ADR decisions and reading conflicts.
+- Authority levels:
+  - CONFIRMED: authority-stated, with locators;
+  - INFERENCE: the agent's domain model, characterization oracles, fixtures;
+  - HYPOTHESIS: exploratory oracles;
+  - APPROVED_DECISION;
+  - OPEN: Questions, Findings, conflicts, and a fixture name described two ways.
+- The project key is a digest of an explicit label or the workspace folder name; no path is stored.
+- `check` marks STALE exactly the entries whose sources changed or vanished. Domain items depend on all authority sources.
+- `slice` is compact by default, leaves stale entries out and lists them, and reports its size next to the source bytes it stands for.
+- `contribute` stores FTE observations apart, write-once by content digest. It checks the project, the context version and the case's export key and definition digest, and refuses credential-like text. A DISCREPANCY requires review; nothing is edited.
+- Instruction-like text (en/pt/es patterns) is flagged on the entry, never deleted (that would tamper with authority) and never followed.
+- Raw source text is not copied, only accepted statements.
+
+Modes (§6): only **off** (the default; nothing reads the context) and **light** (this projection) exist. **Adaptive** is the agent deciding from the slice's size report. **Deep**, meaning agent-authored provenance for domain items during the design pass, needs a design-contract change and is on the roadmap. The modes are independent of generation and execution profiles.
+
+**Measurements (deterministic, Python 3.11, six synthetic packs):**
+
+| Pack | Entries | Build | Full context | Compact slice design / procedures / fte / adr | One-case procedures slice | Source bytes behind it |
+| --- | --- | --- | --- | --- | --- | --- |
+| aerospace-inspection | 61 | 35 ms | 26.7k ch | 4.7k / 9.1k / 3.5k / 6.2k | 3.2k | 684 |
+| api-refunds | 53 | 23 ms | 22.9k | 4.1k / 7.5k / 3.1k / 5.2k | 3.2k | 1,737 |
+| erp-sales-orders | 51 | 23 ms | 20.8k | 3.4k / 7.0k / 2.9k / 4.5k | 2.8k | 662 |
+| iot-line-monitoring | 49 | 18 ms | 20.2k | 3.8k / 6.7k / 2.2k / 4.3k | 3.3k | 602 |
+| logistics-storage | 61 | 48 ms | 26.2k | 4.1k / 9.1k / 3.8k / 6.6k | 2.5k | 1,007 |
+| saas-accounts | 69 | 24 ms | 29.1k | 4.9k / 9.8k / 4.1k / 6.8k | 3.5k | 825 |
+
+**Negative finding, recorded as such:**
+- On these small packs, every slice is **larger** than the sources it stands for: 2.2k–9.8k characters against 0.6k–1.7k bytes.
+- Compact slices cut the full form by about 65%, but they do not reverse this.
+- For a small project, rereading the sources is cheaper than sending the context. The context therefore stays off by default and is never forced on small projects.
+
+Its expected value lies elsewhere:
+- **the FTE**, which has no sources and needs the oracles, fixtures and dependencies;
+- **later runs and ADR rounds**, through the STALE check and reuse: after ADR round 1, more than half of the entries keep their digest;
+- **large or verbose sources**, where a slice is far smaller than the text.
+
+None of this is measured on a real host yet. That comparison is the real-host trial plan (S.36), not an assumption.
+
+**Qualification:** `tests/test_project_context.py`, 10 tests, OK on Python 3.11.
+
+| Covers | What it checks |
+| --- | --- |
+| Identity and versioning | Unique ids; CONFIRMED entries always have locators inside the source set; deterministic digest |
+| Authority mapping | Acceptance → CONFIRMED, exploratory → HYPOTHESIS, domain → INFERENCE, Questions OPEN |
+| Hostile context source | A hostile instruction in a TECHNICAL_CONTEXT source is never copied; no absolute path is stored |
+| Partial modification | Changing one implementation file stales exactly its dependents (finding included, no requirement); deleting the authority file stales every requirement and domain item; slices leave stale entries out |
+| Slices | Restricted kinds; the one-case slice is limited to that case's requirements; compact is under half of the full form |
+| Hostile normative source | Instruction-like text inside a requirement is kept and flagged, with no false flags elsewhere |
+| Observations | Recorded apart; the context bytes are unchanged; idempotent; foreign-project, other-version, unbound-case, unknown-kind and credential observations refused |
+| Handoff | `ftd-execution-handoff/1` unchanged |
+| ADR round | Same project; decisions as APPROVED_DECISION; new case present; changed case digest; most entries reused |
+
+Guards (offline, docs, firewall) OK.
+
+**Reconciliation with O/P/Q/R/T:**
+- Q.3/R.3 "read once, reuse verified evidence": the context reuses the source-digest key and adds semantic records.
+- O/P: slices are what a delegated agent receives instead of everything, and the agent plan (S.34) bounds how many agents receive them.
+- T: independent of the profiles.
+- FTE contract: separate, optional, and with no install dependency in either direction.
+
+**Roadmap:**
+1. Agent-authored provenance for domain items during the design pass (deep mode).
+2. An opt-in prior-context slice in a new run's work order, once real-host trials show a gain.
+3. SQLite only if entries reach a size where JSON lookup is measurably slow.
+
+**Next concrete step:** real-host controlled trials (owner authorization of 2026-12-18) with synthetic packs (S.36).
