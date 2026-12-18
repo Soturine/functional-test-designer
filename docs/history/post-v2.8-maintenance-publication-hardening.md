@@ -1365,3 +1365,19 @@ Python 3.11: 267 OK across procedures, handoff, execution selection, Azure, ADR,
 2. DGF-01/05/08/09 review.
 3. A refreshed blockers list for the owner (S.9 update).
 4. A full matrix on the final HEAD before the RC refresh.
+
+### S.26 DGF-01 environment check; DGF-05 footprint measurement; DGF-08/09 status
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| DGF-01: install isolation and interpreter transparency | IMPLEMENTED (local) · PARTIAL overall | `scripts/doctor.py [--project <dir>]` is read-only (`changes_made: 0`). It reports the interpreter actually running (path, version, implementation, prefix) and flags: Python older than 3.11 (ERROR), a `WindowsApps` interpreter (Store alias, WARNING), packages not isolated (WARNING), a missing required package (ERROR), and spaces or non-ASCII characters in the path (INFO). It prints suggested venv commands for Windows PowerShell and Unix and never runs them. Both READMEs add an isolated Windows PowerShell install (`py -3.11 -m venv`, then doctor). `test_doctor` (5 tests): the real interpreter; Store alias, global interpreter and missing package flagged; old interpreter; wrappers missing, differing or matching in a project path with spaces and non-ASCII, with the project unchanged; exit codes. Fresh-machine installs (clean Windows and Unix, missing interpreter, uninstall) are NOT_RUN: they need a clean host. |
+| DGF-05: footprint and wrapper upgrades | PARTIAL (measured, not changed) | Tracked tree at `9369f4c`: 229 files, 5,436 KiB; `git archive` tar.gz 2.9 MB. By folder: `docs` 47.2% (screenshots/GIF), `scripts` 21.9%, `tests` 18.6%, `benchmarks` 3.3%, `examples` 3.0%, root files 2.3%, `references` 1.8%, `entrypoints` 0.9%, `schemas` 0.8%, wrappers under 0.1%. The runtime set (scripts, references, entrypoints, schemas, SKILL.md, wrappers, license, attribution, requirements, VERSION) is about 1.45 MiB, roughly 27%. `doctor.py --project` detects missing or outdated wrappers after an upgrade. A runtime-only release archive or plugin package is an owner decision on the distribution channel: NOT_IMPLEMENTED. |
+| DGF-08: per-area model/agent assignment | BLOCKED | The runtime records and carries host-neutral per-stage model requests (DGF-07, S.4). A delegated-versus-central comparison needs paired real-host runs (same blocker as T10/EFF). |
+| DGF-09: native plugin / ADK | NOT_IMPLEMENTED (owner decision) | Native packaging changes the distribution and namespace. `tests/test_docs.py` also forbids new root files, so a plugin manifest needs an agreed layout. The portable skill and wrappers remain the supported path. |
+
+Python 3.11: `test_doctor` and `test_docs` 19 OK.
+
+**Next concrete step:**
+1. Record the `e5da307` full matrix.
+2. Update the owner-facing blockers and decisions list (S.9 successor) and the PR description.
+3. Run the final full matrix on HEAD, then refresh the RC documents for the owner's approval (no tag, merge or release).

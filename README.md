@@ -30,6 +30,16 @@ python -m pip install -r .claude/skills/functional-test-designer/requirements.tx
 
 Start a new session: the skill is listed as `functional-test-designer`, and `/ftd-gen`, `/ftd-check` and the other commands appear in the command list. Plain requests such as “generate the test cases for this PRD” also select it. To update, run `git -C .claude/skills/functional-test-designer pull` (or clone the new tag) and copy the command files again.
 
+On Windows PowerShell, keep FTD's packages out of the global interpreter. Use the `py` launcher, not the Microsoft Store alias:
+
+~~~powershell
+py -3.11 -m venv .venv-ftd
+.\.venv-ftd\Scripts\python -m pip install -r .claude\skills\functional-test-designer\requirements.txt
+.\.venv-ftd\Scripts\python .claude\skills\functional-test-designer\scripts\doctor.py --project .
+~~~
+
+`scripts/doctor.py` is read-only. It reports the interpreter that actually runs, its version, whether packages are isolated, a Store alias, missing packages, path quirks, and whether the project's `/ftd-*` wrappers are missing or outdated. It never installs or copies anything.
+
 ## Quick start
 
 1. Copy [`docs/instructions.md`](docs/instructions.md) into your project and edit the sources.
