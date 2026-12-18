@@ -372,6 +372,11 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         still = [c for c in exception.get("claim_ids", []) if any(k["claim_id"] == c for k in kept)]
         if len(still) > 1:
             case["atomicity_exception"] = {**copy.deepcopy(exception), "claim_ids": still}
+    consolidation, consolidation_note = carried_consolidation(previous, kept, procedure["steps"], record)
+    if consolidation:
+        case["consolidation"] = consolidation
+    if consolidation_note:
+        notes["consolidation"] = consolidation_note
     for field in ("e2e_stage_map", "expansion_checklist_item"):
         if (previous or {}).get(field):
             case[field] = copy.deepcopy(previous[field])
@@ -385,6 +390,35 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
     if procedure.get("single_step_reason"):
         case["single_step_reason"] = procedure["single_step_reason"]
     return case, notes
+
+
+def carried_consolidation(previous: dict[str, Any] | None, kept: list[dict[str, Any]], steps: list[dict[str, Any]],
+                          record: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
+    """Front T: a consolidated case keeps its per-check judgment through an update only for the
+    claims the revalidated claim mapping still exercises, each on the step that mapping names. A
+    check revalidated on a step takes that step's expected result (the model wrote it this
+    round); a check whose step did not change keeps its own. Fewer than two checks on distinct
+    steps no longer make a consolidated case, and the consolidation is withdrawn, never kept stale."""
+    previous_consolidation = (previous or {}).get("consolidation")
+    if not previous_consolidation:
+        return None, None
+    mapped = {item["claim_id"]: item["step_refs"] for item in kept if item.get("step_refs")}
+    revalidated = {r["claim"] for r in record if r["result"] == "REVALIDATED"}
+    checks = []
+    for check in previous_consolidation["checks"]:
+        refs = mapped.get(check["claim_id"])
+        if not refs:
+            continue
+        expected = check["expected"]
+        if check["claim_id"] in revalidated and 0 < refs[0] <= len(steps):
+            expected = steps[refs[0] - 1].get("expected_result") or expected
+        checks.append({**copy.deepcopy(check), "step_refs": list(refs), "expected": expected})
+    distinct = len({tuple(c["step_refs"]) for c in checks}) == len(checks)
+    if len(checks) < 2 or not distinct:
+        return None, ("WITHDRAWN: fewer than two claims remain on distinct steps"
+                      if len(checks) < 2 else "WITHDRAWN: two remaining claims share a step")
+    return {**copy.deepcopy(previous_consolidation), "checks": checks}, \
+        ("KEPT" if len(checks) == len(previous_consolidation["checks"]) else "NARROWED")
 
 
 def retrace(previous: dict[str, Any], entry: dict[str, Any], analysis: dict[str, Any], base: dict[str, Any]

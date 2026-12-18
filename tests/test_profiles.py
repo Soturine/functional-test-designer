@@ -189,5 +189,45 @@ class ConsolidatedMaterializationTests(unittest.TestCase):
             run.submit("design")
 
 
+class AdrCarriesConsolidationTests(unittest.TestCase):
+    """An ADR update keeps the per-check judgment only where the revalidated claim mapping holds."""
+
+    def previous(self, claims=("C1", "C2", "C3")) -> dict:
+        checks = [{"claim": f"claim {c}", "claim_id": c, "failure_domain": f"domain {c}", "expected": f"old {c}",
+                   "step_refs": [n]} for n, c in enumerate(claims, 1)]
+        return {"consolidation": {"kind": "SAME_ACTION_OBSERVATIONS", "rationale": "one action shows several results",
+                                  "failure_note": "each observation is judged on its own step",
+                                  "continue_after_failure": True, "checks": checks}}
+
+    steps = [{"action": "a", "expected_result": f"new {n}"} for n in (1, 2, 3)]
+
+    def carried(self, previous, kept, record=()):
+        import adr_cases
+        return adr_cases.carried_consolidation(previous, kept, self.steps, list(record))
+
+    def test_unchanged_mapping_keeps_every_check(self) -> None:
+        kept = [{"claim_id": c, "step_refs": [n]} for n, c in enumerate(("C1", "C2", "C3"), 1)]
+        consolidation, note = self.carried(self.previous(), kept)
+        self.assertEqual("KEPT", note)
+        self.assertEqual(self.previous()["consolidation"], consolidation)
+
+    def test_a_claim_no_longer_exercised_narrows_and_a_revalidated_one_takes_the_new_oracle(self) -> None:
+        kept = [{"claim_id": "C1", "step_refs": [1]}, {"claim_id": "C3", "step_refs": [2]}]
+        consolidation, note = self.carried(self.previous(), kept, [{"claim": "C3", "result": "REVALIDATED", "step": 2}])
+        self.assertEqual("NARROWED", note)
+        self.assertEqual([("C1", [1], "old C1"), ("C3", [2], "new 2")],
+                         [(c["claim_id"], c["step_refs"], c["expected"]) for c in consolidation["checks"]])
+
+    def test_fewer_than_two_checks_or_a_shared_step_withdraws_it(self) -> None:
+        self.assertEqual((None, "WITHDRAWN: fewer than two claims remain on distinct steps"),
+                         self.carried(self.previous(("C1", "C2")), [{"claim_id": "C1", "step_refs": [1]}]))
+        shared = [{"claim_id": "C1", "step_refs": [1]}, {"claim_id": "C2", "step_refs": [1]}]
+        self.assertEqual((None, "WITHDRAWN: two remaining claims share a step"),
+                         self.carried(self.previous(("C1", "C2")), shared))
+
+    def test_a_case_without_consolidation_gets_none(self) -> None:
+        self.assertEqual((None, None), self.carried({}, [{"claim_id": "C1", "step_refs": [1]}]))
+
+
 if __name__ == "__main__":
     unittest.main()
