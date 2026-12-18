@@ -1316,3 +1316,29 @@ Python 3.11: 286 OK across procedures, challenge, organization, regression firew
 **Remaining PM-38 gap:** a real runner and a person judging variants (NOT_RUN, BLOCKED: no live Azure).
 
 **Next concrete step:** T09 (profile-change recomputation of affected dependencies only), then T04 (Azure/FTE projection of variant matrices). Full matrix at the end of this batch (since `5b8e5ab`: S.18–S.23).
+
+### S.24 T09 derived runs: a profile change redoes only what it affects
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| T09: maintenance after a profile change (affected stages only, IDs, history and source run preserved, stale reuse refused) | IMPLEMENTED (local) for profile changes · PARTIAL overall | `profiles.first_affected_stage` is declared once in the profile owner: granularity reaches design, design_scope reaches expansion, modality reaches procedures, and the MIXED hybrid rule under consolidation reaches design. `start_run(derive_from=...)`, `pipeline.py start --derive-from` and `workflow.py gen --derive-from` accept only a VALIDATED source with a verified manifest, an identical selection fingerprint (sources, roles, selectors, request and locale) and a different profile. `carry_derived_stages` resubmits the source payloads for the reused stages through `submit_stage`, so the gates run again and nothing is trusted blindly. The same payloads give the same ids. A refusal stops the reuse and is reported as `carry_stopped`. Reading results are reused through the existing catalog cache, and the carry also runs after `reading-reconcile` when reading was needed. `run.json` records `derived_from`: source run, canonical digest, source profile, changed axes, first affected stage and reused stages. The source run's files are byte-identical afterwards. |
+
+`test_derived_runs` (7 tests):
+- the axis-to-stage map, including the hybrid rule;
+- a modality change reuses design and expansion with the same test ids and leaves procedures to the agent;
+- the lineage is recorded and the source is unchanged;
+- a granularity change reuses nothing;
+- a refused reused stage stops the carry;
+- the same profile, a different locale and a non-VALIDATED source are refused.
+
+Python 3.11: 159 OK across derived runs, workflow, instructions, profiles, current run, ingestion, repair and docs.
+
+**Not covered by this slice:**
+- A *rule* or *fixture* change (the other T09 triggers): an authority change is an ADR round (existing incremental path) or a new run. A fixture-only change inside procedures is `submit --patch` (EFF-C04).
+- Recomputing *within* a stage (only the affected cases of design) is not implemented: the granularity is a stage.
+- Human order and execution results live outside FTD (Azure/FTE). A derived run is a new suite version, so republishing it goes through the normal sealed plan and three-way diff.
+
+**Next concrete step:**
+1. Record the `e5da307` full matrix (running).
+2. T04: Azure/FTE projection of variant matrices.
+3. Then DGF-01/05/08/09 and the S.9 blockers review.

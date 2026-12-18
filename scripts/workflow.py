@@ -172,6 +172,7 @@ def _formats(request: dict[str, Any]) -> list[str] | None:
 def generate(
     *, input_file: str | Path | None = None, normalized: dict[str, Any] | None = None,
     explicit: dict[str, Any] | None = None, workspace: Path | None = None, run_id: str | None = None,
+    derive_from: str | None = None,
 ) -> dict[str, Any]:
     """/ftd-gen from the instructions file (instructions.md/.txt). Without `normalized`, return the normalization
     order for the host model. With it, validate, merge precedence (explicit > file >
@@ -200,7 +201,7 @@ def generate(
         request_text=document["text"], transcriptions=normalized.get("transcriptions"),
         formats=effective["formats"], diagnostics=effective["diagnostics"], source_order=order or None,
         reading=effective["reading"], normalized_request=record, profile=effective["profile"],
-        stage_models=effective.get("stage_models"),
+        stage_models=effective.get("stage_models"), derive_from=derive_from,
     )
     return {**result, "normalized_request": str(Path(result["run_dir"]) / "normalized-request.json"),
             "provenance": effective["provenance"]}
@@ -281,6 +282,7 @@ def dispatch(intent: str, **request: Any) -> Any:
                           "stage_models": request.get("stage_models"),
                           **{f"reading_{k}": v for k, v in (request.get("reading") or {}).items()}},
                 workspace=request.get("workspace"), run_id=request.get("run_id"),
+                derive_from=request.get("derive_from"),
             )
         missing = [key for key in ("workspace", "artifact_root", "run_id") if key not in request]
         if missing or not (request.get("sources") or request.get("selectors")):
@@ -295,7 +297,7 @@ def dispatch(intent: str, **request: Any) -> Any:
             diagnostics=bool(request.get("diagnostics", request.get("diagnostic", False))),
             source_order=request.get("source_order"), clarifications=request.get("clarifications"),
             reading=request.get("reading"), profile=_direct_profile(request),
-            stage_models=request.get("stage_models"),
+            stage_models=request.get("stage_models"), derive_from=request.get("derive_from"),
         )
     if intent == "ftd-clarify":
         questions = request.get("questions")
@@ -462,6 +464,9 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--modality", help="MANUAL | ASSISTED | AUTOMATED | MIXED (who will run the suite)")
     gen.add_argument("--design-scope", help="FULL (default) | RISK_FOCUSED (expansion candidates may be left out, "
                                             "each with a reason, listed in the reports)")
+    gen.add_argument("--derive-from", metavar="RUN_ID",
+                     help="T09: a validated run of the same sources with another profile; its stages before the "
+                          "first one the profile change affects are reused (validated again)")
     gen.add_argument("--stage-model", action="append", default=[], metavar="STAGE=MODEL",
                      help="request a model for design, expansion or procedures (repeatable; 'inherit' = main model)")
     gen.add_argument("--reading-strategy", choices=instructions.STRATEGIES)
@@ -509,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
                           "reading_strategy": args.reading_strategy,
                           "reading_worker_model": args.reading_worker_model,
                           "reading_concurrency": args.reading_concurrency},
-                workspace=args.workspace, run_id=args.run_id,
+                workspace=args.workspace, run_id=args.run_id, derive_from=args.derive_from,
             )
         elif args.command == "chaos":
             result = chaos(

@@ -128,6 +128,26 @@ def is_default(profile: dict[str, Any] | None) -> bool:
     return not profile or all(profile.get(axis, DEFAULT[axis]) == DEFAULT[axis] for axis in AXES)
 
 
+# T09: the first model stage each axis changes, so a run derived with another profile redoes only that
+# stage and the ones after it. Granularity shapes the designed cases, design scope the expansion
+# dispositions, modality the procedures (data and steps for that executor).
+MODEL_STAGE_ORDER = ("design", "expansion", "procedures")
+AXIS_FIRST_STAGE = {"granularity": "design", "design_scope": "expansion", "modality": "procedures"}
+
+
+def first_affected_stage(previous: dict[str, Any] | None, current: dict[str, Any] | None) -> tuple[str | None, list[str]]:
+    """The earliest model stage a profile change invalidates, and the axes that changed. The hybrid
+    rule (MIXED with a consolidating granularity) asks design for checks that stand alone, so moving
+    into or out of MIXED there reaches design."""
+    before, after = effective(previous), effective(current)
+    changed = [axis for axis in AXES if before[axis] != after[axis]]
+    stages = [AXIS_FIRST_STAGE[axis] for axis in changed]
+    if "modality" in changed and consolidates(after) and "MIXED" in (before["modality"], after["modality"]):
+        stages.append("design")
+    first = min(stages, key=MODEL_STAGE_ORDER.index) if stages else None
+    return first, changed
+
+
 def consolidates(profile: dict[str, Any] | None) -> bool:
     return bool(profile) and profile.get("granularity") in CONSOLIDATION_KINDS
 

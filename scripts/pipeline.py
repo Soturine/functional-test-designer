@@ -234,6 +234,49 @@ def selection_changes(previous: dict[str, Any], current: dict[str, Any]) -> list
             if before.get(key) is not None and after.get(key) is not None and before[key] != after[key]]
 
 
+def _derivation(run_dir: Path, derive_from: str, fingerprint: dict[str, Any],
+                profile: dict[str, Any]) -> dict[str, Any]:
+    """T09: what a derived run reuses from its source run, refused unless only the profile differs."""
+    source = run_dir.parent / str(derive_from)
+    if str(derive_from) == run_dir.name or not (source / "run.json").is_file():
+        raise IntegrityError(f"derive_from must name another existing run in {run_dir.parent}: {derive_from!r}")
+    if _state(source).get("status") != "VALIDATED":
+        raise IntegrityError(f"derive_from needs a VALIDATED run; {source.name} is {_state(source).get('status')}")
+    verify_manifest(source / "run-manifest.json", require_publication=False)
+    changes = selection_changes(_stored_fingerprint(source), fingerprint)
+    if changes:
+        raise IntegrityError(f"{source.name} differs in {', '.join(changes)}; a derived run changes only the profile "
+                             "(start a new run for other changes)")
+    previous = read_json(source / "run.json").get("profile")
+    first, changed = profiles_stage.first_affected_stage(previous, profile)
+    if first is None:
+        raise IntegrityError(f"{source.name} already has this profile; nothing to derive")
+    order = profiles_stage.MODEL_STAGE_ORDER
+    return {"run_id": source.name, "canonical_digest": file_digest(source / "canonical-suite.json"),
+            "profile": profiles_stage.effective(previous), "changed_axes": changed, "first_affected_stage": first,
+            "reused_stages": list(order[:order.index(first)])}
+
+
+def carry_derived_stages(run_dir: Path) -> dict[str, Any]:
+    """Resubmit the source run's payloads for the stages a derivation reuses, through the same
+    gates. A payload the new profile refuses stops the carry there and is reported, never forced."""
+    run_dir = Path(run_dir).resolve()
+    derivation = read_json(run_dir / "run.json").get("derived_from") or {}
+    source = run_dir.parent / derivation.get("run_id", "")
+    carried, stopped = [], None
+    for stage in derivation.get("reused_stages", []):
+        if _state(run_dir).get("next_stage") != stage:
+            break
+        try:
+            submit_stage(run_dir, stage, read_json(source / "stages" / f"{stage}.payload.json"))
+        except StageError as exc:
+            stopped = {"stage": stage, "errors": list(exc.errors)[:20]}
+            break
+        carried.append(stage)
+    return {"carried_stages": carried, **({"carry_stopped": stopped} if stopped else {}),
+            "next_stage": _state(run_dir).get("next_stage"), "derived_from": derivation.get("run_id")}
+
+
 def _load(run_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     run_dir = Path(run_dir).resolve()
     if not (run_dir / "run.json").is_file():
@@ -255,6 +298,7 @@ def start_run(
     clarifications: list[dict[str, Any]] | None = None, reading: dict[str, Any] | None = None,
     normalized_request: dict[str, Any] | None = None, supersedes: str | None = None,
     profile: dict[str, Any] | None = None, stage_models: dict[str, str] | None = None,
+    derive_from: str | None = None,
 ) -> dict[str, Any]:
     """Lock scope, read sources, index authority and issue the design work order.
 
@@ -274,6 +318,11 @@ def start_run(
 
     `supersedes` names an earlier run in the same artifact root that this run explicitly
     revises. The relation is recorded on this run only; the earlier run is never modified.
+
+    `derive_from` (T09) names a VALIDATED run of the same selection whose profile differs. The new
+    run resubmits that run's payloads for the stages before the first one the profile change
+    affects (each goes through the same gates again) and starts the model work there. The source
+    run is never modified, and the lineage is recorded in run.json (`derived_from`).
     """
     began = now()
     # front T: a partial or preset profile is completed and validated before anything is written
@@ -330,6 +379,7 @@ def start_run(
                 "start a new run id — compatible file catalogs are reused, the frozen run stays evidence")
         shutil.rmtree(run_dir)
         events.append({"event": "invalidated", "reason": changes[0], "reasons": changes})
+    derivation = _derivation(run_dir, derive_from, fingerprint, profile) if derive_from is not None else None
     run_dir.mkdir(parents=True, exist_ok=True)
     # Authority without runtime text (awaiting its native transcription) has no text yet.
     authority_texts = [texts[r["path"]] for r in records if r["role"] == "FUNCTIONAL_AUTHORITY" and r["path"] in texts]
@@ -375,6 +425,7 @@ def start_run(
                     "concurrency": reading_plan["concurrency"]},
         "selection_fingerprint": fingerprint,
         **({"supersedes": supersedes} if supersedes else {}),
+        **({"derived_from": derivation} if derivation else {}),
         # front T: recorded only when it is not the legacy default, so legacy runs stay byte-identical
         **({"profile": dict(profile)} if not profiles_stage.is_default(profile) else {}),
         # DGF-07: the model the user requested per stage, only when one was requested
@@ -406,11 +457,12 @@ def start_run(
     _save_state(run_dir, status="IN_PROGRESS", next_stage=first, events=events,
                 rejections={}, stage_seconds={}, stage_started_at=now())
     order = _work_order(run_dir)
+    carried = carry_derived_stages(run_dir) if derivation and first == "design" else {}
     return {"run_dir": str(run_dir), "resumed": False, "work_order": str(order), **locale_info,
             "authority_identifiers": len(authority_index), "test_assets": len(test_assets),
             "test_asset_warnings": asset_warnings,
             "reading_task_plan": str(run_dir / "reading" / "task-plan.json"), "reading": run["reading"],
-            "reading_states": reading_states, "next_stage": first}
+            "reading_states": reading_states, "next_stage": first, **carried}
 
 
 # --- reading: reader results and reconciliation ------------------------------------------
@@ -529,7 +581,8 @@ def reconcile_reading(run_dir: Path) -> dict[str, Any]:
     result = _reconcile_and_bind(run_dir, artifact_root_of(run_dir))
     _save_state(run_dir, next_stage="design", stage_started_at=now())
     order = _work_order(run_dir)
-    return {"reconciled": True, "next_stage": "design", "work_order": str(order),
+    carried = carry_derived_stages(run_dir) if run.get("derived_from") else {}
+    return {"reconciled": True, "next_stage": carried.get("next_stage", "design"), "work_order": str(order), **carried,
             "states": result["states"], "identifier_conflicts": len(result["identifier_conflicts"]),
             "worker_failures": len(result["worker_failures"])}
 
@@ -2013,6 +2066,8 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--reading-model", help="preferred lightweight worker model, e.g. haiku")
     start.add_argument("--reading-concurrency", type=int, help="bounded concurrent reading tasks")
     start.add_argument("--supersedes", help="an earlier run id this run explicitly revises (never modified)")
+    start.add_argument("--derive-from", help="T09: a VALIDATED run of the same selection with another profile; "
+                                             "reuses its stages before the first one the profile change affects")
     start.add_argument("--stage-model", action="append", default=[], metavar="STAGE=MODEL",
                        help="request a model for a model stage (design, expansion, procedures); repeatable")
     submit = commands.add_parser("submit", help="submit one model stage payload")
@@ -2054,7 +2109,7 @@ def main(argv: list[str] | None = None) -> int:
                 id_pattern=args.id_pattern, formats=args.formats, diagnostics=args.diagnostics,
                 source_order=[group.split(",") for group in args.order],
                 reading={"strategy": args.reading_strategy, "worker_model": args.reading_model,
-                        "concurrency": args.reading_concurrency}, supersedes=args.supersedes,
+                        "concurrency": args.reading_concurrency}, supersedes=args.supersedes, derive_from=args.derive_from,
                 stage_models=execution_policy.parse_pairs(args.stage_model),
             )
         elif args.command == "submit":
