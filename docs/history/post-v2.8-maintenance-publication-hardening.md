@@ -888,4 +888,5 @@ The owner's instruction of session 2 overrides the S.7 direction (views over an 
 | Azure publication of consolidated cases opt-in (`--publish-consolidated`, else `CONSOLIDATED_REQUIRES_OPT_IN`) | IMPLEMENTED (fake provider) | live NOT_RUN: no authorized organization |
 | `risk-focused`, `hybrid` presets; design scopes other than FULL | NOT_IMPLEMENTED (refused with `ProfileError`) | — |
 | ADR path carrying `consolidation` | LIMITATION | an ADR update of a consolidated case is not yet profile-aware |
-| `--execution-selection` view | next slice | — |
+| `--execution-selection full\|critical\|smoke\|impacted` on the handoff (`scripts/execution_selection.py`): separate file, every excluded case inventoried with a reason, explicit rules only (agent priority, ADR history, agent declaration with rationale) | IMPLEMENTED | `tests/test_handoff.py` (`ExecutionSelectionTests`, ADR impacted) |
+| Azure publication of an execution selection | NOT_IMPLEMENTED | the publisher keeps `--selection delta\|effective`; a selected subset is not a publication target yet |

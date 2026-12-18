@@ -45,6 +45,14 @@ Compatibility: fields may be added within `/1`; none is removed, renamed or give
 without a new schema version. `tests/fixtures/handoff/contract-v1.json` pins the consumer view and
 `tests/test_handoff.py` checks it.
 
+## Execution selection (front T)
+
+```text
+python scripts/handoff.py --run <run> [--adr adr-NNN] --execution-selection full|critical|smoke|impacted [--declaration <file>]
+```
+
+It writes `ftd-execution-handoff[-adr-NNN]-<mode>.json` next to the full handoff and never changes the full handoff or the canonical suite. The selected cases are the full handoff's definitions, untouched. `execution_selection` lists every case once, either `included` (with its reason) or `excluded` (with its reason), and names the digest of the full package it came from. The rules are explicit: `full` is every active case; `critical` is the cases whose agent-authored priority is `CRITICAL`; `impacted` is the cases the given finalized ADR round changed; `smoke` is the membership the agent declares. A declaration, `{"execution_selection": "<mode>", "cases": [{"id": "TC-001", "rationale": "..."}]}` with at least five words per rationale, names the `smoke` members or the `impacted` members without an ADR round, or adds cases to `critical`/`impacted`. Retired cases are always excluded. The name differs from the publisher's `--selection` (`delta`/`effective`), which picks the ADR definitions to publish, not executions.
+
 ## Lineage and blocking Questions in Azure (`FTD_METADATA_V1`, additive)
 
 The Azure wire format stays `FTD_METADATA_V1`. Two optional keys are added within V1 and appear only

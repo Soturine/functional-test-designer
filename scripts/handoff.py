@@ -29,6 +29,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import adr  # noqa: E402
+import execution_selection  # noqa: E402
 from common import artifact_root_of, provenance, read_json, stable_digest, write_json  # noqa: E402
 
 HANDOFF_SCHEMA = "ftd-execution-handoff/1"
@@ -110,7 +111,8 @@ def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[st
     }
 
 
-def build_handoff(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
+def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | None = None,
+                  declaration: dict[str, Any] | None = None) -> dict[str, Any]:
     """The handoff of a validated run: the canonical suite, or the effective suite of a finalized
     ADR round. Retired cases are listed (never executed) so their history stays attributable."""
     run_dir = Path(run_dir).resolve()
@@ -139,13 +141,17 @@ def build_handoff(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
         "test_cases": cases,
     }
     package["package_digest"] = stable_digest({k: v for k, v in package.items() if k != "producer"})
+    if selection:
+        return execution_selection.select(package, document, selection, declaration, adr_id)
     return package
 
 
-def write_handoff(run_dir: Path, adr_id: str | None = None) -> Path:
-    package = build_handoff(run_dir, adr_id)
+def write_handoff(run_dir: Path, adr_id: str | None = None, selection: str | None = None,
+                  declaration: dict[str, Any] | None = None) -> Path:
+    package = build_handoff(run_dir, adr_id, selection, declaration)
     folder = artifact_root_of(run_dir) / "output" / "handoff"
-    path = folder / (f"ftd-execution-handoff-{adr_id}.json" if adr_id else "ftd-execution-handoff.json")
+    name = "ftd-execution-handoff" + (f"-{adr_id}" if adr_id else "") + (f"-{selection}" if selection else "")
+    path = folder / f"{name}.json"
     write_json(path, package)
     return path
 
@@ -154,9 +160,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Write the local FTD execution handoff (never contacts any service)")
     parser.add_argument("--run", required=True)
     parser.add_argument("--adr", help="a finalized ADR round of the run; default: the canonical suite")
+    parser.add_argument("--execution-selection", choices=execution_selection.MODES,
+                        help="write only the cases of this execution selection, listing what it leaves out")
+    parser.add_argument("--declaration", help="the agent's membership declaration for --execution-selection")
     args = parser.parse_args(argv)
+    if args.declaration and not args.execution_selection:
+        parser.error("--declaration needs --execution-selection")
     try:
-        path = write_handoff(Path(args.run), args.adr)
+        path = write_handoff(Path(args.run), args.adr, args.execution_selection,
+                             execution_selection.load_declaration(args.declaration))
     except (adr.AdrError, ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))
         return 1

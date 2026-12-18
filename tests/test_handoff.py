@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import adr  # noqa: E402
+import execution_selection  # noqa: E402
 import handoff  # noqa: E402
 import pipeline  # noqa: E402
 import test_adr_maintenance as maintenance  # noqa: E402  (helpers only; its tests are not re-collected)
@@ -96,6 +97,78 @@ class CanonicalHandoffTests(unittest.TestCase):
         self.assertIn("does not exist", out.getvalue())
 
 
+
+class ExecutionSelectionTests(unittest.TestCase):
+    """Front T: an execution selection is a view of the handoff; nothing is dropped silently."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.suite_run = PackRun("saas-accounts")
+        cls.suite_run.finalize()
+        cls.full = handoff.build_handoff(cls.suite_run.run_dir)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.suite_run.close()
+
+    def accounted(self, view: dict) -> None:
+        block = view["execution_selection"]
+        ids = [c["case_id"] for c in self.full["test_cases"]]
+        self.assertEqual(sorted(ids), sorted([i["case_id"] for i in block["included"]] + [e["case_id"] for e in block["excluded"]]))
+        self.assertEqual([i["case_id"] for i in block["included"]], [c["case_id"] for c in view["test_cases"]])
+        self.assertEqual(self.full["package_digest"], block["full_package_digest"])
+        for case in view["test_cases"]:  # the selected definitions are the full handoff's, untouched
+            self.assertEqual(next(c for c in self.full["test_cases"] if c["case_id"] == case["case_id"]), case)
+        assert_contract(self, view)
+
+    def test_critical_selects_the_agent_authored_priority_and_lists_the_rest(self) -> None:
+        view = handoff.build_handoff(self.suite_run.run_dir, selection="critical")
+        self.accounted(view)
+        critical = [c["case_id"] for c in self.full["test_cases"] if c["priority"] == "CRITICAL"]
+        self.assertEqual(critical, [c["case_id"] for c in view["test_cases"]])
+        for item in view["execution_selection"]["excluded"]:
+            self.assertTrue(item["reason"].startswith("PRIORITY_"), item)
+
+    def test_smoke_is_the_declared_membership_with_its_rationale(self) -> None:
+        first = self.full["test_cases"][0]["case_id"]
+        declaration = {"execution_selection": "smoke",
+                       "cases": [{"id": first, "rationale": "the main path proves the build is usable"}]}
+        view = handoff.build_handoff(self.suite_run.run_dir, selection="smoke", declaration=declaration)
+        self.accounted(view)
+        self.assertEqual([{"case_id": first, "reason": "DECLARED", "rationale": "the main path proves the build is usable"}],
+                         view["execution_selection"]["included"])
+
+    def test_full_keeps_every_active_case(self) -> None:
+        view = handoff.build_handoff(self.suite_run.run_dir, selection="full")
+        self.accounted(view)
+        self.assertEqual(len(self.full["test_cases"]), len(view["test_cases"]))
+
+    def test_a_malformed_or_missing_declaration_is_refused(self) -> None:
+        first = self.full["test_cases"][0]["case_id"]
+        bad = {
+            "DECLARATION_REQUIRED": None,
+            "DECLARATION_MODE": {"execution_selection": "critical", "cases": [{"id": first, "rationale": "x " * 6}]},
+            "DECLARATION_UNKNOWN_CASE": {"execution_selection": "smoke", "cases": [{"id": "TC-999", "rationale": "x " * 6}]},
+            "DECLARATION_RATIONALE": {"execution_selection": "smoke", "cases": [{"id": first, "rationale": "main path"}]},
+            "DECLARATION_DUPLICATE": {"execution_selection": "smoke", "cases": [{"id": first, "rationale": "x " * 6}] * 2},
+        }
+        for code, declaration in bad.items():
+            with self.subTest(code), self.assertRaises(execution_selection.SelectionError) as caught:
+                handoff.build_handoff(self.suite_run.run_dir, selection="smoke", declaration=declaration)
+            self.assertEqual(code, caught.exception.code)
+        with self.assertRaises(execution_selection.SelectionError) as caught:
+            handoff.build_handoff(self.suite_run.run_dir, selection="impacted")
+        self.assertEqual("DECLARATION_REQUIRED", caught.exception.code)
+
+    def test_the_cli_writes_a_separate_file_and_keeps_the_full_handoff(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, handoff.main(["--run", str(self.suite_run.run_dir), "--execution-selection", "critical"]))
+        folder = handoff.artifact_root_of(self.suite_run.run_dir.resolve()) / "output" / "handoff"
+        written = json.loads((folder / "ftd-execution-handoff-critical.json").read_text(encoding="utf-8"))
+        self.assertEqual("critical", written["execution_selection"]["mode"])
+        self.assertFalse((folder / "ftd-execution-handoff.json").exists())  # nothing else is written
+
+
 class MaintainedHandoffTests(maintenance.MaintenanceCase):
     create_duplicate = maintenance.ConsolidationTests.create_duplicate
     merge = maintenance.ConsolidationTests.merge
@@ -123,6 +196,11 @@ class MaintainedHandoffTests(maintenance.MaintenanceCase):
         self.assertEqual(survivor["definition_digest"], survivor["lineage"]["maintenance"][-1]["effective_definition_digest"])
         # the same lineage the Azure FTD_METADATA_V1 `maintenance` block declares, in FTE's vocabulary
         self.assertEqual({"change_kind": "ABSORB", "retired_aliases": ["adr:TC-013"]}, survivor["lineage"]["declared"])
+        impacted = handoff.build_handoff(self.run.run_dir, adr_id, selection="impacted")
+        block = impacted["execution_selection"]
+        self.assertIn({"case_id": "TC-004", "reason": "CHANGED_BY_ADR"}, block["included"])
+        self.assertIn({"case_id": "TC-013", "reason": "RETIRED"}, block["excluded"])
+        self.assertTrue(all(e["reason"] in {"RETIRED", "NOT_CHANGED_BY_ADR"} for e in block["excluded"]))
         self.assertEqual({"change_kind": "CONSOLIDATE", "consolidated_into": "canonical:TC-004"}, retired["lineage"]["declared"])
 
 
