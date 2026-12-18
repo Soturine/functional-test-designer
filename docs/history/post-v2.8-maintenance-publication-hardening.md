@@ -1421,3 +1421,19 @@ Python 3.11: 152 OK across all ADR modules, ADR Azure, workflow and docs.
 1. Record the `e5da307` full matrix.
 2. Update the owner-facing status (S.9 successor) and the PR description.
 3. Run the final full matrix on HEAD and refresh the RC.
+
+### S.29 Full matrix on `e5da307`: one regression found and fixed
+
+**Python 3.12.10:** 981 run, **1 failure**, 722 s; packs 6/6 PASS.
+
+The failure was `test_regression_v260.test_every_difference_from_v260_is_an_intended_change`. PM-15 (S.21) added the round metric `effective_unmigrated_points`, and the v2.6.0 non-regression check requires every difference from the frozen baseline to be a named, intended change. The targeted runs of S.21 did not include that module. The metric is additive, like the v2.8.0 `effective_*` totals. It is now listed in `INTENDED` with its reason ("PM-15 effective-suite total"); the fixture was not rewritten, so the companion "every intended change still occurs" test also guards it.
+
+**Python 3.11.18:** the run on `e5da307` was still in progress when this was written. Its result is superseded by the next full matrix on the fixed HEAD.
+
+After the fix, `test_regression_v260` and `test_regression_firewall` give 10 OK on Python 3.11.
+
+**Lesson applied.** A change to ADR round metrics or effective-suite fields now also runs the regression firewall modules in its targeted set.
+
+**Next concrete step:**
+1. Run the full matrix on HEAD (3.12 and 3.11 with packs).
+2. Then update the owner-facing status and the PR description.

@@ -38,6 +38,8 @@ INTENDED = {
     # v2.8.0 DF-10 (additive): whole-suite totals labelled apart from the round's own counts
     rf"^{ROUNDS}/metrics/effective_(active|retired|review|blocked)_cases$": "effective-suite totals",
     rf"^{ROUNDS}/metrics/effective_uncovered_points$": "effective-suite totals",
+    # v2.9.0 PM-15 (additive): coverage points whose witnesses still describe a superseded decision
+    rf"^{ROUNDS}/metrics/effective_unmigrated_points$": "PM-15 effective-suite total",
 }
 
 
