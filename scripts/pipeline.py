@@ -57,7 +57,7 @@ STAGES = (
     "VALIDATION", "RENDER", "PUBLICATION",
 )
 MODEL_STAGES = {"design": "TEST_DESIGN", "expansion": "EXPANSION", "procedures": "PROCEDURES"}
-PUBLIC_FORMATS = {"HTML", "JSON", "MARKDOWN", "DIAGNOSTICS", "OPERATIONAL"}
+PUBLIC_FORMATS = {"HTML", "JSON", "MARKDOWN", "DIAGNOSTICS", "OPERATIONAL", "REGISTER"}
 DEFAULT_FORMATS = ("HTML", "JSON", "MARKDOWN")
 
 
@@ -627,6 +627,7 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         if ref_errors:
             raise StageError(stage, ref_errors)
     except StageError:
+        _write_draft(run_dir, stage, payload)  # EFF-C04: the next attempt may send only repaired items
         if check:
             raise
         rejections = state.get("rejections", {})
@@ -635,7 +636,9 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         raise
     result["evidence_references_checked"] = checked
     if check:
+        _write_draft(run_dir, stage, payload)
         return {"stage": stage, "recorded": False, "valid": True, "warnings": result.get("warnings", [])}
+    draft_path(run_dir, stage).unlink(missing_ok=True)
     stages_dir = run_dir / "stages"
     payload_path, result_path = stages_dir / f"{stage}.payload.json", stages_dir / f"{stage}.result.json"
     write_json(payload_path, payload)
@@ -658,6 +661,77 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     order = _work_order(run_dir)
     return {"stage": stage, "recorded": True, "next_stage": following, "work_order": str(order),
             "warnings": result.get("warnings", [])}
+
+
+# EFF-C04 (targeted repair): a refused or checked payload is kept as a draft outside the run, never
+# as stage state. A patch then carries only the repaired items, merged by identity, and the whole
+# merged payload goes through every gate of the stage again, so nothing is accepted piecemeal.
+ITEM_IDENTITY = ("key", "test", "id")
+
+
+def draft_path(run_dir: Path, stage: str) -> Path:
+    run_dir = Path(run_dir).resolve()
+    return run_dir.parent.parent / "drafts" / run_dir.name / f"{stage}.json"
+
+
+def _write_draft(run_dir: Path, stage: str, payload: dict[str, Any]) -> None:
+    write_json(draft_path(run_dir, stage), payload)
+
+
+def _identity(item: Any) -> str | None:
+    if isinstance(item, dict):
+        for field in ITEM_IDENTITY:
+            if isinstance(item.get(field), str) and item[field].strip():
+                return f"{field}:{item[field].strip()}"
+    return None
+
+
+def patch_payload(draft: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """The draft with the patch applied: an item of a list replaces the draft item with the same
+    identity (its `key`, `test` or `id`) or is appended; `remove: {field: [identity values]}`
+    drops items; a list without identities and any other value replace the draft's."""
+    merged = {key: (list(value) if isinstance(value, list) else value) for key, value in draft.items()}
+    removals = patch.get("remove") or {}
+    if not isinstance(removals, dict):
+        raise ValueError("patch remove must be an object {field: [identity, ...]}")
+    for field, values in removals.items():
+        drop = {str(v) for v in values or []}
+        if field not in merged or not isinstance(merged[field], list):
+            raise ValueError(f"patch removes from {field!r}, which the draft has no list for")
+        found = {i.split(":", 1)[1] for i in map(_identity, merged[field]) if i}
+        if drop - found:
+            raise ValueError(f"patch removes {sorted(drop - found)} from {field!r}, which the draft does not hold")
+        merged[field] = [item for item in merged[field] if (_identity(item) or ":").split(":", 1)[1] not in drop]
+    for field, value in patch.items():
+        if field == "remove":
+            continue
+        current = merged.get(field)
+        if isinstance(value, list) and isinstance(current, list) and value and all(_identity(v) for v in value):
+            position = {_identity(item): n for n, item in enumerate(current) if _identity(item)}
+            for item in value:
+                if _identity(item) in position:
+                    current[position[_identity(item)]] = item
+                else:
+                    current.append(item)
+        else:
+            merged[field] = value
+    return merged
+
+
+def items_named(payload: dict[str, Any], errors: list[str]) -> dict[str, list[str]]:
+    """A repair hint, not a verdict: each payload item whose identity appears in an error, with
+    those errors. The whole stage is still validated again after any patch."""
+    named: dict[str, list[str]] = {}
+    for value in payload.values():
+        for item in value if isinstance(value, list) else []:
+            ident = _identity(item)
+            if not ident:
+                continue
+            word = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(ident.split(':', 1)[1])}(?![A-Za-z0-9_-])")
+            hits = [e for e in errors if word.search(e)]
+            if hits:
+                named[ident.split(":", 1)[1]] = hits
+    return named
 
 
 def merge_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1425,6 +1499,13 @@ def render_outputs(canonical_path: Path, artifact_root: Path, formats: Any = Non
         copy_atomic(report, output / "report.html")
         files.append(output / "report.html")
         rendered.append("HTML")
+    if "REGISTER" in selected:  # PM-36, opt-in: every Question and Finding in one triage file
+        target = output / "register.md"
+        write_text_atomic(target, render.render_register(canonical["index"], canonical["questions"]["questions"]
+                                                         if isinstance(canonical["questions"], dict)
+                                                         else canonical["questions"]))
+        files.append(target)
+        rendered.append("REGISTER")
     if "OPERATIONAL" in selected:
         target = output / "operational-scenarios.md"
         write_text_atomic(target, render.render_expansion_catalog(canonical["index"], canonical["cases"]))
@@ -1905,7 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--request", default="")
     start.add_argument("--transcription", action="append", default=[], help="SOURCE=TEXT_FILE for unreadable sources")
     start.add_argument("--id-pattern")
-    start.add_argument("--formats", help="HTML,JSON,MARKDOWN,DIAGNOSTICS,OPERATIONAL (default HTML,JSON,MARKDOWN)")
+    start.add_argument("--formats", help="HTML,JSON,MARKDOWN,DIAGNOSTICS,OPERATIONAL,REGISTER (default HTML,JSON,MARKDOWN)")
     start.add_argument("--diagnostics", action="store_true")
     start.add_argument("--order", action="append", default=[], help="comma-separated selectors read as one ordered group (repeatable)")
     start.add_argument("--reading-strategy", choices=("MULTI_AGENT_PER_SOURCE", "MULTI_AGENT_BATCHED", "SEQUENTIAL"),
@@ -1920,6 +2001,9 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--stage", required=True, choices=sorted(MODEL_STAGES))
     submit.add_argument("--check", action="store_true",
                         help="preflight: run the same validation and record nothing (exit 1 with every problem)")
+    submit.add_argument("--patch", action="store_true",
+                        help="the files carry only repaired items: merge them into the last refused or checked "
+                             "payload of this stage (by key/test/id; remove: {field: [ids]}) and validate it whole")
     submit.add_argument("--file", required=True, type=Path, action="append",
                         help="stage payload; repeat to merge batch files (e.g. one per Scenario Family)")
     submit.add_argument("--executed-by", metavar="MODEL", help="the model that actually ran this stage (recorded)")
@@ -1957,7 +2041,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "submit":
             if (args.agents, args.input_tokens, args.output_tokens) != (None, None, None) and not args.executed_by:
                 parser.error("--agents and token counts need --executed-by")
-            result = submit_stage(args.run, args.stage, merge_payloads([read_json(path) for path in args.file]),
+            payload = merge_payloads([read_json(path) for path in args.file])
+            if args.patch:
+                draft = draft_path(args.run, args.stage)
+                if not draft.is_file():
+                    parser.error(f"--patch needs an earlier refused or checked payload of {args.stage} ({draft})")
+                payload = patch_payload(read_json(draft), payload)
+            result = submit_stage(args.run, args.stage, payload,
                                   check=args.check,
                                   execution={"model": args.executed_by, "agents": args.agents,
                                              "input_tokens": args.input_tokens, "output_tokens": args.output_tokens}
@@ -1980,6 +2070,11 @@ def main(argv: list[str] | None = None) -> int:
             result = {"verified": True}
     except (StageError, IntegrityError, ValueError, OSError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
+        if isinstance(exc, StageError) and args.command == "submit" and draft_path(args.run, args.stage).is_file():
+            hint = items_named(read_json(draft_path(args.run, args.stage)), exc.errors)
+            print(json.dumps({"draft": str(draft_path(args.run, args.stage)), "items_named_in_errors": hint,
+                              "repair": "resubmit only the repaired items with --patch"}, ensure_ascii=False,
+                             indent=2), file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0

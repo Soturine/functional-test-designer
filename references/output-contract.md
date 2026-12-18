@@ -12,6 +12,7 @@ v2.3 publishes schema `2.2` with additive optional fields. Schema `1.2` suites r
 |   |-- test-cases-md/TC-XXX.md (Mermaid flow last, identical to the HTML flow)
 |   |-- organization.json      groups, memberships and order (references, never case copies)
 |   |-- execution-plan.md      every group with its cases in execution order (MARKDOWN)
+|   |-- register.md            every Question and Finding in one triage file (only with REGISTER)
 |   `-- operational-scenarios.md (only with OPERATIONAL)
 |   |-- chaos/<chaos-id>/      (/ftd-chaos) chaos-cases.json, seed-dispositions.json,
 |   |                          chaos-plan.md, chaos-plan.html (per requested format)

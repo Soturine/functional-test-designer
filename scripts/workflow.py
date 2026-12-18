@@ -444,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     gen = commands.add_parser("gen", help="/ftd-gen: canonical suite from instructions.md/.txt")
     gen.add_argument("--input-file")
-    gen.add_argument("--output", help="json,md,html (any case; default json,md,html)")
+    gen.add_argument("--output", help="json,md,html,register (any case; default json,md,html; register adds register.md with every question and finding)")
     gen.add_argument("--diagnostics", action="store_true")
     gen.add_argument("--output-dir")
     gen.add_argument("--locale")

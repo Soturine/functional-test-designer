@@ -1062,3 +1062,50 @@ This is the **refreshed release candidate `28a77c3` (v2.9.0, untagged)**. It is 
 3. the strategy projection, only if evidence appears.
 
 S.9's pending decisions are unchanged.
+
+### S.11 Session 4, continuation directive (2026-12-18): Q/R reuse, T07 fixtures, EFF-C04 repair, PM-36 register
+
+Resumed at `2f6e7e2` (equal to the remote; CI pass), on the owner's continuation directive: the whole scope continues, and Q/R efficiency comes first. `AGENTS.md`, named as a source, does not exist in this repository; the ledger, the handoff and the two directives are the authority.
+
+**The 300+ item strategy case (R.1/R.3), qualified before building.** The duplicated cost in the dogfood was the *preparatory* analysis outside FTD, done again for each area or written by hand into a strategy file. FTD cannot treat a strategy's statements as readings: they are hints, and S.10 added the normalization rule that says so. The smallest alternative that removes the repetition is to project, mechanically, what a reconciled run already knows. A later area then starts from that projection, and its reading reuses verified catalogs through the cache.
+
+| Item | What was built | Evidence (Python 3.11) | Status |
+| --- | --- | --- | --- |
+| Strategy projection (Q.3/R.3, SCALE-C02 mechanics) | `strategy.py --run <run>` writes `.ftd/strategy/<run-id>.md/.json` from accepted records only: selectors with roles, digests and reading status; where each authority identifier is defined and referenced; open conflicts; references outside the selection (never followed); files not completely read; and an instructions skeleton. It never edits the run. | `test_strategy` 5 OK: refused before reconciliation; every file and authority identifier accounted for; deterministic; the run is byte-identical after writing; a next area started from it reaches design with every catalog REUSED (no reader work); a file changed after the projection is read again. | IMPLEMENTED (local). Real-host saving NOT_MEASURED (SCALE-C01/C09 BLOCKED). |
+| Fixtures a person can use (T07) | Optional `test_data` details written by the agent from the sources: `entity`, `eligibility`, `how_to_obtain`, `differs_from`. They are required when `modality` is MANUAL, ASSISTED or MIXED (`profiles.HUMAN_MODALITIES`), with a `MISSING_FIXTURE` unknown as the honest alternative. `differs_from` must name another fixture of the case. The runtime checks structure, not meaning, and the fixture name stays the FTE and automation contract. One helper (`common.fixture_details`, en/pt/es labels) feeds Markdown, HTML, the post-suite view, the ADR view, and the Azure description and setup step. A row without details renders byte-identically. Schema `testData` adds the optional properties. | `test_fixtures` 6 OK: refusal without `how_to_obtain`; details reach Markdown, HTML, the handoff and the runner setup step; a declared MISSING_FIXTURE is accepted; an entity needs eligibility and siblings need their difference; a stray difference is refused for any modality; a default run keeps `{name, description}` rows. The `consolidate_transfer` fixture (MANUAL) was updated for the new contract. | IMPLEMENTED (local). A human-reviewer pass (T07/T13) is still NOT_RUN. |
+| Targeted repair (EFF-C04) | A refused or checked stage payload is kept as a draft at `.ftd/drafts/<run-id>/<stage>.json`, outside the run and never stage state. `submit --patch` merges only the repaired items by `key`/`test`/`id` (`remove: {field: [ids]}`) and validates the merged stage whole. The CLI prints `items_named_in_errors` as a hint. | `test_repair` 5 OK: draft outside the run, with the items to repair named; one repaired procedure out of 11 records the whole valid stage, and the resent patch is under a third of the stage's size; a patch that repairs nothing is refused whole; a check leaves the run unchanged; patch semantics. | IMPLEMENTED (local). Host tokens NOT_MEASURED. |
+| Register (PM-36, opt-in) | The `REGISTER` format (`--output ...,register`) writes `output/register.md`: blocking and informational questions and findings, with full wording, impacted cases, links and evidence, from canonical state only. | `test_register` 2 OK: every question and finding listed with its wording; not published without the format. | IMPLEMENTED (Markdown). The provider Wiki adapter is NOT_IMPLEMENTED (needs a live organization). |
+
+**Qualification.**
+- Full suite on 3.11 (working tree, after T07 and the strategy projection): 926 run, 2 errors. Both were the MANUAL fixture above (an intended contract change), fixed. Packs 6/6 PASS.
+- After the repair and register changes and that fix: 259 OK across `test_profiles`, `test_pipeline`, `test_workflow`, `test_guards`, `test_instructions`, `test_render`, `test_repair`, `test_register`, `test_fixtures`, `test_strategy`, `test_challenge`, `test_docs` and `test_panel`.
+- The last *fully* qualified HEAD is still `28a77c3` (915 OK on 3.11 and 3.12). No new release candidate is cut at this checkpoint.
+
+**Consolidated matrix (supersedes S.9 where the status changed; unchanged rows keep their S.9 status).**
+
+| Area | Status | Completion criterion still open |
+| --- | --- | --- |
+| P0 publication safety (seal, digest approval, receipts, recovery, lock, snapshot, PM-01/03/06/11/29/39/40) | IMPLEMENTED (fake provider) | Live qualification: BLOCKED (disposable organization) |
+| Q read once (identical content, moved files), stage packets, targeted repair, strategy projection | IMPLEMENTED (local) | Matched real-host measurement (EFF-C01/C06/C11): BLOCKED |
+| Q semantically equivalent content across areas | NOT_IMPLEMENTED by design | Equivalence is the agent's judgment (R.2: never deduplicate by IDs or wording); shared obligations remain traced per source |
+| R large portfolios | PARTIAL | Preflight, read-once, projection and patch are in place; the synthetic scale corpus (SCALE-C03–C08) is NOT_RUN |
+| O/P per-stage model, attribution, local transport, resource estimate | IMPLEMENTED (local) / transport only | Real local inference: BLOCKED (no runtime or model authorized); per-area routing NOT_IMPLEMENTED |
+| O/P adaptive concurrency | PARTIAL | Reader waves are bounded by a declared concurrency; no measured sequential-vs-parallel comparison (EFF-C08 NOT_RUN) |
+| T01–T03, T05, T06 (incl. risk-focused), T08, T12 panel | IMPLEMENTED (local) | T10 quality and cost: BLOCKED (real host) |
+| T07 fixtures and runner setup step | IMPLEMENTED (local) | Unfamiliar human reviewer: NOT_RUN |
+| T04 variant matrix · T11 · T13 | NOT_IMPLEMENTED / PARTIAL / NOT_RUN | As in S.9 |
+| PM-36 register | IMPLEMENTED (Markdown) | Wiki adapter BLOCKED (live organization) |
+| PM-14 · 15 · 16 · 18 · 20 · 21 · 22 · 23 · 26 · 27 · 33 · 35 · 37 · 38 | NOT_IMPLEMENTED (PM-33 partly PRE_EXISTING: `execution-plan.md` orders groups) | Acceptance criteria in their rows |
+| PM-08 · 09 · 10 · 30 | BLOCKED | Live organization |
+| DGF-01 · 05 · 08 · 09 | NOT_IMPLEMENTED | Their S.2 rows |
+| DGF-04 licensing · final approval | Owner decision | |
+
+**Next concrete step, in order:**
+1. PM-35: a bounded human-readable reason on REVIEW/BLOCKED titles, offline;
+2. PM-14: a typed procedure-notes section;
+3. PM-22: scoped-negation calibration (en, pt-BR, es);
+4. PM-33: an explicit semantic execution order (phases, prerequisites, resets) on top of `execution-plan.md`;
+5. T04: a variant matrix;
+6. then a full matrix on 3.11 and 3.12 and a refreshed RC at the next significant milestone.
+
+Owner decisions and blockers are unchanged from S.9.
