@@ -69,6 +69,7 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
         "source_kind": case.get("source_kind", "CANONICAL"),
         "question_refs": list(case.get("question_refs") or []),
         **({"question_details": [dict(q) for q in case["question_details"]]} if case.get("question_details") else {}),
+        **({"variant_rows": [dict(r) for r in case["variant_rows"]]} if case.get("variant_rows") else {}),
         **({"finding_details": [dict(f) for f in case["finding_details"]]} if case.get("finding_details") else {}),
         **({"evidence": list(case["evidence"])} if case.get("evidence") else {}),
         **({"procedure_notes": list(case["procedure_notes"])} if case.get("procedure_notes") else {}),
@@ -577,6 +578,7 @@ DESCRIPTION_LABELS = {
         "Preconditions": "Pré-condições", "Test data": "Dados de teste", "Postconditions": "Pós-condições",
         "Cleanup": "Limpeza", "State contract": "Restauração de estado",
         "Request contract": "Contrato da requisição", "Execution variants": "Variantes de execução",
+        "Variant matrix rows": "Linhas da matriz de variantes", "also judged by": "também avaliada por",
         "Variant source": "Fonte da variante", "Required resources": "Recursos necessários", "Environment": "Ambiente",
     },
     "es": {
@@ -591,6 +593,7 @@ DESCRIPTION_LABELS = {
         "Preconditions": "Precondiciones", "Test data": "Datos de prueba", "Postconditions": "Poscondiciones",
         "Cleanup": "Limpieza", "State contract": "Restauración del estado",
         "Request contract": "Contrato de la solicitud", "Execution variants": "Variantes de ejecución",
+        "Variant matrix rows": "Filas de la matriz de variantes", "also judged by": "también evaluada por",
         "Variant source": "Fuente de la variante", "Required resources": "Recursos necesarios", "Environment": "Entorno",
     },
 }
@@ -659,6 +662,12 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         section("Request contract", [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
                                      for k, v in contract.items() if v]),
         section("Execution variants", variant_lines),
+        # T04: the declared variant-matrix rows this case judges; each listed case keeps its own verdict
+        section("Variant matrix rows", [
+            f"{r['matrix']}: " + ", ".join(f"{a}={v}" for a, v in zip(r["axes"], r["values"]))
+            + (f" ({display('also judged by')} {', '.join(r['judged_with'])})" if r.get("judged_with") else "")
+            + f" — {r['evidence']['source']} ({r['evidence']['reference']})"
+            for r in payload.get("variant_rows") or []]),
         # front T: the runner records a result per step; each check is judged on its own step
         section("Checks judged separately (one result per step)", [
             f"Step {', '.join(str(n + (1 if setup_step_of(payload) else 0)) for n in c['step_refs'])} ({c['claim_id']}): "

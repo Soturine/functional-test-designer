@@ -30,6 +30,10 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
    configurations. `execution_variants` are ways to run the same case, never extra cases.
 6. `oracle_steps` are the steps whose expected results decide the verdict (from
    `claim_exercise_map`, else the last step).
+7. `variant_rows` (T04, only when the run declares variant matrices) are declared, evidenced
+   combinations: run only those rows, and keep a separate verdict for each case listed in a row
+   (`judged_with` names the others). Never fan out to combinations that are not listed. An
+   `execution_variants[].oracle` (PM-38) says how a variant is judged; it is never an outcome.
 
 ## Shape
 
@@ -38,7 +42,8 @@ ADR round, after the same fail-closed lineage checks as `/ftd-adr` and `/ftd-azu
 | `schema` | `ftd-execution-handoff/1` |
 | `producer` | `release`, `generator`, `public_schema_version`, `internal_schema_version`, `skill_commit` |
 | `source` | `run_id`, `canonical_digest`, `adr_run_id`, `effective_digest` |
-| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants`, `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, declared{…}, maintenance[]}` |
+| `test_cases[]` | `export_key`, `case_id`, `definition_digest`, `title`, `objective`, `priority`, `test_basis`, `primary_type`, `status`, `execution{eligibility, blocking_questions, readiness, readiness_blockers, automation_suitability, automation_layer}`, `preconditions`, `test_data`, `steps[{step, action, expected_result}]`, `oracle_steps`, `postconditions`, `cleanup`, `state_contract`, `request_contract`, `execution_variants` (with an optional `oracle`), `variant_rows` (T04, optional), `configuration_applicability`, `questions[]`, `trace{requirement_refs, source_identifiers, source_refs}`, `lineage{origin, state, aliases, superseded_by, consolidated_into, declared{…}, maintenance[]}` |
+| `variant_matrices` | (T04, optional) the run's declared matrices `{name, axes, rows[{values, cases, evidence}]}` |
 | `package_digest` | stable digest of the package without `producer` |
 
 Compatibility: fields may be added within `/1`; none is removed, renamed or given another meaning

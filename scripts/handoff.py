@@ -30,7 +30,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import adr  # noqa: E402
 import execution_selection  # noqa: E402
-from common import artifact_root_of, provenance, read_json, stable_digest, write_json  # noqa: E402
+from common import artifact_root_of, provenance, read_json, stable_digest, variant_rows_by_case, write_json  # noqa: E402
 
 HANDOFF_SCHEMA = "ftd-execution-handoff/1"
 ELIGIBILITY = ("ELIGIBLE", "EXPLORATORY_ONLY", "REVIEW_REQUIRED", "BLOCKED")
@@ -116,15 +116,20 @@ def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | Non
     """The handoff of a validated run: the canonical suite, or the effective suite of a finalized
     ADR round. Retired cases are listed (never executed) so their history stays attributable."""
     run_dir = Path(run_dir).resolve()
+    canonical = adr.verify_canonical(run_dir)
     if adr_id:
         document = adr.load_effective(run_dir, adr_id)
     else:
-        document = adr.canonical_effective(run_dir)
+        document = adr.canonical_effective(run_dir, canonical)
+    matrices = canonical["index"].get("variant_matrices") or []  # T04: declared rows, never expanded
     questions = {q["id"]: q for q in document["questions"]}
     states = document["case_states"]
     cases = [handoff_case(c, states[c["id"]], questions, document["case_history"].get(c["id"], []), states)
              for c in document["cases"]]
+    rows = variant_rows_by_case(matrices)
     for item in cases:
+        if rows.get(item["case_id"]):
+            item["variant_rows"] = rows[item["case_id"]]
         if item["lineage"]["state"] != "ACTIVE":
             item["execution"]["eligibility"] = "BLOCKED"
             item["execution"]["retired"] = True
@@ -137,7 +142,10 @@ def build_handoff(run_dir: Path, adr_id: str | None = None, selection: str | Non
                   "planning inclusion is not execution eligibility; READY never means executed",
                   "an executor never changes an expected result; report a discrepancy instead",
                   "a BLOCKED or retired case is not executed as a normative check",
-                  "configuration_applicability null means FTD stated none; do not fan out"],
+                  "configuration_applicability null means FTD stated none; do not fan out"]
+        + (["a variant matrix row is a declared, evidenced combination: run only the rows listed, each listed "
+            "case keeps its own verdict, never fan out other combinations"] if matrices else []),
+        **({"variant_matrices": matrices} if matrices else {}),
         "test_cases": cases,
     }
     package["package_digest"] = stable_digest({k: v for k, v in package.items() if k != "producer"})

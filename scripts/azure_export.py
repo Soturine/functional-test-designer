@@ -27,7 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import artifact_root_of, locale_language, normalize_identifier, read_json, write_json
+from common import artifact_root_of, locale_language, normalize_identifier, read_json, variant_rows_by_case, write_json
 from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS, state_contract
 import pipeline
 from integrations import azure_manual_import as manual
@@ -246,6 +246,10 @@ def build_export_package(
         export_cases.extend(_export_chaos_case(item["chaos_run_id"], case) for case in item["cases"])
         chaos_runs.append({"chaos_run_id": item["chaos_run_id"], "parent_run_id": item["parent_run_id"],
                            "cases": len(item["cases"])})
+    rows = variant_rows_by_case(canonical["index"].get("variant_matrices"))  # T04: declared rows only
+    for entry in export_cases:
+        if entry["source_kind"] == "CANONICAL" and rows.get(entry["local_id"]):
+            entry["variant_rows"] = rows[entry["local_id"]]
     requirement_mapping = requirement_mapping or {}
     by_identifier: dict[str, list[str]] = {}
     for entry in export_cases:

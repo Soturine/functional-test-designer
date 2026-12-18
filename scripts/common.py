@@ -445,6 +445,20 @@ def variant_oracle_text(variant: dict[str, Any], locale: str | None = "en",
                                               reason=oracle.get("reason", ""), question=question)
 
 
+def variant_rows_by_case(matrices: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
+    """T04: each declared variant-matrix row, as the cases it links to see it. Rows are copied as
+    declared, never expanded into combinations; `judged_with` names the other cases of the row,
+    each of which keeps its own verdict."""
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for matrix in matrices or []:
+        for row in matrix.get("rows", []):
+            for case_id in row["cases"]:
+                rows.setdefault(case_id, []).append({
+                    "matrix": matrix["name"], "axes": list(matrix["axes"]), "values": list(row["values"]),
+                    "evidence": dict(row["evidence"]), "judged_with": [c for c in row["cases"] if c != case_id]})
+    return rows
+
+
 STEP_DATA_LABEL = {"en": "Data in this step", "pt": "Dados neste passo", "es": "Datos en este paso"}
 
 

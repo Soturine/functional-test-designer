@@ -1342,3 +1342,26 @@ Python 3.11: 159 OK across derived runs, workflow, instructions, profiles, curre
 1. Record the `e5da307` full matrix (running).
 2. T04: Azure/FTE projection of variant matrices.
 3. Then DGF-01/05/08/09 and the S.9 blockers review.
+
+### S.25 T04 projection of variant matrices to the FTE handoff and Azure
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| T04: ADR/FTE/Azure projection of declared variant matrices | IMPLEMENTED (local, fake provider) for the canonical handoff, the ADR handoff and the canonical Azure export · PARTIAL overall | `common.variant_rows_by_case` copies each declared row to the cases it links, adding `judged_with` (the row's other cases, each keeping its own verdict). No combination is generated. The handoff (canonical, and ADR from the verified canonical index) adds `variant_matrices`, a per-case `variant_rows` and a rule against fan-out, all only when the run declares matrices, so other handoffs keep their digest. The Azure export adds `variant_rows` to canonical records, and the description adds a "Variant matrix rows" section (pt/es labels with `--localized-context`); an empty section renders nothing. `canonical_effective` is deliberately not changed, so existing ADR effective digests stay stable. |
+
+**Deliberately not done.**
+- Azure Test Parameters: a row is judged by its own canonical cases, not by substituting a value into one case, so parameterizing would merge distinct oracles.
+- The ADR-effective Azure package does not list rows yet, and a matrix stays as the canonical run declared it. An ADR round cannot edit a matrix: NOT_IMPLEMENTED.
+
+`test_variant_matrix_projection` (3 tests):
+- the handoff carries the matrix, the rule and three `(row, case)` projections for two rows, with correct `judged_with` and nothing on unlinked cases;
+- the Azure description of TC-001 lists the row and "also judged by TC-003", and apply then VERIFY passes on the fake provider; an unlinked case has no section;
+- a run without matrices gets no new keys or rule.
+
+Python 3.11: 267 OK across procedures, handoff, execution selection, Azure, ADR, firewall, profiles and docs. `references/execution-handoff.md` documents rule 7 and the optional fields: additive within `/1`, and the contract fixture still passes.
+
+**Next concrete step:**
+1. Record the `e5da307` full matrix.
+2. DGF-01/05/08/09 review.
+3. A refreshed blockers list for the owner (S.9 update).
+4. A full matrix on the final HEAD before the RC refresh.
