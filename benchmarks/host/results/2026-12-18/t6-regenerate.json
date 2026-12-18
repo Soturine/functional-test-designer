@@ -1,0 +1,146 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t6-regenerate",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "change": "regenerate",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 435.9,
+    "duration_ms": 433428,
+    "duration_api_ms": 417052,
+    "num_turns": 43,
+    "total_cost_usd_reported": 2.7387220000000005,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 58,
+      "cache_creation_input_tokens": 137656,
+      "cache_read_input_tokens": 2904010,
+      "output_tokens": 52822
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 58,
+        "outputTokens": 52822,
+        "cacheReadInputTokens": 2904010,
+        "cacheCreationInputTokens": 137656,
+        "webSearchRequests": 0,
+        "costUSD": 2.7387220000000005,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 8838,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 137656,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "subagents": {
+      "spawned": 0,
+      "requested": {
+        "background": 0,
+        "foreground": 0,
+        "unset": 0
+      },
+      "started_in_background": 0,
+      "max_depth": 0,
+      "spawned_by_subagents": 0,
+      "completed": 0,
+      "failed": 0,
+      "killed": {
+        "parent": 0,
+        "user": 0,
+        "system": 0
+      },
+      "refused": {
+        "depth_limit": 0,
+        "concurrency_limit": 0,
+        "budget": 0
+      },
+      "by_type": {}
+    },
+    "final_text_tail": " email is delivered;\n  - whether the invitation is tied to the invited email address;\n  - whether a pending invitation can be cancelled.\n- **Warnings:** finalize flagged that 67% of procedure steps repeat a shared wording, such as \"Read the active members of ACCOUNT_A\". This was a warning, not a failure. One existing-test match (the PENDING status in `test_owner_can_invite` counted as covered by TC-001) was accepted on my stated reasoning and is flagged for a reviewer to check.\n\nThe JSON and Markdown files are in `ftd-output/output/`. No follow-up actions were requested.\n\n`ftd-20261218-151343`"
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {
+      "expansion": 2,
+      "procedures": 1
+    },
+    "stage_seconds": {
+      "design": 111.275,
+      "expansion": 113.25,
+      "procedures": 156.87
+    },
+    "integrity_checks": 6,
+    "metrics": {
+      "test_cases": 20,
+      "by_basis": {
+        "ACCEPTANCE": 15,
+        "DERIVED": 3,
+        "E2E": 1,
+        "EXPLORATORY": 1
+      },
+      "by_status": {
+        "BLOCKED_EXTERNAL_DEPENDENCY": 1,
+        "EXPLORATORY": 1,
+        "NEEDS_REVIEW": 13,
+        "READY": 5
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 10,
+        "blocked_normative_tests": 0
+      },
+      "questions": 10,
+      "findings": 3,
+      "procedures_generated": 20,
+      "average_steps": 2.3
+    },
+    "skill_commit": null,
+    "release": "2.9.0"
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge",
+  "change_applied": {
+    "source": "canonical suite",
+    "active_cases": 20,
+    "naming_old_value": [],
+    "naming_new_value": [
+      "TC-002",
+      "TC-003",
+      "TC-006",
+      "TC-007"
+    ],
+    "naming_added_actor": [
+      "TC-005",
+      "TC-010",
+      "TC-011",
+      "TC-013"
+    ]
+  }
+}

@@ -1809,3 +1809,30 @@ Model review (`benchmarks/host/review.py`): Codex `exec` with its default model,
 **Status updates:** T10/DGF-14 real-host qualification is now PARTIAL with evidence: one host, one model, one pack, n=1. Still not done: other packs, repetitions, Codex as the generating host, and human review.
 
 **Codex usage:** the owner asked to keep it low. Three reviews ran, all at low effort and with no tool calls. T2 was not reviewed, because with this much variation between reviews one more review cannot tell its quality apart.
+
+### S.39 Real-host trials: incremental ADR round vs full regeneration
+
+Same host, model, pack and plugin loading as S.38. The harness now writes `instructions.md` (the S.38 detour is gone), with n=1 per cell. Change scenario (benchmark data in `trial.py`, one synthetic pack): an approved decision record says invitations expire after 14 days instead of 7, and an Admin can also invite while removing members stays Owner-only. The two arms:
+- **T5, incremental:** `/ftd:gen` first, then `/ftd:adr ./decisions` in the same workspace, measured as a separate session;
+- **T6, regenerate:** the same change folded into `docs/requirements.md`, then `/ftd:gen` from scratch.
+
+| Session | Wall s | Turns | Output tok | Cache read | Cost est. USD | Result |
+|---|---|---|---|---|---|---|
+| T5 phase 1, gen | 445 | 27 | 53.7k | 1.96M | 2.43 | VALIDATED, 21 TCs |
+| T5 phase 2, ADR round | 300 | 29 | 36.4k | 2.47M | 2.32 | adr-001 FINALIZED, 24 active TCs |
+| T6, full regeneration | 436 | 43 | 52.8k | 2.90M | 2.74 | VALIDATED, 20 TCs |
+
+Did the change land? `applied()` reads the ACTIVE cases of the newest finalized round's `effective-suite.json`, or else the canonical suite.
+- **ADR round:** 6 cases now state 14 days and 3 new cases cover Admin invitations. 3 cases still say "less than 7 days old" in preconditions and test data. A 7-day-old invitation is also valid under the 14-day rule, so they stay correct, but the wording is outdated; the round judged them unaffected.
+- **Regeneration:** 4 cases state 14 days, 4 cover Admin, and none mention 7 days.
+- Before the change, T1 had 9 cases naming 7 days.
+
+**Reading:**
+- In this one pair, the ADR round took about 31% less wall time, 31% fewer output tokens and about 15% less of the cost estimate than regenerating. Two single runs differing this little are not a savings claim.
+- The round's real value is that it keeps the suite's identity. 21 existing case IDs (with their Azure export keys and history) stay, and the change shows as UPDATE/CREATE with a decision trail. Regeneration produces 20 unrelated new IDs, which a published suite would have to reconcile, while its wording is cleaner.
+- The round still reloads its work order and parent state, so its cache reads were not lower than a generation's.
+- Possible improvement for a later round: carry a value change into the preconditions and test data of cases the round marks unaffected. That's semantic, so it's left to the agent's analysis; there's no mechanical rewrite.
+
+**Persistent context vs conventional:** the ADR round is FTD's persistent-context path. It works from the parent run's persisted state and bounded `lookup` excerpts, with no full rereads of the original sources. The explicit Project Context Layer (S.35) was not trialled on the host: on a pack this small its slice is larger than the sources (measured in S.35), so the trial would only repeat a negative result. It needs a large multi-source project, which stays open.
+
+**Prior strategy vs direct analysis** (`--derive-from`) was not trialled in this session. It stays open with the T10/DGF-14 remainder: more packs, repetitions, and Codex as the generating host.

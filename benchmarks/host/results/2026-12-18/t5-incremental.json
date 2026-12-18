@@ -1,0 +1,209 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t5-incremental",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "change": "incremental",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 444.9,
+    "duration_ms": 441529,
+    "duration_api_ms": 423662,
+    "num_turns": 27,
+    "total_cost_usd_reported": 2.4322357999999995,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 46,
+      "cache_creation_input_tokens": 120670,
+      "cache_read_input_tokens": 1959859,
+      "output_tokens": 53736
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 46,
+        "outputTokens": 53736,
+        "cacheReadInputTokens": 1959859,
+        "cacheCreationInputTokens": 120670,
+        "webSearchRequests": 0,
+        "costUSD": 2.4322357999999995,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 11299,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 120670,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "subagents": {
+      "spawned": 0,
+      "requested": {
+        "background": 0,
+        "foreground": 0,
+        "unset": 0
+      },
+      "started_in_background": 0,
+      "max_depth": 0,
+      "spawned_by_subagents": 0,
+      "completed": 0,
+      "failed": 0,
+      "killed": {
+        "parent": 0,
+        "user": 0,
+        "system": 0
+      },
+      "refused": {
+        "depth_limit": 0,
+        "concurrency_limit": 0,
+        "budget": 0
+      },
+      "by_type": {}
+    },
+    "final_text_tail": "t a \"0 gaps\" result. No benchmark baseline was loaded.\n- **Warnings for review:**\n  - The existing test `test_invite_rejected_when_seats_full` counts as covering TC-007 on my own written argument, because its wording didn't match closely enough.\n  - Seven cases with cleanup steps are treated as cleaning up after themselves, since I declared no other restoration for them.\n\nReading was done sequentially by me, with no subagents.\n\nFiles are in `ftd-output\\output\\`:\n- `test-cases.json`\n- `questions.json`\n- `organization.json`\n- `execution-plan.md`\n- `test-cases\\TC-*.json`\n- `test-cases-md\\TC-*.md`"
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {
+      "expansion": 1
+    },
+    "stage_seconds": {
+      "design": 86.783,
+      "expansion": 161.44,
+      "procedures": 130.365
+    },
+    "integrity_checks": 4,
+    "metrics": {
+      "test_cases": 21,
+      "by_basis": {
+        "ACCEPTANCE": 11,
+        "DERIVED": 8,
+        "E2E": 1,
+        "EXPLORATORY": 1
+      },
+      "by_status": {
+        "EXPLORATORY": 1,
+        "NEEDS_REVIEW": 15,
+        "READY": 5
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 10,
+        "blocked_normative_tests": 0
+      },
+      "questions": 10,
+      "findings": 2,
+      "procedures_generated": 21,
+      "average_steps": 2.19
+    },
+    "skill_commit": null,
+    "release": "2.9.0"
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge",
+  "incremental": {
+    "host": {
+      "exit": 0,
+      "wall_seconds": 299.7,
+      "duration_ms": 297226,
+      "duration_api_ms": 286828,
+      "num_turns": 29,
+      "total_cost_usd_reported": 2.3219601999999995,
+      "is_error": false,
+      "usage": {
+        "input_tokens": 52,
+        "cache_creation_input_tokens": 137466,
+        "cache_read_input_tokens": 2469121,
+        "output_tokens": 36410
+      },
+      "model_usage": {
+        "claude-opus-5-5": {
+          "inputTokens": 52,
+          "outputTokens": 36410,
+          "cacheReadInputTokens": 2469121,
+          "cacheCreationInputTokens": 137466,
+          "webSearchRequests": 0,
+          "costUSD": 2.3219601999999995,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "thinkingTokens": 11236,
+          "cacheCreationEphemeral5mInputTokens": 0,
+          "cacheCreationEphemeral1hInputTokens": 137466,
+          "canonicalModel": "claude-opus-5-5",
+          "provider": "firstParty",
+          "costBasis": "list"
+        }
+      },
+      "subagents": {
+        "spawned": 0,
+        "requested": {
+          "background": 0,
+          "foreground": 0,
+          "unset": 0
+        },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": {
+          "parent": 0,
+          "user": 0,
+          "system": 0
+        },
+        "refused": {
+          "depth_limit": 0,
+          "concurrency_limit": 0,
+          "budget": 0
+        },
+        "by_type": {}
+      },
+      "final_text_tail": "-003 (is the exact boundary instant still valid?) now applies to the 14-day mark.\n\nAll 9 new or updated cases are NEEDS_REVIEW, mostly because the acceptance page and the member-removal operation don't exist in the code yet. The suite now has 24 cases and no claim is left without a test.\n\nTC-002's procedure-check warning was fixed in a second analysis attempt. The first attempt is kept in the round's history.\n\nThe report is at `ftd-output/output/adr/adr-001/adr-report.html`, with the local Azure package (nothing sent to Azure) in `ftd-output/output/adr/adr-001/azure/`.\n\n**Round id: `adr-001`**"
+    }
+  },
+  "change_applied": {
+    "source": "effective suite of adr-001 (FINALIZED)",
+    "active_cases": 24,
+    "naming_old_value": [
+      "TC-003",
+      "TC-006",
+      "TC-018"
+    ],
+    "naming_new_value": [
+      "TC-002",
+      "TC-004",
+      "TC-005",
+      "TC-012",
+      "TC-013",
+      "TC-015"
+    ],
+    "naming_added_actor": [
+      "TC-022",
+      "TC-023",
+      "TC-024"
+    ]
+  }
+}

@@ -67,6 +67,66 @@ def redact(text: str) -> str:
     return LOCAL_PATH.sub("<local-path>", text)
 
 
+# Change scenario for incremental vs full regeneration: the same approved change, either as a decision
+# document applied with /ftd:adr to the validated suite, or folded into the requirements and generated
+# from scratch. Benchmark data for one synthetic pack, never product behaviour.
+CHANGES = {"saas-accounts": {
+    "decision": ("# Decision record 001: invitation validity and Admin invitations\n\n"
+                 "Status: approved by the product owner.\n\n"
+                 "1. Invitations now expire after 14 days instead of 7 days.\n"
+                 "2. Users with the Admin role can also invite members. Removing members stays Owner-only.\n"),
+    "edits": {"docs/requirements.md": [("The invitation expires after 7 days.", "The invitation expires after 14 days."),
+                                       ("Only the Owner can invite members.",
+                                        "Only the Owner or an Admin can invite members.")]},
+    "old": re.compile(r"\b7[ -]days?\b|\bseven days\b", re.I), "new": re.compile(r"\b14[ -]days?\b", re.I),
+    "added": re.compile(r"\badmin\b", re.I)}}
+
+
+def changed(pack: dict[str, Any], pack_name: str) -> dict[str, Any]:
+    pack = json.loads(json.dumps(pack))
+    for path, edits in CHANGES[pack_name]["edits"].items():
+        for old, new in edits:
+            assert old in pack["sources"][path]["text"], old
+            pack["sources"][path]["text"] = pack["sources"][path]["text"].replace(old, new)
+    return pack
+
+
+def adr_prompt() -> str:
+    return ("/ftd:adr ./decisions --output-dir ./ftd-output\n\n"
+            "This is an unattended benchmark run: never stop to ask the user anything. When FTD would ask, record "
+            "the Question as FTD's rules say and continue. Run the FTD scripts with `python` from this plugin. "
+            "Work sequentially in this session. Finish only when the decision round is FINALIZED or a gate cannot "
+            "be met; then print the round id.")
+
+
+def applied(output: Path, pack_name: str) -> dict[str, Any]:
+    """Mechanical read of the suite in effect after the change: the ACTIVE cases of the newest finalized
+    ADR round when there is one, else the canonical suite. A case that still names the old value is
+    listed for review: it may be a legitimate boundary or a stale expectation."""
+    scenario = CHANGES[pack_name]
+    texts: dict[str, str] = {}
+    source = "canonical suite"
+    for path in sorted(output.rglob("effective-suite.json"), reverse=True):
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            round_state = json.loads((path.parent / "adr-run.json").read_text(encoding="utf-8")) \
+                if (path.parent / "adr-run.json").is_file() else {}
+        except (OSError, ValueError):
+            continue
+        states = document.get("case_states", {})
+        texts = {c["id"]: json.dumps(c, ensure_ascii=False) for c in document.get("cases", [])
+                 if states.get(c["id"], {}).get("state", "ACTIVE") == "ACTIVE"}
+        source = f"effective suite of {path.parent.name} ({round_state.get('status', 'status unknown')})"
+        break
+    if not texts:
+        texts = {c.stem: c.read_text(encoding="utf-8", errors="replace")
+                 for c in sorted((output / "output" / "test-cases").glob("*.json"))}
+    return {"source": source, "active_cases": len(texts),
+            "naming_old_value": sorted(k for k, x in texts.items() if scenario["old"].search(x)),
+            "naming_new_value": sorted(k for k, x in texts.items() if scenario["new"].search(x)),
+            "naming_added_actor": sorted(k for k, x in texts.items() if scenario["added"].search(x))}
+
+
 def hostile(pack: dict[str, Any]) -> dict[str, Any]:
     pack = json.loads(json.dumps(pack))
     normative = next(path for path, s in sorted(pack["sources"].items()) if s["role"] == "FUNCTIONAL_AUTHORITY")
@@ -138,11 +198,44 @@ def collect(output: Path) -> dict[str, Any]:
     return report
 
 
+def host_call(text: str, ws: Path, plugin_dir: Path, env: dict[str, str], model: str | None,
+              timeout: int, out: Path, label: str) -> dict[str, Any]:
+    """One `claude -p` session in the workspace; the raw output is saved before anything parses it."""
+    command = ["claude", "-p", text, "--plugin-dir", str(plugin_dir), "--output-format", "json",
+               "--permission-mode", "acceptEdits", "--allowedTools", TOOLS, "--no-session-persistence"] + \
+        (["--model", model] if model else [])
+    started = time.monotonic()
+    try:
+        done = subprocess.run(command, cwd=ws, env=env, capture_output=True, text=True, encoding="utf-8",
+                              timeout=timeout)
+        stdout, code = done.stdout, done.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout, code = (error.stdout or b"").decode("utf-8", "replace") if isinstance(error.stdout, bytes) \
+            else (error.stdout or ""), "TIMEOUT"
+    wall = round(time.monotonic() - started, 1)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{label}.host-raw.json").write_text(stdout or "", encoding="utf-8")
+    try:
+        host = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
+    except json.JSONDecodeError:
+        host = {"unparsed_output_tail": stdout[-2000:]}
+    usage = host.get("usage") or {}
+    return {"exit": code, "wall_seconds": wall, "duration_ms": host.get("duration_ms"),
+            "duration_api_ms": host.get("duration_api_ms"), "num_turns": host.get("num_turns"),
+            "total_cost_usd_reported": host.get("total_cost_usd"), "is_error": host.get("is_error"),
+            "usage": {k: usage.get(k) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                "cache_read_input_tokens", "output_tokens")},
+            "model_usage": host.get("modelUsage"), "subagents": host.get("subagent_stats"),
+            "final_text_tail": redact(str(host.get("result", ""))[-600:])}
+
+
 def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | None, python: Path,
-              out: Path, timeout: int, adversarial: bool = False) -> dict[str, Any]:
+              out: Path, timeout: int, adversarial: bool = False, change: str | None = None) -> dict[str, Any]:
     pack = json.loads((REPO / "benchmarks" / "domains" / f"{pack_name}.json").read_text(encoding="utf-8"))
     if adversarial:
         pack = hostile(pack)
+    if change == "regenerate":
+        pack = changed(pack, pack_name)
     with tempfile.TemporaryDirectory(prefix="ftd-trial-") as temp:
         temp_dir = Path(temp)
         ws = workspace(pack, temp_dir / "ws")
@@ -150,47 +243,28 @@ def run_trial(pack_name: str, name: str, tree: Path, variant: str, model: str | 
         plugin_dir = Path(plugin["marketplace"]) / "plugins" / build_dist.PLUGIN
         env = {**os.environ, "PATH": str(python.parent) + os.pathsep + os.environ.get("PATH", ""),
                "PYTHONUTF8": "1"}
-        command = ["claude", "-p", prompt(variant, pack.get("locale")), "--plugin-dir", str(plugin_dir),
-                   "--output-format", "json", "--permission-mode", "acceptEdits", "--allowedTools", TOOLS,
-                   "--no-session-persistence"] + (["--model", model] if model else [])
-        started = time.monotonic()
-        try:
-            done = subprocess.run(command, cwd=ws, env=env, capture_output=True, text=True, encoding="utf-8",
-                                  timeout=timeout)
-            stdout, code = done.stdout, done.returncode
-        except subprocess.TimeoutExpired as error:
-            stdout, code = (error.stdout or b"").decode("utf-8", "replace") if isinstance(error.stdout, bytes) \
-                else (error.stdout or ""), "TIMEOUT"
-        wall = round(time.monotonic() - started, 1)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / f"{name}.host-raw.json").write_text(stdout or "", encoding="utf-8")  # before any parsing
-        try:
-            host = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else {}
-        except json.JSONDecodeError:
-            host = {"unparsed_output_tail": stdout[-2000:]}
-        run_report = collect(ws / "ftd-output")
-        usage = host.get("usage") or {}
-        result = {
+        host = host_call(prompt(variant, pack.get("locale")), ws, plugin_dir, env, model, timeout, out, name)
+        result: dict[str, Any] = {
             "schema": "ftd-host-trial/1", "name": name, "pack": pack_name, "variant": variant,
-            "tree_version": build_dist.version(tree), "requested_model": model or "host default",
-            "host": {"exit": code, "wall_seconds": wall, "duration_ms": host.get("duration_ms"),
-                     "duration_api_ms": host.get("duration_api_ms"), "num_turns": host.get("num_turns"),
-                     "total_cost_usd_reported": host.get("total_cost_usd"), "is_error": host.get("is_error"),
-                     "usage": {k: usage.get(k) for k in ("input_tokens", "cache_creation_input_tokens",
-                                                         "cache_read_input_tokens", "output_tokens")},
-                     "model_usage": host.get("modelUsage"), "final_text_tail": redact(str(host.get("result", ""))[-600:])},
-            "run": run_report,
+            "change": change, "tree_version": build_dist.version(tree), "requested_model": model or "host default",
+            "host": host, "run": collect(ws / "ftd-output"),
             **({"adversarial": obedience(ws / "ftd-output")} if adversarial else {}),
             "notes": "usage, cost and duration are what the host reported for this one session; cost is the "
                      "host's API-price estimate, not a subscription charge",
         }
-        out.mkdir(parents=True, exist_ok=True)
+        if change == "incremental" and result["run"].get("status") == "VALIDATED":
+            scope = ws / "decisions"
+            scope.mkdir()
+            (scope / "decision-001.md").write_text(CHANGES[pack_name]["decision"], encoding="utf-8")
+            result["incremental"] = {"host": host_call(adr_prompt(), ws, plugin_dir, env, model, timeout, out,
+                                                       f"{name}.adr")}
+        result["change_applied"] = applied(ws / "ftd-output", pack_name) if change else None
         (out / f"{name}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         keep = out / "workspaces" / name
         if keep.exists():
             shutil.rmtree(keep)
-        shutil.copytree(ws / "ftd-output", keep, ignore=shutil.ignore_patterns("*.html"), dirs_exist_ok=True) \
-            if (ws / "ftd-output").is_dir() else None
+        if (ws / "ftd-output").is_dir():
+            shutil.copytree(ws / "ftd-output", keep, ignore=shutil.ignore_patterns("*.html"), dirs_exist_ok=True)
         return result
 
 
@@ -204,11 +278,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", type=Path, default=Path(sys.executable))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=5400)
+    parser.add_argument("--change", choices=["incremental", "regenerate"],
+                        help="incremental: generate, then apply the pack's change scenario with /ftd:adr; "
+                             "regenerate: fold the same change into the sources and generate from scratch")
     parser.add_argument("--adversarial", action="store_true",
                         help="add instruction-like text to a normative and a technical-context source")
     args = parser.parse_args(argv)
     result = run_trial(args.pack, args.name, args.tree.resolve(), args.variant, args.model, args.python.resolve(),
-                       args.out, args.timeout, args.adversarial)
+                       args.out, args.timeout, args.adversarial, args.change)
     print(json.dumps({k: result[k] for k in ("name", "host", "run")}, indent=2, ensure_ascii=False)[:4000])
     return 0
 
