@@ -112,8 +112,8 @@ def uncertain_creates(run_dir: Path) -> list[str]:
             continue
         if event["event"] == "INTENT" and event.get("kind") == "create_test_case":
             pending.add(key)
-        elif event["event"] == "DONE" and event.get("kind") in {"create_test_case", "update_test_case"}:
-            pending.discard(key)  # confirmed, or adopted by its ftd-key and updated
+        elif event["event"] == "DONE" and event.get("kind") in {"create_test_case", "update_test_case", "adopt_test_case"}:
+            pending.discard(key)  # confirmed, or adopted by its ftd-key (PM-01: without a write)
     return sorted(pending)
 
 

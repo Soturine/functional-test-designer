@@ -538,7 +538,8 @@ def build_publication_plan(
 
     v2.7.0 protected reconciliation (FTD-I08), with the v2.6.0 decisions unchanged by default:
     - an unmapped case whose `ftd-key` already exists remotely (a CREATE whose response was lost)
-      is adopted by a revision-guarded UPDATE instead of created twice; two such Work Items are a
+      is adopted without a write when it holds what FTD would write (PM-01; any difference or an
+      unreadable item is a CONFLICT), never created twice; two such Work Items are a
       DUPLICATE_FTD_KEY conflict; an uncertain CREATE that cannot be looked up is never repeated;
     - a remote revision change stays a CONFLICT, now with a three-way field diagnosis (base =
       the fields FTD last wrote); with `rebase_unmanaged` an edit that touched no field FTD manages
@@ -632,10 +633,26 @@ def build_publication_plan(
             operations.append({**entry, "action": "CONFLICT", "reason": "DUPLICATE_FTD_KEY",
                                "candidates": sorted(int(i["id"]) for i in by_key[key])})
         elif len(by_key.get(key, [])) == 1:
+            # PM-01: the Work Item holding this ftd-key (a CREATE whose response was lost, or a
+            # mapping that was lost) is adopted only when it holds what FTD would write. There is
+            # no base to tell a person's edit from a newer local definition, so any difference is
+            # a person's decision, never an overwrite; an unreadable item is never adopted.
             found = by_key[key][0]
+            work_item_id = int(found["id"])
             reconciliation["adopted"].append(key)
-            operations.append({**entry, "action": "UPDATE", "reason": "ADOPTED_BY_FTD_KEY",
-                               "work_item_id": int(found["id"]), "expected_rev": int(found["rev"])})
+            detail = remote.get_work_item_detail(project_id, work_item_id) if can_read_fields else None
+            differences, representation = compare_fields(entry.get("fields") or work_item_fields(payload, key),
+                                                         detail.get("fields") or {}) if detail else ([], [])
+            if detail is None:
+                operations.append({**entry, "action": "CONFLICT", "reason": "ADOPTION_UNREADABLE",
+                                   "work_item_id": work_item_id})
+            elif differences:
+                operations.append({**entry, "action": "CONFLICT", "reason": "ADOPTION_DIFFERS",
+                                   "work_item_id": work_item_id, "differences": differences})
+            else:
+                operations.append({**entry, "action": "UNCHANGED", "reason": "ADOPTED_BY_FTD_KEY", "adopt": True,
+                                   "work_item_id": work_item_id, "expected_rev": int(detail.get("rev", found["rev"])),
+                                   **({"representation_only": representation} if representation else {})})
         elif key in reconciliation["uncertain_creates"] and not can_find:
             operations.append({**entry, "action": "CONFLICT", "reason": "UNCERTAIN_CREATE",
                                "detail": "a previous CREATE has no recorded result and the remote cannot be searched by ftd-key"})
@@ -912,6 +929,32 @@ def field_evidence(expected: Any, actual: Any) -> dict[str, str]:
     return {"expected_sha256": digest(expected), "actual_sha256": digest(actual)}
 
 
+def compare_fields(expected: dict[str, Any], actual: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Every managed field FTD would write against a remote Work Item's fields: (differences,
+    representation_only). One comparator for read-back (Verify) and adoption (PM-01). Tags: every
+    desired tag present and no stale FTD-owned tag (a person's manual tag is not a difference).
+    Steps/Description: compare_field. Everything else: exact."""
+    differences, representation = [], []
+    for name, value in expected.items():
+        if name == "System.Tags":
+            wanted, remote_tags = set(split_tags(value)), set(split_tags(actual.get(name)))
+            missing = sorted(wanted - remote_tags)
+            stale = sorted(t for t in remote_tags - wanted if ftd_owned_tag(t))  # an FTD tag no longer true
+            if missing or stale:
+                differences.append({"field": name, **({"missing_tags": missing} if missing else {}),
+                                    **({"stale_managed_tags": stale} if stale else {})})
+        elif name in STRUCTURED_FIELDS:
+            verdict = compare_field(name, value, actual.get(name))
+            if verdict == "REPRESENTATION_ONLY":
+                representation.append(name)
+            elif verdict != "EQUAL":
+                differences.append({"field": name, "class": verdict,
+                                    "evidence": field_evidence(value, actual.get(name))})
+        elif actual.get(name) != value:
+            differences.append({"field": name})
+    return differences, representation
+
+
 def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
     """The recorded read-back failure that still describes the remote (same revision, nothing
     written since), or None."""
@@ -969,24 +1012,7 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
         expected = op.get("fields") or work_item_fields(op["payload"], key)
         detail = remote.get_work_item_detail(project_id, int(entry["external_id"]))
         actual = detail.get("fields") or {}
-        differences, representation = [], []
-        for name, value in expected.items():
-            if name == "System.Tags":
-                wanted, remote_tags = set(split_tags(value)), set(split_tags(actual.get(name)))
-                missing = sorted(wanted - remote_tags)
-                stale = sorted(t for t in remote_tags - wanted if ftd_owned_tag(t))  # an FTD tag no longer true
-                if missing or stale:
-                    differences.append({"field": name, **({"missing_tags": missing} if missing else {}),
-                                        **({"stale_managed_tags": stale} if stale else {})})
-            elif name in STRUCTURED_FIELDS:
-                verdict = compare_field(name, value, actual.get(name))
-                if verdict == "REPRESENTATION_ONLY":
-                    representation.append(name)
-                elif verdict != "EQUAL":
-                    differences.append({"field": name, "class": verdict,
-                                        "evidence": field_evidence(value, actual.get(name))})
-            elif actual.get(name) != value:
-                differences.append({"field": name})
+        differences, representation = compare_fields(expected, actual)
         mismatched += bool(differences)
         unverifiable = differences and all(d.get("class") == "UNVERIFIABLE" for d in differences)
         cases.append({"export_key": key, "work_item_id": int(entry["external_id"]), "rev": detail.get("rev"),
@@ -1220,7 +1246,9 @@ def apply_publication_plan(
     if plan["summary"]["conflicts"]:
         return {**result, "status": "CONFLICTS", "reason": "resolve the plan's conflicts and prepare again"}
     project_id, plan_id = target["project"]["id"], target["plan"]["id"]
-    updates = [op for op in plan["operations"]["test_cases"] if op["action"] == "UPDATE"]
+    # every operation that relies on a remote revision: updates, and the no-write adopt/rebase
+    updates = [op for op in plan["operations"]["test_cases"]
+               if op["action"] == "UPDATE" or (op["action"] == "UNCHANGED" and op.get("expected_rev") is not None)]
     now_items = remote.get_work_items(project_id, [int(op["work_item_id"]) for op in updates]) if updates else {}
     changed = [op["export_key"] for op in updates
                if int(now_items.get(int(op["work_item_id"]), {}).get("rev", -1)) != int(op["expected_rev"])]
@@ -1243,7 +1271,8 @@ def apply_publication_plan(
         record({"event": "DONE", "kind": "create_test_plan", "plan_id": plan_id, "root_suite_id": parent_id})
     for op in plan["operations"]["test_cases"]:
         key = op["export_key"]
-        fields = op.get("fields") or (work_item_fields(op["payload"], key) if op["action"] in {"CREATE", "UPDATE"} else None)
+        writing = op["action"] in {"CREATE", "UPDATE"} or op.get("adopt")
+        fields = op.get("fields") or (work_item_fields(op["payload"], key) if writing else None)
         if op["action"] == "CREATE":
             record({"event": "INTENT", "kind": "create_test_case", "export_key": key})
             created = remote.create_test_case(project_id, fields)
@@ -1271,6 +1300,16 @@ def apply_publication_plan(
                             "tags": split_tags(fields.get("System.Tags"))}
             record({"event": "DONE", "kind": "update_test_case", "export_key": key, "rev": updated["rev"]})
             save(mapping)
+        elif op["action"] == "UNCHANGED" and op.get("adopt"):  # PM-01: adopt without a remote write
+            record({"event": "INTENT", "kind": "adopt_test_case", "export_key": key, "work_item_id": int(op["work_item_id"]),
+                    "expected_rev": int(op["expected_rev"])})
+            work_item_of[key] = int(op["work_item_id"])
+            entries[key] = {"external_id": str(op["work_item_id"]), "project_id": project_id,
+                            "last_synchronized_version": int(op["expected_rev"]), "content_hash": op["content_hash"],
+                            "field_hashes": field_hashes(fields), "structure_hashes": structure_hashes(fields),
+                            "tags": split_tags(fields.get("System.Tags"))}
+            save(mapping)
+            record({"event": "DONE", "kind": "adopt_test_case", "export_key": key, "rev": int(op["expected_rev"])})
         elif op["action"] == "UNCHANGED":
             work_item_of[key] = int(op["work_item_id"])
             if op.get("rebased_from_rev") is not None:  # unmanaged remote edit accepted: no write

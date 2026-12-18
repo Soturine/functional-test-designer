@@ -73,16 +73,71 @@ class LostCreateTests(Base):
         self.azure.create_test_case = original
         plan = self.prepare()
         operation = self.ops(plan)[lost[0]]
-        self.assertEqual(("UPDATE", "ADOPTED_BY_FTD_KEY"), (operation["action"], operation["reason"]))
+        # PM-01: the found Work Item holds exactly what FTD would write: adopted without a write
+        self.assertEqual(("UNCHANGED", "ADOPTED_BY_FTD_KEY", True), (operation["action"], operation["reason"], operation["adopt"]))
         self.assertEqual(lost, plan["reconciliation"]["adopted"])
+        before = len(self.azure.writes())
         result = pub.apply(self.plan_path, self.azure, approved=True)
         self.assertEqual("APPLIED", result["status"])
+        self.assertNotIn("update_test_case", self.azure.writes()[before:])  # the rest are the cases never created
+        self.assertIn(lost[0], self.mapping()["test_cases"])
         cases = len(json.loads((self.run.artifacts / "output" / "azure" / "azure-export-package.json")
                                .read_text(encoding="utf-8"))["test_cases"])
         self.assertEqual(cases, len(self.azure.items))  # nothing created twice
         self.assertEqual([], pub.uncertain_creates(self.run.run_dir))
         again = self.prepare()["summary"]
         self.assertEqual((0, 0, 0), (again["create_test_cases"], again["update_test_cases"], again["conflicts"]))
+
+    def _lose_mapping(self) -> tuple[str, int]:
+        """Published, then the local mapping is lost: every case is found again by its ftd-key."""
+        self.publish()
+        key, entry = next(iter(self.mapping()["test_cases"].items()))
+        (self.run.run_dir / "integration-state" / "azure-devops.json").unlink()
+        return key, int(entry["external_id"])
+
+    def test_an_adoption_candidate_that_differs_is_never_overwritten(self) -> None:
+        """PM-01: without a base, a difference may be a person's edit; it is a person's decision."""
+        key, work_item = self._lose_mapping()
+        fields = self.azure.items[work_item]["fields"]
+        fields["Microsoft.VSTS.TCM.Steps"] = '<steps id="0" last="1"></steps>'
+        fields["System.Description"] = fields["System.Description"].replace("<h3>", '<h3 style="display:none">', 1)
+        operation = self.ops(self.prepare())[key]
+        self.assertEqual(("CONFLICT", "ADOPTION_DIFFERS"), (operation["action"], operation["reason"]))
+        self.assertEqual({"Microsoft.VSTS.TCM.Steps": "MATERIAL_MISMATCH", "System.Description": "UNVERIFIABLE"},
+                         {d["field"]: d.get("class") for d in operation["differences"]})
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual('<steps id="0" last="1"></steps>', fields["Microsoft.VSTS.TCM.Steps"])
+
+    def test_an_adoption_candidate_that_cannot_be_read_is_never_adopted(self) -> None:
+        class NoDetail(FakeAzure):
+            get_work_item_detail = None
+        azure = NoDetail()
+        self.publish(azure)
+        key = next(iter(self.mapping()["test_cases"]))
+        (self.run.run_dir / "integration-state" / "azure-devops.json").unlink()
+        operation = self.ops(self.prepare(azure))[key]
+        self.assertEqual(("CONFLICT", "ADOPTION_UNREADABLE"), (operation["action"], operation["reason"]))
+
+    def test_a_reserialized_candidate_is_adopted_and_verifies(self) -> None:
+        key, work_item = self._lose_mapping()
+        fields = self.azure.items[work_item]["fields"]
+        fields["Microsoft.VSTS.TCM.Steps"] = fields["Microsoft.VSTS.TCM.Steps"].replace(
+            "</parameterizedString>", " </parameterizedString>")
+        fields["System.Tags"] += "; regression-q4"  # a person's manual tag is not a difference
+        operation = self.ops(self.prepare())[key]
+        self.assertEqual(("UNCHANGED", ["Microsoft.VSTS.TCM.Steps"]), (operation["action"], operation["representation_only"]))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        case = next(c for c in pub.verify(self.plan_path, self.azure)["test_cases"] if c["export_key"] == key)
+        self.assertEqual("VERIFIED", case["status"])
+
+    def test_a_candidate_edited_after_prepare_is_not_adopted(self) -> None:
+        key, work_item = self._lose_mapping()
+        self.prepare()
+        self.azure.edit(work_item, **{"System.Description": "<p>edited after prepare</p>"})
+        result = pub.apply(self.plan_path, self.azure, approved=True)
+        self.assertEqual(("CONFLICTS", 0), (result["status"], result["writes"]))
+        state = self.run.run_dir / "integration-state" / "azure-devops.json"
+        self.assertFalse(state.exists() and key in json.loads(state.read_text(encoding="utf-8")).get("test_cases", {}))
 
     def test_an_uncertain_create_is_never_repeated_blindly(self) -> None:
         class NoSearch(FakeAzure):
@@ -155,6 +210,15 @@ class ThreeWayTests(Base):
         self.assertEqual("Closed", self.azure.items[self.work_item]["fields"]["System.State"])
         summary = self.prepare()["summary"]
         self.assertEqual((0, 0), (summary["conflicts"], summary["update_test_cases"]))
+
+    def test_a_rebase_is_revalidated_at_apply(self) -> None:
+        """A rebase writes nothing remotely but records a revision: a newer edit must stop it."""
+        self.azure.edit(self.work_item, **{"System.State": "Closed"})
+        self.assertEqual("UNCHANGED", self.ops(self.prepare(rebase_unmanaged=True))[self.key]["action"])
+        synchronized = self.mapping()["test_cases"][self.key]["last_synchronized_version"]
+        self.azure.edit(self.work_item, **{"System.Description": "<p>edited after prepare</p>"})
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path, self.azure, approved=True)["status"])
+        self.assertEqual(synchronized, self.mapping()["test_cases"][self.key]["last_synchronized_version"])
 
     def test_a_managed_field_edited_remotely_is_never_overwritten(self) -> None:
         self.azure.edit(self.work_item, **{"System.Description": "<p>edited by a tester</p>"})

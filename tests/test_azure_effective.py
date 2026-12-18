@@ -9,6 +9,7 @@ cases minus TC-005, with TC-002 and TC-013 at their latest definitions, plus TC-
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -148,7 +149,11 @@ class EffectivePublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ado.PublicationError, "prepare again"):
             pub.apply(self.plan_path(), self.azure, approved=True)
         self.prepare_result = self.prepare()
-        self.assertEqual(1, self.prepare_result["summary"]["update_test_cases"])
+        # PM-01: the lost create holds exactly the ADR definition, so it is adopted without a write
+        self.assertEqual(0, self.prepare_result["summary"]["update_test_cases"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        adopted = [op for op in plan["operations"]["test_cases"] if op.get("reason") == "ADOPTED_BY_FTD_KEY"]
+        self.assertEqual([("UNCHANGED", True)], [(op["action"], op.get("adopt")) for op in adopted])
         self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
         self.assertEqual(self.prepare_result["summary"]["create_test_cases"] + 1, len(self.azure.items))
         self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
