@@ -18,6 +18,7 @@ from common import (
     text,
     detect_language, locale_language, normalize, normalize_identifier, stable_digest,
 )
+import profiles
 from sources import identifier_mentioned, titles_match
 
 
@@ -368,13 +369,19 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             errors.append(f"{label} exercises a claim whose destination is not TEST")
         validate_test_intent(item, label, locale, errors)
         indivisible = _text(item.get("indivisible_contract"))
-        if len(linked) > 1 and len(indivisible.split()) < 3:
+        # front T: under a consolidating profile the model may declare one case for several claims
+        consolidation = profiles.check_consolidation(item, claim_keys, context.get("profile"), label, errors)
+        for check in (consolidation or {}).get("checks", []):
+            check_locale(f"{label} check {check['claim']}", check["expected"], locale, errors)
+        if len(linked) > 1 and len(indivisible.split()) < 3 and consolidation is None:
             errors.append(
                 f"{label} exercises {len(linked)} claims; independent failure domains need "
                 "independent Test Cases unless an indivisible_contract is explained"
+                + (" or a consolidation is declared" if profiles.consolidates(context.get("profile")) else "")
             )
         signals = compound_signals(_text(item.get("expected")))
-        if signals and len(indivisible.split()) < 3 and not any(c.get("indivisible_contract") for c in linked):
+        if signals and len(indivisible.split()) < 3 and consolidation is None \
+                and not any(c.get("indivisible_contract") for c in linked):
             errors.append(f"{label} expected result looks compound ({', '.join(signals)})")
         for value in _keys(item.get("questions")):
             if value not in question_keys:
@@ -391,6 +398,7 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             "primary_type": str(item.get("primary_type", "FUNCTIONAL")),
             "priority": str(item.get("priority", "MEDIUM")),
             "indivisible_contract": indivisible or None, "event": _text(item.get("event")) or None,
+            **({"consolidation": consolidation} if consolidation else {}),
             "question_keys": _keys(item.get("questions")), "finding_keys": _keys(item.get("findings")),
             "stage": "design",
         }

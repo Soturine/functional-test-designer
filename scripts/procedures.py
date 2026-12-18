@@ -160,6 +160,8 @@ def check_claim_steps(raw: Any, test: dict[str, Any], steps: list[dict[str, Any]
     (by default every claim is credited to the oracle step). The agent decides which step observes
     what; the runtime checks the claim is the case's and the step exists."""
     if raw in (None, {}):
+        if test.get("consolidation"):
+            errors.append(f"{label} is consolidated: claim_steps must map every claim to its own step")
         return {}
     if not isinstance(raw, dict):
         errors.append(f"{label} claim_steps maps each claim id to the step that observes it")
@@ -176,6 +178,14 @@ def check_claim_steps(raw: Any, test: dict[str, Any], steps: list[dict[str, Any]
             errors.append(f"{label} claim_steps {claim} names step {step}, which has no expected result")
         else:
             result[claim] = step
+    if test.get("consolidation"):  # front T: every check of a consolidated case keeps its own verdict
+        missing = [claim for claim in test.get("claims", []) if claim not in result]
+        steps_used = list(result.values())
+        if missing:
+            errors.append(f"{label} is consolidated: claim_steps must map every claim to its own step (missing {missing})")
+        elif len(set(steps_used)) != len(steps_used):
+            errors.append(f"{label} is consolidated: two claims share one step, so their verdicts cannot be told apart; "
+                          "give each claim its own observing step")
     return result
 
 

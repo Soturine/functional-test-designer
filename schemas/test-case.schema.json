@@ -285,6 +285,7 @@
         }
       }
     },
+    "consolidation": {"type": "object", "additionalProperties": false, "required": ["kind", "rationale", "continue_after_failure", "failure_note", "checks"], "properties": {"kind": {"enum": ["SAME_ACTION_OBSERVATIONS", "SHARED_SETUP_SEQUENCE"]}, "rationale": {"type": "string", "minLength": 1}, "continue_after_failure": {"type": "boolean"}, "failure_note": {"type": "string", "minLength": 1}, "checks": {"type": "array", "minItems": 2, "items": {"type": "object", "additionalProperties": false, "required": ["claim", "claim_id", "failure_domain", "expected", "step_refs"], "properties": {"claim": {"type": "string"}, "claim_id": {"type": "string"}, "step_refs": {"type": "array", "minItems": 1, "items": {"type": "integer"}}, "failure_domain": {"type": "string", "minLength": 1}, "expected": {"type": "string", "minLength": 1}}}}}},
     "e2e_stage_map": {
       "type": "array",
       "items": {

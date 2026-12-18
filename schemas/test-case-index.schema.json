@@ -78,6 +78,7 @@
         "$ref": "#/$defs/mergeCandidate"
       }
     },
+    "generation_profile": {"type": "object", "additionalProperties": false, "required": ["granularity", "modality", "design_scope"], "properties": {"granularity": {"enum": ["LEGACY", "ATOMIC", "BALANCED", "CONSOLIDATED"]}, "modality": {"enum": ["UNSPECIFIED", "MANUAL", "ASSISTED", "AUTOMATED", "MIXED"]}, "design_scope": {"enum": ["FULL"]}}},
     "quality_gates": {
       "type": "array",
       "items": {

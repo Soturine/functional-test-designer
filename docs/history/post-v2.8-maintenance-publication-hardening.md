@@ -873,3 +873,19 @@ Observations:
 - The reported 79-case suite is private and is not reproduced here. A synthetic T04 matrix (one option choice, several input channels) is the planned stand-in.
 
 Proposed direction (to be designed and qualified, not decided): keep the canonical atomic suite as the single design authority. Express granularity, organization, selection and modality as **views projected from it**, with a many-to-many map from canonical cases to view units and per-unit results. Evolve `merge_candidates` into agent-declared execution groups verified by the runtime. Carry the effective configuration in the existing work order and fingerprint. Choose a non-colliding publisher name. The default (`legacy`/`standard`) stays byte-identical (T01). Owner decisions needed before freezing: the naming of the execution-selection option, and whether a compact view may ever be published to Azure, or stays a local manual plan until a live organization is qualified.
+
+### S.8 Front T, slice 1 — direct materialization of the chosen profile
+
+The owner's instruction of session 2 overrides the S.7 direction (views over an always-atomic suite): the design agent writes the chosen granularity **directly**, without first generating every atomic case. Canonical authority is kept per claim, not per Test Case.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Profile contract (`scripts/profiles.py`: presets, axes, precedence explicit axis > explicit preset > file axis > file preset > default, provenance) | IMPLEMENTED | `tests/test_profiles.py` |
+| Default = v2.8 bytes (nothing recorded in the run, index or work order) | IMPLEMENTED_QUALIFIED | regression firewall unchanged |
+| `BALANCED` (same-action observations) / `CONSOLIDATED` (+ shared setup) materialized directly; one check per claim with its own failure domain, expected result and distinct step; design/expansion/procedures enforce it | IMPLEMENTED | `tests/test_profiles.py` (refusals and end-to-end) |
+| Coverage alignment: expansion `covered_by` resolved per check, not per case | IMPLEMENTED | finding of this slice, fixed in it |
+| Reports, handoff and Azure package show the checks judged separately; `generation_profile` in the index, bound to its fingerprint | IMPLEMENTED | `tests/test_profiles.py` |
+| Azure publication of consolidated cases opt-in (`--publish-consolidated`, else `CONSOLIDATED_REQUIRES_OPT_IN`) | IMPLEMENTED (fake provider) | live NOT_RUN: no authorized organization |
+| `risk-focused`, `hybrid` presets; design scopes other than FULL | NOT_IMPLEMENTED (refused with `ProfileError`) | — |
+| ADR path carrying `consolidation` | LIMITATION | an ADR update of a consolidated case is not yet profile-aware |
+| `--execution-selection` view | next slice | — |

@@ -74,6 +74,11 @@ def _export_canonical_case(case: dict[str, Any]) -> dict[str, Any]:
         "requirement_refs": case.get("source_identifiers", []),
         "related_test_cases": [], "question_refs": list(case.get("question_refs", [])),
         "execution_tags": list(case.get("tags", [])),
+        **({"consolidation": {"continue_after_failure": case["consolidation"]["continue_after_failure"],
+                              "failure_note": case["consolidation"]["failure_note"],
+                              "checks": [{k: c[k] for k in ("claim_id", "step_refs", "expected")}
+                                         for c in case["consolidation"]["checks"]]}}
+           if case.get("consolidation") else {}),
         "automation_suitability": case.get("automation_suitability"),
         "automation_readiness": case.get("automation_readiness"),
         "readiness_blockers": list(case.get("readiness_blockers", [])),

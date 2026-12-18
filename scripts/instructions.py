@@ -24,6 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import profiles
 from common import USER_POST_GENERATION_ACTIONS, normalize_post_generation
 
 INPUT_NAMES = ("instructions.md", "instructions.txt", "instructions.html")  # preference order
@@ -35,7 +36,7 @@ DEFAULT_OUTPUT = ("JSON", "MARKDOWN", "HTML")
 STRATEGIES = ("MULTI_AGENT_PER_SOURCE", "MULTI_AGENT_BATCHED", "SEQUENTIAL")
 REQUEST_KEYS = {
     "schema_version", "input_file", "scope_root", "sources", "source_order", "output", "reading",
-    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation",
+    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation", "profile",
 }
 
 OUTPUT_KEYS = {"formats", "diagnostics", "locale", "output_dir"}
@@ -193,6 +194,12 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
             "output": "{formats?, diagnostics?, locale?, output_dir?} — only what the file actually asks for",
             "reading": "{strategy? (%s), worker_model?, concurrency?} — only when the file states a preference" % "/".join(STRATEGIES),
             "guidance": "[text] — any other user guidance, in the user's words",
+            "profile": "optional {preset? (legacy | standard | atomic | balanced | manual-compact), granularity? "
+                       "(LEGACY | ATOMIC | BALANCED | CONSOLIDATED), modality? (MANUAL | ASSISTED | AUTOMATED | MIXED), "
+                       "design_scope? (FULL)} — only what the user actually asks for, in any wording ('vou executar "
+                       "manualmente, agrupe o equivalente sem perder cobertura' -> manual-compact; 'todos os casos para "
+                       "automação' -> atomic). An ambiguous wish never narrows coverage: leave it out and list it under "
+                       "ambiguities",
             "seeds": "[{text, section?}] — one entry per idea; section is the user's own heading, verbatim",
             "ambiguities": "[text] — what you could not resolve; ask the user when it blocks source roles",
             "post_generation": "optional [CHAOS | AZURE_LOCAL_EXPORT] — follow-up actions the user asks for after the "
@@ -272,6 +279,7 @@ def validate_request(request: dict[str, Any], input_doc: dict[str, Any] | None) 
     for key in ("guidance", "ambiguities"):
         if not all(isinstance(item, str) for item in request.get(key) or []):
             errors.append(f"{key} must be a list of strings")
+    errors += profiles.validate(request.get("profile"))
     return errors
 
 
@@ -305,10 +313,14 @@ def effective_request(
         after, provenance["post_generation"] = explicit["post_generation"], "EXPLICIT"
     else:
         after, provenance["post_generation"] = _layer(None, request.get("post_generation"), [])
+    profile, profile_provenance = profiles.layer(
+        {"preset": explicit.get("profile"), **{axis: explicit.get(axis) for axis in profiles.AXES}}, request.get("profile"))
+    provenance.update(profile_provenance)
     return {
         "formats": formats, "diagnostics": bool(diagnostics), "locale": locale,
         "output_dir": str(output_dir), "reading": effective_reading,
         "post_generation": normalize_post_generation(after), "provenance": provenance,
+        "profile": profile,
     }
 
 

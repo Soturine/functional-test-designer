@@ -46,6 +46,7 @@ import challenge as challenge_stage  # noqa: E402
 import azure_export  # noqa: E402
 import azure_publish  # noqa: E402
 import instructions  # noqa: E402
+import profiles  # noqa: E402
 from common import normalize_post_generation, read_json  # noqa: E402
 from procedures import audit_case  # noqa: E402
 
@@ -197,7 +198,7 @@ def generate(
         run_id=run_id or time.strftime("ftd-%Y%m%d-%H%M%S"), locale=effective["locale"],
         request_text=document["text"], transcriptions=normalized.get("transcriptions"),
         formats=effective["formats"], diagnostics=effective["diagnostics"], source_order=order or None,
-        reading=effective["reading"], normalized_request=record,
+        reading=effective["reading"], normalized_request=record, profile=effective["profile"],
     )
     return {**result, "normalized_request": str(Path(result["run_dir"]) / "normalized-request.json"),
             "provenance": effective["provenance"]}
@@ -246,6 +247,14 @@ def chaos(
 
 # --- dispatch ---------------------------------------------------------------------------
 
+def _direct_profile(request: dict[str, Any]) -> dict[str, str] | None:
+    """The effective profile of a direct (programmatic) start: its own preset/axes over the default."""
+    asked = {"preset": request.get("profile"), **{axis: request.get(axis) for axis in profiles.AXES}}
+    if not any(asked.values()):
+        return None
+    return profiles.layer(asked, None)[0]
+
+
 def dispatch(intent: str, **request: Any) -> Any:
     intent = str(intent).lstrip("/$").casefold()
     if intent in RETIRED:
@@ -265,6 +274,8 @@ def dispatch(intent: str, **request: Any) -> Any:
                 explicit={"output": request.get("output"), "diagnostics": request.get("diagnostics"),
                           "locale": request.get("locale"), "output_dir": request.get("output_dir"),
                           "post_generation": parse_after(request.get("after")),
+                          "profile": request.get("profile"), "granularity": request.get("granularity"),
+                          "modality": request.get("modality"),
                           **{f"reading_{k}": v for k, v in (request.get("reading") or {}).items()}},
                 workspace=request.get("workspace"), run_id=request.get("run_id"),
             )
@@ -280,7 +291,7 @@ def dispatch(intent: str, **request: Any) -> Any:
             formats=_formats(request),
             diagnostics=bool(request.get("diagnostics", request.get("diagnostic", False))),
             source_order=request.get("source_order"), clarifications=request.get("clarifications"),
-            reading=request.get("reading"),
+            reading=request.get("reading"), profile=_direct_profile(request),
         )
     if intent == "ftd-clarify":
         questions = request.get("questions")
@@ -437,6 +448,10 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--run-id")
     gen.add_argument("--after", help="follow-up after the run: chaos,azure (local export) or none; overrides the file")
     gen.add_argument("--workspace", type=Path, help="current workspace (default: cwd)")
+    gen.add_argument("--profile", help="generation profile: " + " | ".join(sorted(profiles.PRESETS))
+                     + " (default legacy: the full atomic contract)")
+    gen.add_argument("--granularity", help="LEGACY | ATOMIC | BALANCED | CONSOLIDATED (overrides the profile)")
+    gen.add_argument("--modality", help="MANUAL | ASSISTED | AUTOMATED | MIXED (who will run the suite)")
     gen.add_argument("--reading-strategy", choices=instructions.STRATEGIES)
     gen.add_argument("--reading-worker-model")
     gen.add_argument("--reading-concurrency", type=int)
@@ -472,6 +487,7 @@ def main(argv: list[str] | None = None) -> int:
                 input_file=args.input_file, normalized=read_json(args.normalized) if args.normalized else None,
                 explicit={"output": args.output, "diagnostics": args.diagnostics or None, "locale": args.locale,
                           "output_dir": args.output_dir, "post_generation": parse_after(args.after),
+                          "profile": args.profile, "granularity": args.granularity, "modality": args.modality,
                           "reading_strategy": args.reading_strategy,
                           "reading_worker_model": args.reading_worker_model,
                           "reading_concurrency": args.reading_concurrency},

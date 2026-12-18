@@ -43,6 +43,8 @@ def map_test_case(case: dict[str, Any]) -> dict[str, Any]:
     end state and cleanup, and whether state is restored by the case itself or by a harness
     reset (state_contract). The canonical suite remains authoritative."""
     return {
+        # front T: present only for a consolidated case (legacy payloads and hashes are unchanged)
+        **({"consolidation": case["consolidation"]} if case.get("consolidation") else {}),
         "local_id": case["id"],
         "ftd_id": case.get("local_id") or str(case["id"]).rsplit(":", 1)[-1],
         "title": case["title"],
@@ -511,6 +513,12 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
         section("Request contract", [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
                                      for k, v in contract.items() if v]),
         section("Execution variants", [f"{v.get('kind')}: {v.get('description')}" for v in execution.get("variants", [])]),
+        # front T: the runner records a result per step; each check is judged on its own step
+        section("Checks judged separately (one result per step)", [
+            f"Step {', '.join(map(str, c['step_refs']))} ({c['claim_id']}): {c['expected']}"
+            for c in (payload.get("consolidation") or {}).get("checks", [])]
+            + ([f"Continue after a failed check: {'yes' if payload['consolidation']['continue_after_failure'] else 'no'}"
+                f" — {payload['consolidation']['failure_note']}"] if payload.get("consolidation") else [])),
         section("Required resources", execution.get("required_resources", [])),
         section("Environment", execution.get("environment_requirements", [])),
         "<h3>FTD metadata</h3><pre>" + FTD_METADATA_VERSION + " " + _html.escape(json.dumps(

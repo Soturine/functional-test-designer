@@ -83,6 +83,11 @@ def handoff_case(case: dict[str, Any], state: dict[str, Any], questions: dict[st
         "steps": [{"step": n, "action": s.get("action"), "expected_result": s.get("expected_result")}
                   for n, s in enumerate(case.get("steps", []), 1)],
         "oracle_steps": _oracle_steps(case),
+        # front T: a consolidated case is one execution judged as several checks, each on its own step
+        **({"checks": [{k: c[k] for k in ("claim_id", "step_refs", "expected", "failure_domain")}
+                       for c in case["consolidation"]["checks"]],
+            "continue_after_failure": case["consolidation"]["continue_after_failure"]}
+           if case.get("consolidation") else {}),
         "postconditions": list(case.get("postconditions", [])), "cleanup": list(case.get("cleanup", [])),
         "state_contract": case.get("state_contract"),
         **({"restoration": case["restoration"]} if case.get("restoration") else {}),

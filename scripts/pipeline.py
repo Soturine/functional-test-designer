@@ -43,6 +43,7 @@ from common import (  # noqa: E402
 import design as design_stage  # noqa: E402
 import expansion as expansion_stage  # noqa: E402
 import instructions as instructions_stage  # noqa: E402
+import profiles as profiles_stage  # noqa: E402
 import procedures as procedure_stage  # noqa: E402
 import reading as reading_stage  # noqa: E402
 import sources  # noqa: E402
@@ -252,6 +253,7 @@ def start_run(
     diagnostics: bool = False, source_order: list[list[str]] | None = None,
     clarifications: list[dict[str, Any]] | None = None, reading: dict[str, Any] | None = None,
     normalized_request: dict[str, Any] | None = None, supersedes: str | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Lock scope, read sources, index authority and issue the design work order.
 
@@ -370,6 +372,8 @@ def start_run(
                     "concurrency": reading_plan["concurrency"]},
         "selection_fingerprint": fingerprint,
         **({"supersedes": supersedes} if supersedes else {}),
+        # front T: recorded only when it is not the legacy default, so legacy runs stay byte-identical
+        **({"profile": dict(profile)} if not profiles_stage.is_default(profile) else {}),
         **locale_info,
     }
     write_json(run_dir / "run.json", run)
@@ -567,7 +571,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         if record["role"] == "FUNCTIONAL_AUTHORITY" and (run_dir / "authority-text" / name).is_file():
             texts[record["path"]] = (run_dir / "authority-text" / name).read_text(encoding="utf-8")
     base = {"locale": run["output_locale"], "source_records": records,
-            "authority_index": source_state["authority_index"], "authority_texts": list(texts.values())}
+            "authority_index": source_state["authority_index"], "authority_texts": list(texts.values()),
+            "profile": run.get("profile")}
     try:
         if stage == "design":
             reconciled = run_dir / "stages" / "reading.reconciliation.json"
@@ -837,8 +842,15 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
             case["expansion_checklist_item"] = test.get("pattern") or test.get("surface")
         if procedure["single_step_reason"]:
             case["single_step_reason"] = procedure["single_step_reason"]
+        if test.get("consolidation"):  # front T: one execution, one verdict per check, on its own step
+            ids = dict(zip(test.get("claim_keys") or [], test["claims"]))
+            case["consolidation"] = {**test["consolidation"], "checks": [
+                {**check, "claim_id": ids.get(check["claim"], check["claim"]),
+                 "step_refs": [procedure.get("claim_steps", {}).get(ids.get(check["claim"], check["claim"]),
+                                                                    procedure["oracle_step"])]}
+                for check in test["consolidation"]["checks"]]}
         if test["basis"] == "ACCEPTANCE":
-            if len(test["claims"]) > 1:
+            if len(test["claims"]) > 1 and not test.get("consolidation"):
                 case["atomicity_exception"] = {
                     "reason": "INDIVISIBLE_CONTRACT", "shared_failure_domain": test["indivisible_contract"],
                     "claim_ids": test["claims"],
@@ -1474,6 +1486,8 @@ def finalize_run(run_dir: Path, formats: Any = None, baseline: dict[str, Any] | 
         import benchmark
         comparison = {"status": "APPLIED"}
     canonical = build_canonical(run_dir, comparison)
+    if not profiles_stage.is_default(run.get("profile")):  # bound to the fingerprint, export and resume
+        canonical["index"]["generation_profile"] = dict(run["profile"])
     if baseline is not None:
         report = benchmark.compare_with_baseline(canonical, baseline)
         canonical["index"]["baseline_comparison"] = {"status": "APPLIED", **report["counts"]}
@@ -1737,6 +1751,8 @@ def _work_order(run_dir: Path) -> Path:
     }
     if run.get("source_order"):
         order["source_order"] = run["source_order"]
+    if stage in MODEL_STAGES and profiles_stage.guidance(run.get("profile")):
+        order["generation_profile"] = profiles_stage.guidance(run.get("profile"))
     if run.get("clarifications"):
         order["user_clarifications"] = run["clarifications"]
     if stage in MODEL_STAGES and (run_dir / "normalized-request.json").is_file():

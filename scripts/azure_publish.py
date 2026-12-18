@@ -216,7 +216,7 @@ def run_of_plan(plan_path: Path, run_id: str) -> Path:
 def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs_review: bool = True,
             include_blocked: bool = True, adr: str | None = None, review: dict[str, str] | None = None,
             selection: str = "delta", layout: str = "grouped", case_context: bool = False,
-            question_details: bool = False, **reconcile: Any) -> dict[str, Any]:
+            question_details: bool = False, publish_consolidated: bool = False, **reconcile: Any) -> dict[str, Any]:
     """Read-only: resolve the explicit target and write the local publication plan. With `adr`,
     the plan covers that finalized ADR round's delta, or with `selection="effective"` the complete
     effective suite after it (first publication after several rounds). `layout` is `grouped` or
@@ -240,6 +240,11 @@ def prepare(run_dir: Path, target: dict[str, Any], remote: Any, *, include_needs
     run_id = read_json(run_dir / "run.json")["run_id"]
     if package["source_run"]["run_id"] != run_id or package["source_run"].get("canonical_digest") != _canonical_digest(run_dir):
         raise PublicationError("PACKAGE_STALE", "the local package was not built from this run's current canonical suite")
+    consolidated = [c["export_key"] for c in package["test_cases"] if c.get("consolidation")]
+    if consolidated and not publish_consolidated:  # front T: compact publication is an explicit choice
+        raise PublicationError("CONSOLIDATED_REQUIRES_OPT_IN", f"{len(consolidated)} consolidated Test Case(s) (one "
+                               "execution judged as several checks, one result per step): pass --publish-consolidated "
+                               "to publish them, after checking that your runner records a result per step")
     mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
     source = {"run_id": run_id, "run_dir": str(run_dir), "package_path": str(package_path),
               "package_digest": file_digest(package_path), "canonical_digest": package["source_run"].get("canonical_digest")}
@@ -349,6 +354,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rename-suites", action="store_true", help="with --prepare: rename a suite whose FTD label changed")
     parser.add_argument("--rebase-unmanaged", action="store_true",
                         help="with --prepare: accept a remote edit that touched no field FTD manages instead of a conflict")
+    parser.add_argument("--publish-consolidated", action="store_true",
+                        help="with --prepare: publish consolidated Test Cases (front T), one result per step in the runner")
     parser.add_argument("--strict", action="store_true",
                         help="exit non-zero unless the phase fully succeeded: 3 conflict/review, 4 not applied, "
                              "5 read-back mismatch, 6 incomplete (1 stays an error)")
@@ -360,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         prepare_only = [flag for flag, value in (
             ("--adr", args.adr), ("--review", args.review), ("--create-plan", args.create_plan),
             ("--link-requirements", args.link_requirements), ("--rename-suites", args.rename_suites),
-            ("--rebase-unmanaged", args.rebase_unmanaged)) if value]
+            ("--rebase-unmanaged", args.rebase_unmanaged), ("--publish-consolidated", args.publish_consolidated)) if value]
         if prepare_only and not args.prepare:  # the plan already fixed these; never silently ignored (PM-06)
             raise PublicationError("OPTIONS_REQUIRE_PREPARE", f"{', '.join(prepare_only)} only take effect with "
                                    "--prepare; prepare again with them, then apply the new plan")
@@ -384,7 +391,8 @@ def main(argv: list[str] | None = None) -> int:
                              remote_for(args.organization, args.auth), adr=args.adr, review=review,
                              selection=args.selection, layout=args.layout, case_context=args.case_context,
                              question_details=args.question_details, link_requirements=args.link_requirements,
-                             rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged)
+                             rename_suites=args.rename_suites, rebase_unmanaged=args.rebase_unmanaged,
+                             publish_consolidated=args.publish_consolidated)
             print(result["preview"])
         elif args.recover:
             plan = read_json(args.recover)

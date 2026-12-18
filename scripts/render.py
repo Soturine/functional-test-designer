@@ -52,6 +52,8 @@ LABELS = {
         "open_group": "Ver Test Cases", "modal_prev": "Anterior", "modal_next": "Próximo", "requirement_filter": "Requisito",
         "request_contract": "Contrato da requisição", "execution_variants": "Variantes de execução",
         "state_contract": "Restauração de estado", "rc_method": "Método", "rc_endpoint": "Endpoint",
+        "consolidation": "Verificações julgadas separadamente", "continue_after_failure": "Continuar após uma verificação reprovada",
+        "check_step": "passo",
         "rc_parameters": "Parâmetros", "rc_body": "Corpo", "rc_fixture_pool": "Massa de fixtures",
         "rc_varies": "O que varia", "rc_measurements": "Medições",
         "SELF_CLEANING": "o próprio caso limpa (ver Limpeza)",
@@ -118,6 +120,8 @@ LABELS = {
         "open_group": "View Test Cases", "modal_prev": "Previous", "modal_next": "Next", "requirement_filter": "Requirement",
         "request_contract": "Request contract", "execution_variants": "Execution variants",
         "state_contract": "State restoration", "rc_method": "Method", "rc_endpoint": "Endpoint",
+        "consolidation": "Checks judged separately", "continue_after_failure": "Continue after a failed check",
+        "check_step": "step",
         "rc_parameters": "Parameters", "rc_body": "Body", "rc_fixture_pool": "Fixture pool",
         "rc_varies": "What varies", "rc_measurements": "Measurements",
         "SELF_CLEANING": "the case cleans up itself (see Cleanup)",
@@ -829,6 +833,12 @@ def _execution_context_markdown(case: dict[str, Any], labels: dict[str, str]) ->
     if case.get("state_contract"):
         shown = case.get("restoration") or case["state_contract"]
         sections.append(f"## {labels['state_contract']}\n{shown} — {labels[shown]}")
+    if case.get("consolidation"):
+        c = case["consolidation"]
+        sections.append(f"## {labels['consolidation']}\n" + "\n".join(
+            f"- [ ] {labels['check_step']} {', '.join(map(str, check['step_refs']))} ({check['claim_id']}): {check['expected']}"
+            for check in c["checks"]) + f"\n\n{labels['continue_after_failure']}: "
+            f"{labels['yes'] if c['continue_after_failure'] else labels['no']} — {c['failure_note']}")
     return sections
 
 
@@ -845,6 +855,13 @@ def _execution_context_html(case: dict[str, Any], labels: dict[str, str]) -> str
         parts.append(f"<p class=\"muted\"><strong>{esc(labels['state_contract'])}:</strong> "
                      f"{esc(case.get('restoration') or case['state_contract'])} — "
                      f"{esc(labels[case.get('restoration') or case['state_contract']])}</p>")
+    if case.get("consolidation"):
+        c = case["consolidation"]
+        parts.append(f"<section><h3>{esc(labels['consolidation'])}</h3><ul>" + "".join(
+            f"<li><strong>{esc(labels['check_step'])} {esc(', '.join(map(str, check['step_refs'])))}</strong> "
+            f"({esc(check['claim_id'])}): {esc(check['expected'])}</li>" for check in c["checks"])
+            + f"</ul><p class=\"muted\">{esc(labels['continue_after_failure'])}: "
+            f"{esc(labels['yes'] if c['continue_after_failure'] else labels['no'])} — {esc(c['failure_note'])}</p></section>")
     return "".join(parts)
 
 

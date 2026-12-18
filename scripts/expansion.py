@@ -15,6 +15,7 @@ from typing import Any
 
 from common import (OPPOSITE_WORDING_OVERLAP, text, StageError, grounded_alignment, jaccard, normalize,
                     normalize_identifier, locale_language, polarity_match, similarity)
+import profiles
 from design import (
     check_locale, mechanical_templates, traceability, unknown_keys, validate_questions_and_findings,
     validate_test_intent,
@@ -235,6 +236,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
                 errors.append(f"{label} must anchor to known normative claim keys")
             if any(claim["destination"] != "TEST" for claim in anchored):
                 errors.append(f"{label} anchors must be claims with destination TEST")
+        consolidation = profiles.check_consolidation(raw, anchors, context.get("profile"), label, errors)
         test = {
             "key": key, "basis": basis, "dimension": dimension,
             "claims": [claim["id"] for claim in anchored], "claim_keys": anchors,
@@ -251,6 +253,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
             "question_keys": question_refs,
             "finding_keys": [str(value) for value in raw.get("findings", []) or []],
             "event": _text(raw.get("event")) or None, "indivisible_contract": None,
+            **({"consolidation": consolidation} if consolidation else {}),
             "pattern": None, "surface": None, "stage": "expansion",
             "stages": raw.get("stages", []) if basis == "E2E" else [],
             "use_case": _text(raw.get("use_case")) or None,
@@ -441,7 +444,8 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
         if any(not _text(intent.get(field)) for field in INTENT_FIELDS):
             errors.append(f"{label} ALREADY_COVERED requires the candidate intent ({', '.join(INTENT_FIELDS)})")
             continue
-        results = [intent_alignment(intent, target, locale_language(locale)) for target in targets]
+        results = [intent_alignment(intent, view, locale_language(locale))
+                   for target in targets for view in profiles.check_views(target)]
         best = max(results, key=lambda value: sum(value["scores"].values()))
         entry["alignment"] = best
         if not any(result["aligned"] for result in results):

@@ -1,0 +1,193 @@
+"""Front T (addendum rev. 2): generation profiles as separate axes, applied directly by the model.
+The default stays the legacy contract; a consolidating profile keeps every claim witnessed by its
+own step and verdict; unimplemented scopes are refused instead of silently narrowing coverage."""
+from __future__ import annotations
+
+import copy
+import unittest
+
+from support import PackRun, by_key
+from common import StageError
+import instructions
+import profiles
+
+
+def consolidate_transfer(pack, granularity="BALANCED", kind="SAME_ACTION_OBSERVATIONS", claim_steps=None):
+    """One transfer, two observations (pallet at destination, origin free): T2 + T3 as one case."""
+    pack["profile"] = {"granularity": granularity, "modality": "MANUAL", "design_scope": "FULL"}
+    design = pack["stages"]["design"]
+    t2, t3 = by_key(design["tests"], "T2"), by_key(design["tests"], "T3")
+    t2["claims"] = ["C2", "C3"]
+    t2["expected"] = "O palete fica na posição de destino; a posição de origem fica livre."
+    t2["consolidation"] = {
+        "kind": kind, "continue_after_failure": True,
+        "rationale": "a mesma transferência produz as duas observações sem nova preparação",
+        "failure_note": "se o palete não chegar ao destino, a verificação da origem continua informativa",
+        "checks": [{"claim": "C2", "failure_domain": t2["failure_domain"], "expected": "O palete fica na posição de destino."},
+                   {"claim": "C3", "failure_domain": t3["failure_domain"], "expected": t3["expected"]}]}
+    design["tests"] = [t for t in design["tests"] if t["key"] != "T3"]
+    procedures = pack["stages"]["procedures"]["procedures"]
+    t2p, t3p = (next(p for p in procedures if p["test"] == key) for key in ("T2", "T3"))
+    t2p["steps"] = t2p["steps"] + [copy.deepcopy(t3p["steps"][-1])]
+    t2p["claim_steps"] = {"C2": 2, "C3": 3} if claim_steps is None else claim_steps
+    t2p["oracle_step"] = 2 if "oracle_step" in t2p else t2p.get("oracle_step")
+    pack["stages"]["procedures"]["procedures"] = [p for p in procedures if p["test"] != "T3"]
+    # what referred to T3 now refers to the case that carries its check
+    def drop_t3_stage(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("stages"), list):
+                node["stages"] = [st for st in node["stages"] if not (isinstance(st, dict) and st.get("test") == "T3")]
+            for value in node.values():
+                drop_t3_stage(value)
+        elif isinstance(node, list):
+            for value in node:
+                drop_t3_stage(value)
+    drop_t3_stage(pack["stages"]["expansion"])  # a journey no longer composes a stage the case already carries
+    pack["stages"]["expansion"] = __import__("json").loads(
+        __import__("json").dumps(pack["stages"]["expansion"]).replace('"T3"', '"T2"'))
+
+
+class ProfileContractTests(unittest.TestCase):
+    def test_the_default_is_the_legacy_contract(self) -> None:
+        self.assertEqual((profiles.DEFAULT, "DEFAULT"),
+                         (profiles.layer({}, None)[0], profiles.layer({}, None)[1]["profile.granularity"]))
+        self.assertTrue(profiles.is_default(None) and profiles.is_default(profiles.DEFAULT))
+        self.assertIsNone(profiles.guidance(profiles.DEFAULT))
+
+    def test_explicit_beats_instructions_beats_presets_beats_default(self) -> None:
+        effective, provenance = profiles.layer({"modality": "AUTOMATED"}, {"preset": "manual-compact"})
+        self.assertEqual({"granularity": "CONSOLIDATED", "modality": "AUTOMATED", "design_scope": "FULL"}, effective)
+        self.assertEqual(("INSTRUCTIONS_PRESET", "EXPLICIT", "DEFAULT"),
+                         (provenance["profile.granularity"], provenance["profile.modality"], provenance["profile.design_scope"]))
+        effective, provenance = profiles.layer({"preset": "atomic"}, {"granularity": "CONSOLIDATED"})
+        self.assertEqual(("ATOMIC", "EXPLICIT_PRESET"), (effective["granularity"], provenance["profile.granularity"]))
+
+    def test_unimplemented_or_unknown_requests_are_refused_not_narrowed(self) -> None:
+        for request in ({"preset": "risk-focused"}, {"preset": "hybrid"}, {"design_scope": "IMPACTED"},
+                        {"granularity": "TINY"}, {"preset": "detailed"}, {"surprise": 1}):
+            with self.subTest(request=request):
+                self.assertTrue(profiles.validate(request))
+        with self.assertRaises(profiles.ProfileError):
+            profiles.layer({"preset": "risk-focused"}, None)
+
+    def test_the_instructions_normalization_carries_the_profile(self) -> None:
+        request = {"profile": {"preset": "balanced"}}
+        self.assertEqual([], instructions.validate_request(request, None))
+        effective = instructions.effective_request(request, {"modality": "MANUAL"}, default_output_dir=__import__("pathlib").Path("."))
+        self.assertEqual({"granularity": "BALANCED", "modality": "MANUAL", "design_scope": "FULL"}, effective["profile"])
+        self.assertEqual("EXPLICIT", effective["provenance"]["profile.modality"])
+        self.assertTrue(instructions.validate_request({"profile": {"preset": "hybrid"}}, None))
+
+
+class ConsolidatedMaterializationTests(unittest.TestCase):
+    def run_pack(self, mutate):
+        run = PackRun("logistics-storage", mutate)
+        self.addCleanup(run.close)
+        return run
+
+    def test_a_declared_consolidation_is_materialized_directly_with_one_verdict_per_check(self) -> None:
+        run = self.run_pack(consolidate_transfer)
+        started = run.start()
+        order = __import__("json").loads(open(started["work_order"], encoding="utf-8").read())
+        self.assertEqual("BALANCED", order["generation_profile"]["profile"]["granularity"])
+        for stage in ("design", "expansion", "procedures"):
+            run.submit(stage)
+        __import__("pipeline").finalize_run(run.run_dir, ["JSON"])
+        index = run.output("test-cases.json")
+        self.assertEqual("BALANCED", index["generation_profile"]["granularity"])
+        case = next(run.output(f"test-cases/{c['id']}.json") for c in index["test_cases"]
+                    if c["title"] == by_key(run.pack["stages"]["design"]["tests"], "T2")["title"])
+        self.assertEqual("SAME_ACTION_OBSERVATIONS", case["consolidation"]["kind"])
+        self.assertNotIn("atomicity_exception", case)
+        steps = {m["claim_id"]: m["step_refs"] for m in case["claim_exercise_map"]}
+        self.assertEqual(2, len(steps))
+        self.assertEqual(2, len({tuple(v) for v in steps.values()}))  # each check judged on its own step
+        checks = case["consolidation"]["checks"]
+        self.assertEqual(steps, {c["claim_id"]: c["step_refs"] for c in checks})
+        __import__("pipeline").render_run(run.run_dir, ["MARKDOWN", "HTML"])
+        output = run.artifacts / "output"
+        markdown = next((output / "test-cases-md").glob(f"{case['id']}*.md")).read_text(encoding="utf-8")
+        self.assertIn("## Verificações julgadas separadamente", markdown)
+        self.assertEqual(2, markdown.count("- [ ] passo "))
+        self.assertIn("Verificações julgadas separadamente", (output / "report.html").read_text(encoding="utf-8"))
+        handoff = __import__("handoff").build_handoff(run.run_dir)
+        entry = next(c for c in handoff["test_cases"] if c["case_id"] == case["id"])
+        self.assertEqual(sorted(steps.items()), sorted((c["claim_id"], c["step_refs"]) for c in entry["checks"]))
+        others = [c for c in handoff["test_cases"] if c["case_id"] != case["id"]]
+        self.assertTrue(others and all("checks" not in c for c in others))  # legacy cases unchanged
+
+    def test_consolidated_publication_is_opt_in_and_reads_back_with_one_result_per_step(self) -> None:
+        import azure_export
+        import azure_publish
+        from integrations.azure_devops import PublicationError
+        from test_azure_publish import TARGET, FakeAzure
+        run = self.run_pack(consolidate_transfer)
+        run.finalize(("JSON",))
+        azure_export.convert_run(run.run_dir)
+        azure = FakeAzure()
+        with self.assertRaises(PublicationError) as raised:
+            azure_publish.prepare(run.run_dir, TARGET, azure)
+        self.assertEqual("CONSOLIDATED_REQUIRES_OPT_IN", raised.exception.code)
+        plan = azure_publish.prepare(run.run_dir, TARGET, azure, publish_consolidated=True)
+        self.assertEqual("APPLIED", azure_publish.apply(plan["plan"], azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", azure_publish.verify(plan["plan"], azure)["status"])
+        descriptions = [item["fields"]["System.Description"] for item in azure.items.values()]
+        self.assertEqual(1, sum("Checks judged separately" in d for d in descriptions))
+
+    def test_legacy_runs_refuse_a_consolidation(self) -> None:
+        def legacy(pack):
+            consolidate_transfer(pack)
+            pack.pop("profile")
+        run = self.run_pack(legacy)
+        run.start()
+        with self.assertRaisesRegex(StageError, "declares a consolidation, but the run's granularity LEGACY"):
+            run.submit("design")
+
+    def test_balanced_refuses_a_shared_setup_sequence_consolidated_accepts_it(self) -> None:
+        run = self.run_pack(lambda pack: consolidate_transfer(pack, kind="SHARED_SETUP_SEQUENCE"))
+        run.start()
+        with self.assertRaisesRegex(StageError, "consolidation.kind must be one of"):
+            run.submit("design")
+        run = self.run_pack(lambda pack: consolidate_transfer(pack, granularity="CONSOLIDATED", kind="SHARED_SETUP_SEQUENCE"))
+        run.start()
+        run.submit("design")
+
+    def test_checks_that_share_a_step_or_lack_one_are_refused(self) -> None:
+        for claim_steps, message in (({"C2": 2, "C3": 2}, "two claims share one step"),
+                                     ({"C2": 2}, "missing"), ({}, "must map every claim")):
+            with self.subTest(claim_steps=claim_steps):
+                run = self.run_pack(lambda pack: consolidate_transfer(pack, claim_steps=claim_steps))
+                run.through("expansion")
+                with self.assertRaisesRegex(StageError, message):
+                    run.submit("procedures")
+
+    def test_an_undeclared_merge_stays_refused_even_when_consolidating(self) -> None:
+        def undeclared(pack):
+            consolidate_transfer(pack)
+            del by_key(pack["stages"]["design"]["tests"], "T2")["consolidation"]
+        run = self.run_pack(undeclared)
+        run.start()
+        with self.assertRaisesRegex(StageError, "or a consolidation is declared"):
+            run.submit("design")
+
+    def test_every_check_must_be_described(self) -> None:
+        def partial(pack):
+            consolidate_transfer(pack)
+            by_key(pack["stages"]["design"]["tests"], "T2")["consolidation"]["checks"].pop()
+        run = self.run_pack(partial)
+        run.start()
+        with self.assertRaisesRegex(StageError, "checks must describe each claim of the case exactly once"):
+            run.submit("design")
+
+    def test_a_consolidation_must_say_why(self) -> None:
+        def vague(pack):
+            consolidate_transfer(pack)
+            by_key(pack["stages"]["design"]["tests"], "T2")["consolidation"].update(rationale="same", continue_after_failure="yes")
+        run = self.run_pack(vague)
+        run.start()
+        with self.assertRaisesRegex(StageError, "rationale must say why"):
+            run.submit("design")
+
+
+if __name__ == "__main__":
+    unittest.main()
