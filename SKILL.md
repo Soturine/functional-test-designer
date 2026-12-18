@@ -58,7 +58,7 @@ finalize (runtime)  validation (8 gates) → canonical state → HTML / JSON / M
 python scripts/pipeline.py start --workspace <root> --source "<selector>=FUNCTIONAL_AUTHORITY" \
     [--source "<selector>=IMPLEMENTATION_EVIDENCE" ...] --artifact-root <dest> --run-id <id> [--locale pt-BR]
 # read <run>/work-order.json, write the stage payload, then:
-python scripts/pipeline.py submit --run <run> --stage design --file design.json
+python scripts/pipeline.py submit --run <run> --stage design --file design.json [--executed-by <model that ran>]
 python scripts/pipeline.py submit --run <run> --stage expansion --file expansion.json
 python scripts/pipeline.py submit --run <run> --stage procedures --file procedures.json
 python scripts/pipeline.py finalize --run <run> --formats HTML,JSON,MARKDOWN
