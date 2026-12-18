@@ -1574,3 +1574,60 @@ Archives are reproducible: entries are sorted, timestamps fixed, permissions nor
 - DGF-09: IMPLEMENTED as optional packaging, QUALIFIED locally plus a host listing and substitution check. ADK stays a research alternative, not implemented.
 
 **Next concrete step:** reconcile sections O, P, Q, R and T against the code, and run every feasible synthetic EFF, LOCAL, SCALE and DGF control (S.34).
+
+### S.34 Adaptive generation agents: plan per stage and batch preflight (O/P/Q)
+
+**Scope.** These are the agents that generate an FTD stage, not the execution order of Test Cases (PM-33). Before this, agent parallelism existed only for reading: one reader per selector, in waves bounded by a declared or default concurrency of 8. Design, expansion and procedures were one central submission each. Procedures already accepted one batch file per Scenario Family. Nothing adapted the number of agents to the host, the allowance or a local model, and no worker could check its own batch.
+
+**`scripts/agent_plan.py`.** It reads the stage's work order and writes `agent-plan.json`. It spawns nothing, picks no model and contacts nothing.
+
+| Stage | Mode | Units |
+| --- | --- | --- |
+| reading | PARALLEL or SEQUENTIAL | one reader per selector with pending files |
+| design | CENTRAL | one agent reconciles every authority, conflict and shared state |
+| expansion | CENTRAL | one review across all dimensions, removing duplicates between them |
+| procedures | PARALLEL or SEQUENTIAL | one worker per Scenario Family batch |
+
+Concurrency is the smallest of the following bounds. Each applied bound is listed with its reason and a `binding` flag:
+- units;
+- the host's declared agent limit (unknown means 4);
+- the user's cap;
+- `limited` allowance (1 agent, so an interrupted session loses the least and context is not multiplied: EFF-C08);
+- local-model slots.
+
+Local slots come from the `host_resources` admission estimate, counting the weights once per shared instance and the KV cache per concurrent request (LOCAL-C04 accounting). A local model that does not fit gives BLOCKED with a reason and no cloud fallback (LOCAL-C12).
+
+Area models (`--area-model FAMILY=MODEL`) are requested per unit on top of the stage model. Area names that match no unit are reported, not dropped. The rules state that a worker never submits the official stage, and that the host reports what actually ran (`--executed-by` and `--agents`).
+
+**Batch preflight.** `submit --check --batch <family|id>` (procedures only, check only):
+- the batch's Test Cases are the whole scope for completeness;
+- a procedure outside the batch and the plan-wide fields (`execution_plan`, `variant_matrices`) are refused;
+- nothing is recorded, not even the EFF-C04 draft, so one worker cannot overwrite the stage draft the central agent patches;
+- recording a batch is refused.
+
+The central agent merges the batch files and submits the stage whole through every gate.
+
+**Qualification:** `tests/test_agent_plan.py`, 9 tests:
+- the binding bound and its explanation;
+- limited allowance stops admission;
+- slot accounting, where a longer context gives fewer slots and an oversized model gives 0;
+- design and expansion stay central;
+- parallel procedures in waves with area models and unused areas;
+- no Test Case owned by two workers;
+- BLOCKED local model;
+- invalid limits refused;
+- per-family preflight, after which the merged stage is accepted and a single batch alone is refused;
+- out-of-scope, plan-wide and unknown-family batches refused.
+
+Python 3.11: 69 OK together with `test_repair`, `test_pipeline`, the offline guard, both regression firewalls and docs.
+
+**Disposition of the O/P/Q items this touches:**
+
+| Item | Status | Open |
+| --- | --- | --- |
+| O/P adaptive concurrency of generation agents | IMPLEMENTED (local mechanics) | Measured serial vs parallel on a real host (EFF-C08 measurement, LOCAL-C07, LOCAL-C09): BLOCKED |
+| DGF-08 per-area model assignment | PARTIAL: requested per area and recorded in the plan | Per-unit attribution of what ran is still per stage (`--executed-by` on the merged stage); a delegated vs central quality comparison needs paired real-host runs |
+| DGF-06 context and delegation | PARTIAL: stage packets, batches, plan | Real-host token accounting |
+| LOCAL-C04 and LOCAL-C12 | Synthetic mechanics QUALIFIED | Measured peaks against estimates need a local runtime (BLOCKED) |
+
+**Next concrete step:** the Project Context Layer directive. Version it, audit the existing mechanisms, then build the minimal increment (S.35).

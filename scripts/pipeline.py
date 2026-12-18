@@ -604,15 +604,23 @@ def _all_tests(run_dir: Path) -> list[dict[str, Any]]:
 
 
 def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool = False,
-                 execution: dict[str, Any] | None = None) -> dict[str, Any]:
+                 execution: dict[str, Any] | None = None, batch: list[str] | None = None) -> dict[str, Any]:
     """Validate one model stage against runtime-owned facts and record it. With `check` (DF-09
     preflight) the same validation runs and nothing is recorded: no stage file, no rejection
-    count, no advance, so a batch can be checked before it is submitted."""
+    count, no advance, so a batch can be checked before it is submitted.
+
+    `batch` (procedures, with `check` only) lets one parallel worker preflight its own unit: the
+    Test Cases of the named Scenario Families or ids are the whole scope, a procedure outside it is
+    refused, and plan-wide fields (execution_plan, variant_matrices) stay with the central agent.
+    It records nothing, not even a draft. The central agent still submits the merged stage whole."""
     run_dir = Path(run_dir).resolve()
     run, source_state = _load(run_dir)
     state = _state(run_dir)
     if stage not in MODEL_STAGES:
         raise ValueError(f"unknown model stage {stage!r}; expected one of {list(MODEL_STAGES)}")
+    if batch is not None and (stage != "procedures" or not check):
+        raise ValueError("a batch is only preflighted (check) in the procedures stage; the central agent submits "
+                         "the merged stage")
     if state.get("status") != "IN_PROGRESS" or state.get("next_stage") != stage:
         raise IntegrityError(f"stage {stage} is not the next stage (next: {state.get('next_stage')})")
     if not isinstance(payload, dict):
@@ -677,6 +685,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
             design, expanded = _result(run_dir, "design"), _result(run_dir, "expansion")
             tests = [*design["tests"], *expanded["tests"]]
             questions = [*design["questions"], *expanded["questions"]]
+            if batch is not None:
+                tests = _batch_scope(tests, batch, payload)
             snapshot_paths = sorted((evidence_dir / "text").glob("*.txt"))
             result = procedure_stage.validate_procedures(payload, {
                 **base, "tests": tests, "question_keys": [q["key"] for q in questions],
@@ -692,7 +702,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         if ref_errors:
             raise StageError(stage, ref_errors)
     except StageError:
-        _write_draft(run_dir, stage, payload)  # EFF-C04: the next attempt may send only repaired items
+        if batch is None:
+            _write_draft(run_dir, stage, payload)  # EFF-C04: the next attempt may send only repaired items
         if check:
             raise
         rejections = state.get("rejections", {})
@@ -701,8 +712,10 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         raise
     result["evidence_references_checked"] = checked
     if check:
-        _write_draft(run_dir, stage, payload)
-        return {"stage": stage, "recorded": False, "valid": True, "warnings": result.get("warnings", [])}
+        if batch is None:  # a worker's batch never replaces the stage draft the central agent patches
+            _write_draft(run_dir, stage, payload)
+        return {"stage": stage, "recorded": False, "valid": True, "warnings": result.get("warnings", []),
+                **({"batch": sorted(batch)} if batch is not None else {})}
     draft_path(run_dir, stage).unlink(missing_ok=True)
     stages_dir = run_dir / "stages"
     payload_path, result_path = stages_dir / f"{stage}.payload.json", stages_dir / f"{stage}.result.json"
@@ -797,6 +810,24 @@ def items_named(payload: dict[str, Any], errors: list[str]) -> dict[str, list[st
             if hits:
                 named[ident.split(":", 1)[1]] = hits
     return named
+
+
+def _batch_scope(tests: list[dict[str, Any]], batch: list[str], payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Test Cases one procedures worker owns: named by Scenario Family, id or key."""
+    wanted = {str(b).strip() for b in batch if str(b).strip()}
+    scope = [t for t in tests if wanted & {t.get("family"), t["id"], t["key"]}]
+    known = {v for t in tests for v in (t.get("family"), t["id"], t["key"]) if v}
+    errors = [f"batch names unknown Scenario Family or Test Case {name!r}" for name in sorted(wanted - known)]
+    if not wanted:
+        errors.append("batch names no Scenario Family or Test Case")
+    refs = {v for t in scope for v in (t["id"], t["key"])}
+    errors += [f"batch procedure for {item.get('test')!r} is outside this batch"
+               for item in payload.get("procedures", []) or [] if str(item.get("test", "")).strip() not in refs]
+    errors += [f"{key} is plan-wide: the central agent adds it to the merged stage, not a batch"
+               for key in ("execution_plan", "variant_matrices") if key in payload]
+    if errors:
+        raise StageError("procedures", errors)
+    return scope
 
 
 def merge_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
@@ -2080,6 +2111,9 @@ def main(argv: list[str] | None = None) -> int:
                              "payload of this stage (by key/test/id; remove: {field: [ids]}) and validate it whole")
     submit.add_argument("--file", required=True, type=Path, action="append",
                         help="stage payload; repeat to merge batch files (e.g. one per Scenario Family)")
+    submit.add_argument("--batch", action="append", default=[], metavar="FAMILY_OR_ID",
+                        help="with --check in procedures: preflight one parallel worker's Scenario Family (or ids); "
+                             "repeatable; records nothing")
     submit.add_argument("--executed-by", metavar="MODEL", help="the model that actually ran this stage (recorded)")
     submit.add_argument("--agents", type=int, help="with --executed-by: how many agents ran it")
     submit.add_argument("--input-tokens", type=int, help="with --executed-by: input tokens the host reported (never estimate)")
@@ -2121,8 +2155,10 @@ def main(argv: list[str] | None = None) -> int:
                 if not draft.is_file():
                     parser.error(f"--patch needs an earlier refused or checked payload of {args.stage} ({draft})")
                 payload = patch_payload(read_json(draft), payload)
+            if args.batch and (not args.check or args.patch):
+                parser.error("--batch preflights one worker's unit: use it with --check and without --patch")
             result = submit_stage(args.run, args.stage, payload,
-                                  check=args.check,
+                                  check=args.check, batch=args.batch or None,
                                   execution={"model": args.executed_by, "agents": args.agents,
                                              "input_tokens": args.input_tokens, "output_tokens": args.output_tokens}
                                   if args.executed_by else None)
