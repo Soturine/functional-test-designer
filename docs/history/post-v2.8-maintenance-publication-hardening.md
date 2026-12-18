@@ -806,6 +806,8 @@ Owner decisions pending:
 
 ### S.5 Handoff — resume on another machine
 
+The owner's addendum ([directive-post-v2.8-addendum-profiles.md](directive-post-v2.8-addendum-profiles.md): front T, generation profiles and granularity; controls T01–T11, all NOT_RUN) complements the directive. It adds no new canonical IDs here until its items are audited and scheduled.
+
 Session paused 2026-12-17 by the owner. The current, more complete checkpoint (commits, what is qualified versus WIP, interrupted runs, the next exact step) is [HANDOFF.md](HANDOFF.md). The PM-29 commit `9c71382` is WIP: only its targeted tests ran.
 
 ```text
