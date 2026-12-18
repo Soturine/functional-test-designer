@@ -480,6 +480,8 @@ def validate_challenge_payload(payload: dict[str, Any], context: dict[str, Any])
         variants = check_execution_variants(
             item.get("execution_variants"), label, {row["name"] for row in test_data},
             " ".join([*preconditions, *(s["action"] for s in normalized_steps)]), locale, errors)
+        for variant in variants:
+            _validate_evidence_refs(variant["evidence_refs"], label, known_sources, context["source_lines"], errors)
         contract = check_request_contract(item.get("request_contract"), label, related_numbers, errors)
         if set(tags) & LOAD_TAGS and contract is None and any(NAMED_REQUEST.search(s["action"]) for s in normalized_steps):
             errors.append(

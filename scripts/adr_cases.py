@@ -143,7 +143,10 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
         ref = str(item.get("test") or "")
         entry = next((e for e in writes if ref in {e["id"], e["key"]}), None)
         label = f"procedure for {ref or '<missing>'}"
-        for evidence in [r for r in item.get("evidence_refs", []) or [] if isinstance(r, dict)]:
+        refs = [r for r in item.get("evidence_refs", []) or [] if isinstance(r, dict)]
+        refs.extend(ref for variant in validated.get((entry or {}).get("id"), {}).get("execution_variants", [])
+                    for ref in variant["evidence_refs"])
+        for evidence in refs:
             source = str(evidence.get("source", ""))
             if source not in known_sources:
                 errors.append(f"{label} evidence_refs source {source!r} is neither an ADR file nor a parent source")

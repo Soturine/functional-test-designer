@@ -818,30 +818,46 @@ def validate_variant_matrices(raw: Any, by_ref: dict[str, dict[str, Any]],
 
 
 def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text: str, locale: str,
-                             errors: list[str]) -> list[dict[str, str]]:
+                             errors: list[str]) -> list[dict[str, Any]]:
     """Other ways to run the same case. Each cites evidence and names the concrete resource it
     runs through: a described fixture the case itself already uses, never one a neighbouring
     scenario happens to use. Shared by canonical procedures and post-suite cases."""
     variants = []
+    if raw is not None and not isinstance(raw, list):
+        errors.append(f"{label} execution_variants must be a list")
+        return variants
     for variant in raw or []:
         variant = variant if isinstance(variant, dict) else {}
         kind, description = _text(variant.get("kind")), _text(variant.get("description"))
-        evidence = [ref for ref in variant.get("evidence_refs") or [] if isinstance(ref, dict) and _text(ref.get("source"))]
+        refs = variant.get("evidence_refs") or []
         resources = [name for name in FIXTURE_NAME.findall(description)
                      if name in fixtures and re.search(rf"\b{re.escape(name)}\b", case_text)]
         if kind not in EXECUTION_VARIANT_KINDS:
             errors.append(f"{label} execution_variants kind must be one of {EXECUTION_VARIANT_KINDS}")
         elif len(description.split()) < 4:
             errors.append(f"{label} execution variant {kind} must describe how that execution differs")
-        elif not evidence:
-            errors.append(f"{label} execution variant {kind} needs evidence_refs showing that this case can run that way")
+        elif (not isinstance(refs, list) or not refs or any(
+                not isinstance(ref, dict) or not _text(ref.get("source")) or not _text(ref.get("reference"))
+                for ref in refs)):
+            errors.append(f"{label} execution variant {kind} needs evidence_refs showing that this case can run that way "
+                          "(source and locator for each reference)")
         elif not resources:
             errors.append(
                 f"{label} execution variant {kind} must name the concrete resource it runs through: a fixture "
                 "described in test_data that this case's preconditions or steps already use")
         else:
             check_locale(f"{label}.execution_variant", description, locale, errors)
-            variants.append({"kind": kind, "description": description})
+            evidence = []
+            for ref in refs:
+                normalized = {"source": _text(ref["source"]), "reference": _text(ref["reference"])}
+                bounds = {key: ref[key] for key in ("line_start", "line_end") if key in ref}
+                if (any(type(bound) is not int or bound < 1 for bound in bounds.values())
+                        or "line_end" in bounds and "line_start" not in bounds):
+                    errors.append(f"{label} execution variant {kind} has an invalid evidence line range")
+                normalized.update(bounds)
+                if normalized not in evidence:
+                    evidence.append(normalized)
+            variants.append({"kind": kind, "description": description, "evidence_refs": evidence})
     return variants
 
 

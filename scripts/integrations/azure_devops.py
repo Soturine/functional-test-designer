@@ -573,6 +573,13 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
             for row in payload.get("test_data", [])]
     execution = payload.get("execution", {})
     contract = execution.get("request_contract") or {}
+    variant_lines = []
+    for variant in execution.get("variants", []):
+        variant_lines.append(f"{variant.get('kind')}: {variant.get('description')}")
+        for ref in variant.get("evidence_refs", []):
+            line = ref.get("line_start")
+            line_range = f":{line}-{ref.get('line_end', line)}" if line is not None else ""
+            variant_lines.append(f"Variant source: {ref['source']}{line_range} ({ref['reference']})")
     description = "".join([
         section("FTD execution status", execution_status_lines(payload)),
         section("What is missing before execution", [
@@ -592,7 +599,7 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
                 if execution.get("state_contract") else []),
         section("Request contract", [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
                                      for k, v in contract.items() if v]),
-        section("Execution variants", [f"{v.get('kind')}: {v.get('description')}" for v in execution.get("variants", [])]),
+        section("Execution variants", variant_lines),
         # front T: the runner records a result per step; each check is judged on its own step
         section("Checks judged separately (one result per step)", [
             f"Step {', '.join(str(n + (1 if setup_step_of(payload) else 0)) for n in c['step_refs'])} ({c['claim_id']}): "

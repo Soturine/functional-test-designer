@@ -28,8 +28,58 @@ import adr_support as fx  # noqa: E402
 import azure_export as az  # noqa: E402
 import azure_publish as pub  # noqa: E402
 import workflow  # noqa: E402
+from common import StageError  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
 from test_azure_publish import ORG, TARGET, FakeAzure  # noqa: E402
+
+
+class VariantEvidencePublicationTests(unittest.TestCase):
+    def test_variant_evidence_survives_a_later_patch_and_remote_read_back(self) -> None:
+        fixture = fx.AdrRun()
+        self.addCleanup(fixture.close)
+        fx.write_corpus(fixture.corpus)
+        procedures = fx.procedures()
+        refs = [
+            {"source": fx.ADR_FILE, "reference": "Physical client instructions"},
+            {"source": "docs/requirements.md", "reference": "FR-01", "line_start": 3, "line_end": 4},
+        ]
+        (fixture.corpus / fx.ADR_FILE).write_text(
+            fx.ADR_TEXT + "\nPhysical client instructions: the legacy invitation link opens on a handheld client.\n",
+            encoding="utf-8")
+        variant = {"kind": "PHYSICAL_DEVICE",
+                   "description": "Open the legacy link received by EMAIL_LEGACY on a handheld client.",
+                   "evidence_refs": [{"source": "unselected.md", "reference": "Instructions"}]}
+        procedures["procedures"][1]["execution_variants"] = [variant]
+        first = adr.start_adr(fixture.run_dir, fixture.corpus)["adr_run_id"]
+        adr.submit_analysis(fixture.run_dir, first, fx.analysis())
+        with self.assertRaisesRegex(StageError, "neither an ADR file nor a parent source"):
+            adr.submit_procedures(fixture.run_dir, first, procedures)
+        variant["evidence_refs"] = [*refs, refs[0]]
+        adr.submit_procedures(fixture.run_dir, first, procedures)
+        adr.finalize_adr(fixture.run_dir, first)
+
+        (fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
+        updated = fx.round2_procedures()
+        fields = updated["procedures"][0]
+        updated["procedures"][0] = {"test": fields["test"], "patch": {
+            **{key: value for key, value in fields.items() if key != "test"}, "oracle_step": 2,
+        }}
+        second = fixture.round(fx.round2_analysis(), updated)["adr_run_id"]
+        effective = adr.load_effective(fixture.run_dir, second)
+        case = next(case for case in effective["cases"] if case["id"] == "TC-013")
+        self.assertEqual(refs, case["execution_variants"][0]["evidence_refs"])
+        package = adr_azure.build_effective_package(fixture.run_dir, effective)
+        record = next(case for case in package["test_cases"] if case["export_key"] == "adr:TC-013")
+        self.assertEqual(refs, record["execution_variants"][0]["evidence_refs"])
+        azure = FakeAzure()
+        result = pub.prepare(fixture.run_dir, TARGET, azure, adr=second, selection="effective")
+        plan = Path(result["plan"])
+        self.assertEqual("APPLIED", pub.apply(plan, azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", pub.verify(plan, azure)["status"])
+        wid = int(ado.load_integration_state(fixture.run_dir)["test_cases"]["adr:TC-013"]["external_id"])
+        description = azure.items[wid]["fields"]["System.Description"]
+        self.assertIn("Variant source: docs/requirements.md:3-4 (FR-01)", description)
+        self.assertIn(f"Variant source: {fx.ADR_FILE} (Physical client instructions)", description)
 
 
 class EffectivePublicationTests(unittest.TestCase):
