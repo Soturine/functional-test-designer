@@ -1041,7 +1041,7 @@ def recovery_preview(plan: dict[str, Any], remote: Any, mapping: dict[str, Any],
         if rev != produced:
             cases.append({**case, "outcome": "CONFLICT", "reason": "REMOTE_CHANGED_AFTER_WRITE", "expected_rev": produced})
             continue
-        expected = op.get("fields") or work_item_fields(op["payload"], key)
+        expected = written_fields(op, key)
         differences, representation = compare_fields(expected, detail.get("fields") or {})
         if differences:
             cases.append({**case, "outcome": "CONFLICT", "reason": "WRITTEN_CONTENT_DIFFERS", "differences": differences})
@@ -1057,6 +1057,18 @@ def recovery_preview(plan: dict[str, Any], remote: Any, mapping: dict[str, Any],
         summary[case["outcome"]] = summary.get(case["outcome"], 0) + 1
     return {"schema_version": "1", "operation": "RECOVERY_PREVIEW", "generated_at": _now(),
             "target": plan["target"], "cases": cases, "summary": summary}
+
+
+def written_fields(op: dict[str, Any], key: str) -> dict[str, Any]:
+    """The fields an applied operation wrote, from the writer that produced its content hash: a
+    plan prepared by v2.8.0 wrote step text with the earlier single escaping, so its read-back and
+    recovery compare with that, not with what today's writer would emit."""
+    if op.get("fields"):
+        return op["fields"]
+    for step_text in ("html", "legacy"):
+        if op.get("content_hash") == publication_hash(op["payload"], key, step_text=step_text):
+            return work_item_fields(op["payload"], key, step_text=step_text)
+    return work_item_fields(op["payload"], key)
 
 
 def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
@@ -1113,7 +1125,7 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
             cases.append({"export_key": key, "status": "MISSING", "reason": "no mapping entry after apply"})
             mismatched += 1
             continue
-        expected = op.get("fields") or work_item_fields(op["payload"], key)
+        expected = written_fields(op, key)
         detail = remote.get_work_item_detail(project_id, int(entry["external_id"]))
         actual = detail.get("fields") or {}
         differences, representation = compare_fields(expected, actual)

@@ -114,7 +114,7 @@ def recover(plan_path: Path, remote: Any, *, approved: bool = False) -> dict[str
     Never writes remotely. Continue the remaining operations with a new prepare and approval."""
     plan_path = Path(plan_path)
     plan = read_json(plan_path)
-    check_plan_seal(plan)
+    seal = check_applied_plan(plan_path, plan)
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
     digest = file_digest(plan_path)
     with state_lock(run_dir, "recover"):
@@ -137,7 +137,8 @@ def recover(plan_path: Path, remote: Any, *, approved: bool = False) -> dict[str
                 record({"event": "DONE", "kind": "recover_mapping", "export_key": case["export_key"],
                         "work_item_id": int(case["work_item_id"]), "rev": case["entry"]["last_synchronized_version"]})
             status = "RECOVERED"
-        result = {**preview, "status": status, "remaining": "prepare again and approve to continue the other operations"}
+        result = {**preview, "status": status, "plan_seal": seal,
+                  "remaining": "prepare again and approve to continue the other operations"}
         write_json(plan_path.with_name("publication-recovery.json"), result)
         return result
 
@@ -164,6 +165,23 @@ def read_receipts(run_dir: Path) -> list[dict[str, Any]]:
         events.append(event)
         previous = event["digest"]
     return events
+
+
+def check_applied_plan(plan_path: Path, plan: dict[str, Any]) -> str:
+    """Verify and recover never write to Azure DevOps, and act on a plan that was applied. A plan
+    sealed by prepare must match its seal. A plan prepared before the seal existed (v2.8.0) is
+    accepted only when the hash-chained publication journal holds receipts for that exact file,
+    which proves it is the plan that was applied, so an interrupted v2.8.0 publication can be
+    verified and recovered without repeating any remote write. Apply always requires a seal."""
+    if plan.get("plan_digest"):
+        check_plan_seal(plan)
+        return "SEALED"
+    digest = file_digest(Path(plan_path))
+    run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
+    if any(event.get("plan_digest") == digest for event in read_receipts(run_dir)):
+        return "LEGACY_JOURNALED"
+    check_plan_seal(plan)  # raises PLAN_UNBOUND: nothing proves this unsealed plan was applied
+    return "UNREACHABLE"
 
 
 def snapshot_for(plan_path: Path) -> Any:
@@ -312,11 +330,11 @@ def verify(plan_path: Path, remote: Any) -> dict[str, Any]:
     """Read-back after apply: every managed field and placement of the plan against the remote.
     Writes `publication-verification.json` next to the plan; performs no remote write."""
     plan = read_json(Path(plan_path))
-    check_plan_seal(plan)
+    seal = check_applied_plan(Path(plan_path), plan)
     run_dir = run_of_plan(plan_path, plan["source"]["run_id"])
     with state_lock(run_dir, "verify"):
         mapping = azure_export.migrate_integration_state(load_integration_state(run_dir))
-        report = verify_publication(plan, remote, mapping)
+        report = {**verify_publication(plan, remote, mapping), "plan_seal": seal}
         write_json(Path(plan_path).with_name("publication-verification.json"), {**report, "target": plan["target"]})
         # local only: the next Prepare must see an unresolved read-back failure (PM-31)
         persist_integration_state(run_dir, record_verification(mapping, report, plan, file_digest(Path(plan_path))))

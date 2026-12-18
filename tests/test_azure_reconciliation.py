@@ -650,6 +650,49 @@ class RecoveryTests(Base):
         self.assertEqual("UPDATE", self.ops(self.prepare())[key]["action"])
         return key, int(entry["external_id"])
 
+    def test_an_interrupted_v280_publication_is_recovered_without_repeating_any_remote_write(self) -> None:
+        """A v2.8.0 plan has no seal and wrote step text with the earlier single escaping. Its
+        journal proves it was applied, so verify and recover accept it; apply does not."""
+        legacy_fields = ado.work_item_fields
+        markup = lambda payload: {**payload, "steps": [{**payload["steps"][0], "action": payload["steps"][0]["action"] + " <b>"}]
+                                  + payload["steps"][1:]}
+        with mock.patch.object(ado, "map_test_case", side_effect=lambda case, real=ado.map_test_case: markup(real(case))):
+            with mock.patch.object(ado, "work_item_fields",
+                                   side_effect=lambda p, k, step_text="html": legacy_fields(p, k, step_text="legacy")):
+                self.prepare()
+                plan = json.loads(self.plan_path.read_text(encoding="utf-8"))
+                plan.pop("plan_digest")  # as v2.8.0 wrote it
+                self.plan_path.write_text(json.dumps(plan), encoding="utf-8")
+                with self.fail_persistence_after(1), self.assertRaises(ado.PublicationError):
+                    pub._apply_canonical(self.plan_path, plan, self.azure, confirmation=None, approved=True)  # v2.8.0 apply
+            total, done = len(plan["operations"]["test_cases"]), len(self.azure.items)
+            writes = len(self.azure.writes())
+            with self.assertRaises(ado.PublicationError) as refused:
+                pub.apply(self.plan_path, self.azure, approved=True)
+            self.assertEqual("PLAN_UNBOUND", refused.exception.code)
+            preview = pub.recover(self.plan_path, self.azure)
+            self.assertEqual("LEGACY_JOURNALED", preview["plan_seal"])
+            self.assertNotIn("CONFLICT", preview["summary"])  # compared with what v2.8.0 wrote, not today's writer
+            self.assertEqual("RECOVERED", pub.recover(self.plan_path, self.azure, approved=True)["status"])
+            report = pub.verify(self.plan_path, self.azure)
+            self.assertTrue(all(c["status"] in {"VERIFIED", "MISSING", "NOT_PUBLISHED"} for c in report["test_cases"]), report)
+            self.assertEqual(writes, len(self.azure.writes()))  # nothing written remotely by recover or verify
+            plan = self.prepare()
+        summary = plan["summary"]
+        self.assertEqual(total - done, summary["create_test_cases"])  # nothing created twice
+        recovered = [op for op in plan["operations"]["test_cases"] if op["action"] == "UPDATE"]
+        self.assertTrue(all(op.get("reason") == "STEP_TEXT_ESCAPING" for op in recovered))  # the one explained update
+
+    def test_an_unsealed_plan_nothing_proves_was_applied_is_refused(self) -> None:
+        self.prepare()
+        plan = json.loads(self.plan_path.read_text(encoding="utf-8"))
+        plan.pop("plan_digest")
+        self.plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        for phase in (lambda: pub.recover(self.plan_path, self.azure), lambda: pub.verify(self.plan_path, self.azure)):
+            with self.assertRaises(ado.PublicationError) as caught:
+                phase()
+            self.assertEqual("PLAN_UNBOUND", caught.exception.code)
+
     def test_an_acknowledged_create_whose_state_was_not_saved_is_recovered_not_repeated(self) -> None:
         self.prepare()
         with self.fail_persistence_after(1):
