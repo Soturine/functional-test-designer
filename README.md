@@ -15,7 +15,7 @@ Agent Skill that designs **traceable, executable functional Test Cases** using o
 
 The model performs the QA reasoning; the runtime protects scope, traceability, validation, and publication. Nothing is silently invented: when the selected sources do not define something safely, the FTD records a Question or an explicit pending item instead.
 
-> Published version: 2.8.0.
+> Published version: 2.9.0.
 
 ## Install
 
@@ -23,7 +23,7 @@ FTD is an Agent Skill plus eight `/ftd-*` command wrappers. In Claude Code:
 
 ~~~bash
 # for one project (run in the project root); use ~/.claude/ instead of .claude/ to install it for every project
-git clone --depth 1 --branch v2.8.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+git clone --depth 1 --branch v2.9.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
 python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.11+ (tested 3.11 and 3.12; 3.10 not qualified); pypdf is optional
 ~~~
@@ -127,6 +127,22 @@ By default FTD writes the full atomic suite. A profile changes how the same desi
 You can also set one axis: `--granularity`, `--modality` (`MANUAL`, `ASSISTED`, `AUTOMATED`, `MIXED`) or `--design-scope`. When people run the suite, each named fixture (such as `ADMIN_USER`) is explained beside the step that uses it.
 
 To try another profile on the same sources, run `/ftd-gen` with a new `--run-id`, the new profile and `--derive-from <earlier-run-id>`: the earlier run's stages that the change does not affect are reused (and validated again), and only the rest is redone. The `instructions.md` file accepts the same keys; an explicit option wins.
+
+## Interrupted runs and large projects
+
+**If a session stops** (the usage window ran out, the terminal closed, the machine restarted), run the same `/ftd-gen` command again. FTD adopts the interrupted run whose sources have not changed and continues from the first unfinished stage. What was already accepted is reused, never redone or duplicated, and this also works for a run started by v2.8.0. If the sources changed, the old run is archived under `.ftd/invalidated-runs/` and a new one starts.
+
+**For large specification sets** (for example a Spec Kit project with hundreds of `specs/NNN-feature/` folders), select them with patterns and give each kind of file its role:
+
+~~~markdown
+## Sources
+1. `specs/*/spec.md` — functional authority
+2. `specs/*/plan.md` — technical/product context
+3. `specs/*/tasks.md` — technical/product context
+4. `src/` — implementation evidence
+~~~
+
+Tasks and checklists are context, never requirements, and a ticked checkbox proves nothing. When every feature numbers its own requirements (`FR-001` in each spec), each one stays its own requirement, shown as `001-checkout/FR-001`. Large selections are read in parallel shards, and above about 120 requirements Design is drafted in packets of whole specs that are checked one by one and then accepted together. Coverage is never sampled.
 
 ## Commands
 

@@ -2,7 +2,7 @@
 
 [English](#english) · [Português (Brasil)](#português-brasil)
 
-> Release candidate. Not tagged or released until the owner approves (PR #8).
+> Released 2026-12-18 (PR #8).
 
 ## English
 
@@ -39,12 +39,13 @@ These are unchanged: the eight gates, the 17 expansion dimensions, the public sc
 
 ### Qualification
 
-Refreshed release candidate `28a77c3`, run from a pristine `git archive` on Windows 11, with exit codes captured from each command:
+Final candidate `d9a8b36`, run from a pristine `git archive` on Windows 11, with exit codes captured from each command:
 
-- `unittest discover -s tests`: **915 OK** on Python 3.11.18 (726 s) and **915 OK** on Python 3.12.10 (684 s).
-- Six domain packs: **6/6 PASS** on both. The v2.4.2 firewall and the v2.6.0 baseline pass.
-- CI on Ubuntu and Windows (Python 3.12): pass for every commit since `2623820` (see the PR checks).
-- The first candidate, `4252592` (875 OK on 3.11.18 and on 3.12.6), was not approved. It is kept as a checkpoint.
+- `unittest discover -s tests`: **1068 OK** on Python 3.11 and **1068 OK** on Python 3.12 (exit 0 on both).
+- Six domain packs: **6/6 PASS**. The v2.4.2 firewall and the v2.6.0 baseline pass.
+- CI on Ubuntu and Windows (Python 3.12) for `98b225a`: pass. The only change after `d9a8b36` is a test fixture comparison that depended on line endings (it failed on Linux only), plus documentation. `test_resume` passes on 3.11 and 3.12.
+- Earlier candidates (`4252592`, `28a77c3`) were not approved and are kept as checkpoints.
+- Real-host observations (Claude Code, synthetic or public inputs, one run per comparison) are listed under Known limits, not counted as qualification.
 
 ### Upgrade
 

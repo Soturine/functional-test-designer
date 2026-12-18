@@ -2111,3 +2111,44 @@ Nothing was missing and nothing unexpected at any size. Identical content is rea
 - **Provider portability.**
   - Model names are opaque strings. `stage_packet` (now also per design packet) and `local_runner` let a model without file tools run a stage, and every gate is in the runtime, not the host.
   - Qualified only on Claude Code hosts, plus Codex as a blind reviewer (not as an FTD host). Other providers and local models are not qualified: no runtime or model was installed (not authorized).
+
+### S.47 Final reconciliation and readiness for v2.9.0 (stabilization)
+
+The scope is frozen. After S.46 the only runtime-adjacent change is a test fixture fix: CI on Ubuntu showed that the v2.8.0 resume fixture carries Windows line endings. The resume behaviour was correct; the comparison now uses the fixture's own source bytes (`98b225a`). Future work is in the [next-version roadmap](../roadmap/next-version.md) (N01–N10), with acceptance criteria.
+
+**Implemented and qualified** (deterministic suites on 3.11 and 3.12, packs, CI):
+- P0 publication safety: plan digest in the approval, structural read-back, atomic state with lock, `--recover` from the journal, adoption that compares before writing.
+- Generation profiles: `atomic`, `balanced`, `manual-compact`, `hybrid`, `risk-focused` and their aliases (T01, T05, T06, T08). Execution selections full, critical, smoke and impacted. Derived runs (T09). Fixtures beside steps (T07, mechanics).
+- PM items, local evidence: PM-01, 03, 06, 11, 13–18, 20, 21, 24, 25, 27, 29, 32, 34–40.
+- Read-once and catalog reuse (Q, SCALE-C04/C05). Offline core (LOCAL-C08). Stage and area model requests with attribution (DGF-07/10).
+- Execution observations (S.41/S.42): FTE PR #6 round trip unchanged.
+- Resume across versions (S.43, SCALE-C07).
+- Spec Kit identifiers, qualified repeated identifiers, reader shards (S.44, SCALE-C03 mechanics).
+- Partitioned Design mechanics (S.45).
+
+**Implemented with limited evidence** (n=1 on a real host, synthetic or public inputs, model-judged):
+- Real-host comparisons S.38–S.40 (T10, EFF-C08/C11, DGF-14 partial).
+- T9 resume from v2.8.0.
+- One Design packet of the 300-spec benchmark (SCALE-C09 partial).
+
+**Partially implemented:**
+- PM-04, 12 (layout audit only), 22, 23, 26, 28, 31, 33.
+- T02, T03, T11, T12, T13.
+- DGF-01, 03, 05 (measured only), 06, 08, 13.
+- Project context (preview, off by default).
+
+**Blocked by environment or authorization:**
+- Live Azure: PM-08, 09, 10, 30, and the live part of the publisher.
+- Local inference: LOCAL controls that need a runtime (LOCAL-C04/C12 measured peaks).
+- Human reviewers: T07 runner readability, T13.
+- DGF-04 licensing (owner decision).
+
+**Deferred to the next version:** N01–N10. The full 300+ portfolio on a real host, packet waves, relationship-aware packets, partitioned expansion, further parallelism, local and alternative models, live Azure, human readability, FTD/FTE context research. DGF-09 native packaging beyond the optional plugin build stays an owner decision.
+
+**Release-blocking:** none known, provided the final gates (below) pass. Every limit above is stated in the release notes, not hidden, and none changes the default behaviour: without a new option, a run produces the same suite as v2.8.0 except for the generator version, and the v2.4.2 firewall and the v2.6.0 baseline pass.
+
+**Final gates (passed).**
+- `d9a8b36` from a pristine `git archive`: 1068 OK on 3.11 and on 3.12, exit 0, packs 6/6.
+- CI for `98b225a` on Ubuntu and Windows: pass. `119bb04` and `d9a8b36` failed on Ubuntu only, all on the fixture line-ending comparison fixed in `98b225a`; `test_resume` was rerun on 3.11 and 3.12.
+- No secrets or private data in the files changed since v2.8.0. The only hits were the synthetic credential test vectors (`*.example.test`) and a synthetic `someone` path, and the v2.8.0 fixture archive was checked separately.
+- Readiness decision: **release**. The owner authorized integration and publication once these gates passed.

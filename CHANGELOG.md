@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.9.0 - release candidate (date set on the owner's approval)
+## 2.9.0 - 2026-12-18
 
 Post-v2.8.0 maintenance and publication hardening (PR #8). Release notes: [docs/v2.9.0/release-notes.md](docs/v2.9.0/release-notes.md); migration: [docs/migrations/v2.9.0.md](docs/migrations/v2.9.0.md). Tracked item by item in [docs/history/post-v2.8-maintenance-publication-hardening.md](docs/history/post-v2.8-maintenance-publication-hardening.md).
 

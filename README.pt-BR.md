@@ -15,7 +15,7 @@ Agent Skill que projeta **Test Cases funcionais rastreáveis e executáveis** a 
 
 O modelo faz o raciocínio de QA; o runtime protege escopo, rastreabilidade, validação e publicação. Nada é inventado: o que as fontes não dizem vira Question ou pendência.
 
-> Versão publicada: 2.8.0.
+> Versão publicada: 2.9.0.
 
 ## Instalação
 
@@ -23,7 +23,7 @@ A FTD é uma Agent Skill com oito comandos `/ftd-*`. No Claude Code:
 
 ~~~bash
 # para um projeto (na raiz do projeto); use ~/.claude/ no lugar de .claude/ para instalar em todos os projetos
-git clone --depth 1 --branch v2.8.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+git clone --depth 1 --branch v2.9.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
 python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.11+ (testado 3.11 e 3.12; 3.10 não qualificado); pypdf é opcional
 ~~~
@@ -127,6 +127,22 @@ Por padrão o FTD escreve a suíte atômica completa. Um perfil muda como o mesm
 Também dá para ajustar um eixo só: `--granularity`, `--modality` (`MANUAL`, `ASSISTED`, `AUTOMATED`, `MIXED`) ou `--design-scope`. Quando pessoas executam a suíte, cada fixture nomeada (como `ADMIN_USER`) é explicada ao lado do passo que a usa.
 
 Para testar outro perfil com as mesmas fontes, rode o `/ftd-gen` com um novo `--run-id`, o novo perfil e `--derive-from <run-id-anterior>`: as etapas da run anterior que a mudança não afeta são reaproveitadas (e validadas de novo), e só o resto é refeito. O arquivo `instructions.md` aceita as mesmas chaves; uma opção explícita prevalece.
+
+## Execuções interrompidas e projetos grandes
+
+**Se uma sessão parar** (acabou a janela de uso, o terminal fechou, a máquina reiniciou), rode o mesmo comando `/ftd-gen` de novo. A FTD adota a execução interrompida cujas fontes não mudaram e continua da primeira etapa não concluída. O que já foi aceito é reaproveitado, nunca refeito ou duplicado, e isso vale também para uma execução iniciada pela v2.8.0. Se as fontes mudaram, a execução antiga é arquivada em `.ftd/invalidated-runs/` e uma nova começa.
+
+**Para conjuntos grandes de especificações** (por exemplo um projeto Spec Kit com centenas de pastas `specs/NNN-feature/`), selecione com padrões e dê a cada tipo de arquivo o seu papel:
+
+~~~markdown
+## Sources
+1. `specs/*/spec.md` — functional authority
+2. `specs/*/plan.md` — technical/product context
+3. `specs/*/tasks.md` — technical/product context
+4. `src/` — implementation evidence
+~~~
+
+Tasks e checklists são contexto, nunca requisitos, e uma caixa marcada não prova nada. Quando cada feature numera os próprios requisitos (`FR-001` em cada spec), cada um continua sendo um requisito próprio, exibido como `001-checkout/FR-001`. Seleções grandes são lidas em partes paralelas, e acima de cerca de 120 requisitos o Design é redigido em pacotes de specs inteiras, verificados um a um e depois aceitos juntos. A cobertura nunca é amostrada.
 
 ## Comandos
 

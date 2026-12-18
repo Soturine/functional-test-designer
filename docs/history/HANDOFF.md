@@ -1,15 +1,21 @@
 # HANDOFF — PR #8 post-v2.8 hardening
 
-**Session 5 (2026-12-18), ledger S.17–S.46.** It reconciled the work with the parallel Codex sessions (S.12–S.16), qualified `5b8e5ab` and later `2c54ed8` (1044 OK on 3.11 and 3.12, packs 6/6), and implemented the following, each with its own tests, all local.
+**Status: released as v2.9.0 (2026-12-18).** PR #8 is merged into `develop`, `main` is promoted to the same state, and the annotated tag `v2.9.0` and the GitHub Release "Functional Test Designer v2.9.0" point at that `main` commit. Qualification:
+- `d9a8b36`: 1068 OK on Python 3.11 and 3.12, packs 6/6.
+- CI on Ubuntu and Windows: pass.
 
-After `2c54ed8`:
-- **S.42:** attempt-trace classification for execution observations.
-- **S.43:** resume of runs interrupted under v2.8.0 or any interrupted run, qualified on real v2.8.0 runs and once on a real host (T9).
-- **S.44:** Spec Kit identifiers, source-qualified repeated identifiers, reader shards, faster scope.
-- **S.45:** partitioned Design for large portfolios. Packets, per-packet preflight, fragment reuse on resume and on profile change, central merge; one real-host packet.
-- **S.46:** audit of profiles, selections, parallelism, models and portability.
+The ledger records the details: final reconciliation and readiness in [S.47](post-v2.8-maintenance-publication-hardening.md#s47-final-reconciliation-and-readiness-for-v290-stabilization). **There is nothing to resume from this PR.** Further work starts from the [next-version roadmap](../roadmap/next-version.md) (N01–N10, each with acceptance criteria). Still blocked by environment or authorization: live Azure, local inference, human reviewers, and DGF-04 licensing (owner decision).
 
-`119bb04` passed 1065 OK on 3.11. See the latest ledger section for the matrix of the final HEAD and for the next-version acceptance criteria (S.45).
+Everything below is the history of the evolution, kept as evidence.
+
+**Session 5 (2026-12-18), ledger S.17–S.47.** It reconciled with the parallel Codex sessions (S.12–S.16), then:
+- **S.17–S.36:** front T, PM and DGF items.
+- **S.37–S.40:** real-host trials.
+- **S.41–S.42:** execution observations.
+- **S.43:** resume from v2.8.0.
+- **S.44:** Spec Kit identifiers and reader shards.
+- **S.45:** partitioned Design.
+- **S.46–S.47:** audit and final reconciliation.
 
 | Front | Items |
 | --- | --- |
@@ -19,7 +25,7 @@ After `2c54ed8`:
 
 The full matrix on `e5da307` found one unregistered intended difference (PM-15 metric), fixed in `3e288c2` (S.29). **The authoritative next step is the latest ledger section's "Next concrete step".** The last fully qualified commit is `5b8e5ab` (the `3e288c2` matrix found one offline-guard failure, fixed in S.30). Still BLOCKED: live Azure, real-host T10/EFF/SCALE/DGF-08 measurements, local inference, and human reviewer passes (T07/T13). Owner decisions: DGF-09 packaging and DGF-05 distribution.
 
-> **The evolution is not complete.** The first v2.9.0 release candidate (`4252592`) was qualified but **not approved** by the owner. The refreshed candidate `28a77c3` (ledger S.10) also waits for approval. Both are preserved checkpoints and evidence, not declarations of completion. Current status, reconciliation of A–R, T01–T13, PM-01–40, DGF-01–14 and controls, blockers: **ledger [S.9](post-v2.8-maintenance-publication-hardening.md#s9-session-3-after-the-release-candidate--owner-response-work-done-reconciliation-transfer-2026-12-18)**. Latest work, the consolidated matrix and the next step: **ledger [S.11](post-v2.8-maintenance-publication-hardening.md#s11-session-4-continuation-directive-2026-12-18-qr-reuse-t07-fixtures-eff-c04-repair-pm-36-register)** (S.10 before it). No merge, tag or final release without the owner's final approval.
+> Historical: the candidates `4252592` and `28a77c3` were not approved; `d9a8b36` became v2.9.0 (see the status above).
 
 This file states where the work stands and how to continue on another machine. Session 1 ran on the first machine; session 2 continued on a second one (ledger S.6–S.7). It does not replace the sources of truth:
 
@@ -98,7 +104,7 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-**Authoritative next step:** the latest ledger sections (now S.45–S.46: next-version acceptance criteria for partitioned Design; last fully qualified commit `2c54ed8`: 1044 OK on 3.11 and 3.12, packs 6/6). S.9's steps (1)–(5) are done in S.10. The refreshed release candidate `28a77c3` (915 OK on 3.11 and 3.12, 6/6 packs) waits for the owner's review and approval; it is not a declaration of completion. Priorities stay: P0 safety and integrity; Q/R real economy of tokens, context, sources and strategies; O/P model independence, local and hybrid execution (Gemma, Qwen, Llama) and hardware adaptation; front T modes, panel, human ergonomics, aliases, FTE and agent-led generalization; remaining dogfood and PR #8 gaps. Reuse existing evidence; do not rerun qualified tests or audits without a code change that affects them.
+**Next step:** none for this PR; see the [next-version roadmap](../roadmap/next-version.md).
 
 **Resume on another machine:**
 
