@@ -51,33 +51,116 @@ def invented_literals(texts: list[str], corpus: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# PM-21: arrays a patch may replace only without losing an item silently. Each item has an identity;
+# replacing an array must keep every earlier identity unless `remove` names it on purpose.
+GUARDED = ("preconditions", "test_data", "postconditions", "cleanup", "notes", "unknowns", "evidence_refs",
+           "execution_variants")
+OPERATIONS = ("patch", "append", "remove")
+
+
+def item_identity(field: str, item: Any) -> str:
+    """What makes an item of a guarded array the same item, whatever else changed in it."""
+    if not isinstance(item, dict):
+        return _squash(item)
+    if field == "test_data":
+        return _squash(item.get("name"))
+    if field == "unknowns":
+        return _squash(f"{item.get('kind')}: {item.get('detail')}")
+    if field == "execution_variants":
+        return _squash(f"{item.get('kind')}: {item.get('description')}")
+    if field == "evidence_refs":
+        return _squash(f"{item.get('source')}:{item.get('line_start')}-{item.get('line_end', item.get('line_start'))}")
+    return _squash(json.dumps(item, sort_keys=True, ensure_ascii=False))
+
+
+def _removal_identity(field: str, value: Any) -> str:
+    """`remove` names an item by the item itself or by its identity text."""
+    return item_identity(field, value) if isinstance(value, dict) else _squash(value)
+
+
+def _apply_operations(ref: str, prior: dict[str, Any], item: dict[str, Any],
+                      errors: list[str]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """The typed patch: replace (`patch`), add (`append`) and drop on purpose (`remove`), then refuse
+    any earlier item of a guarded array that disappeared without a removal intent."""
+    patch = item.get("patch", {})
+    append, remove = item.get("append", {}), item.get("remove", {})
+    if not all(isinstance(v, dict) for v in (patch, append, remove)):
+        errors.append(f"procedure for {ref} patch, append and remove must be objects")
+        return None, {}
+    unknown = sorted(set(patch) - set(PATCHABLE)) + sorted(set(append) - set(GUARDED)) + sorted(set(remove) - set(GUARDED))
+    if unknown or set(item) - {"test", *OPERATIONS}:
+        errors.append(f"procedure for {ref} patch may change only {list(PATCHABLE)}, and append/remove only "
+                      f"{list(GUARDED)} (got {unknown or sorted(set(item) - {'test', *OPERATIONS})})")
+        return None, {}
+    result = {**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref}
+    report: dict[str, Any] = {"replaced": sorted(patch), "added": {}, "removed": {}, "changed": {}}
+    for field in GUARDED:
+        if field not in patch and field not in append and field not in remove:
+            continue
+        before = {item_identity(field, value): value for value in prior.get(field) or []}
+        values = [v for v in result.get(field) or []]
+        if not isinstance(remove.get(field, []), list) or not isinstance(append.get(field, []), list):
+            errors.append(f"procedure for {ref} append.{field} and remove.{field} must be lists")
+            continue
+        dropping = {_removal_identity(field, v) for v in remove.get(field, [])}
+        present = {item_identity(field, v) for v in values} | set(before)
+        absent = sorted(dropping - present)
+        if absent:
+            errors.append(f"procedure for {ref} remove.{field} names {absent}, which the case does not have")
+        values = [v for v in values if item_identity(field, v) not in dropping]
+        kept = {item_identity(field, v) for v in values}
+        for value in append.get(field, []):
+            identity = item_identity(field, value)
+            if identity in kept:
+                errors.append(f"procedure for {ref} append.{field} repeats {identity!r}, which the case already has")
+                continue
+            kept.add(identity)
+            values.append(copy.deepcopy(value))
+        lost = [key for key in before if key not in kept and key not in dropping]
+        if lost:
+            errors.append(f"procedure for {ref} patch would drop {lost} from {field} without saying so; list them in "
+                          f"remove.{field} to drop them on purpose, or use append.{field} to add without replacing")
+        after = {item_identity(field, v): v for v in values}
+        result[field] = values
+        if field not in prior and not values:
+            result.pop(field)
+        added = [k for k in after if k not in before]
+        removed = [k for k in before if k not in after]
+        changed = [k for k in after if k in before and after[k] != before[k]]
+        for name, keys in (("added", added), ("removed", removed), ("changed", changed)):
+            if keys:
+                report[name][field] = keys
+    return result, report
+
+
 def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], context: dict[str, Any],
-                   errors: list[str]) -> dict[str, Any]:
-    """A procedure item may carry `patch` instead of every field: it is merged over the case's last
-    validated procedure, and the complete result goes through the same gate."""
+                   errors: list[str], reports: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A procedure item may carry typed operations (`patch`, `append`, `remove`) instead of every
+    field: they are applied over the case's last validated procedure, and the complete result goes
+    through the same gate. A complete procedure keeps the full-replacement behaviour."""
     previous = context.get("previous") or {}
+    reports = {} if reports is None else reports
     merged = []
     for item in payload.get("procedures", []) or []:
-        if not isinstance(item, dict) or "patch" not in item:
+        if not isinstance(item, dict) or not any(op in item for op in OPERATIONS):
             merged.append(item)
             continue
         ref = str(item.get("test") or "")
         entry = next((e for e in writes if ref in {e["id"], e["key"]}), None)
         prior = (previous.get(entry["id"]) or {}).get("procedure") if entry and entry["test"] else None
-        patch = item.get("patch") if isinstance(item.get("patch"), dict) else None
-        if prior is None or patch is None:
+        if prior is None:
             errors.append(f"procedure for {ref or '<missing>'} patch needs an existing case with a validated "
                           "procedure and a `patch` object; give the complete procedure instead")
             continue
-        unknown = sorted(set(patch) - set(PATCHABLE))
-        if unknown or set(item) - {"test", "patch"}:
-            errors.append(f"procedure for {ref} patch may change only {list(PATCHABLE)} (got {unknown or sorted(set(item) - {'test', 'patch'})})")
+        result, report = _apply_operations(ref, prior, item, errors)
+        if result is None:
             continue
-        result = {**copy.deepcopy(prior), **copy.deepcopy(patch), "test": ref}
+        patch = item.get("patch", {})
         if "steps" in patch:  # statements about the old steps never describe new ones
-            for stale in ("oracle_alignment", "claim_steps"):
-                if stale not in patch:
-                    result.pop(stale, None)
+            stale = [field for field in ("oracle_alignment", "claim_steps") if field not in patch and field in result]
+            for field in stale:
+                result.pop(field, None)
+            report["stale_dropped"] = stale
         if "steps" in patch and "oracle_step" not in patch:
             # DF-18: an inherited oracle index is only kept when it still names the same observation.
             old_steps, new_steps = prior.get("steps", []), result.get("steps") or []
@@ -89,8 +172,19 @@ def _merge_patches(payload: dict[str, Any], writes: list[dict[str, Any]], contex
                 continue
             if prior.get("oracle_step") or moved != len(new_steps):
                 result["oracle_step"] = moved
+            report["oracle_step"] = [inherited, moved]
+        if "steps" in patch:
+            report["steps"] = [len(prior.get("steps", [])), len(result.get("steps") or [])]
+        reports[entry["id"]] = report
         merged.append(result)
     return {**payload, "procedures": merged}
+
+
+def associated(refs: list[str], entry: dict[str, Any], kind: str) -> list[str]:
+    """PM-16: a case's Question or Finding links after the entry's explicit attach / detach."""
+    ops = [a for a in entry.get("associations") or [] if a["kind"] == kind]
+    detached = {a["ref"] for a in ops if a["op"] == "DETACH"}
+    return sorted({r for r in refs if r not in detached} | {a["ref"] for a in ops if a["op"] == "ATTACH"})
 
 
 def moved_step(old_steps: list[dict[str, Any]], new_steps: list[dict[str, Any]], number: Any) -> int | None:
@@ -109,8 +203,11 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
                 context: dict[str, Any]) -> dict[str, Any]:
     errors = unknown_keys(payload, {"procedures"}, "ADR procedures")
     writes = [e for e in analysis["test_cases"] if e["action"] in DEFINES]
-    payload = _merge_patches(payload, writes, context, errors)
+    reports: dict[str, Any] = {}
+    payload = _merge_patches(payload, writes, context, errors, reports)
     by_id = {c["id"]: c for c in base["cases"]}
+    for cid, report in reports.items():  # PM-21: end-to-end cases that compose a patched case
+        report["composed_by"] = sorted(c["id"] for c in base["cases"] if cid in c.get("composes", []))
     locale = base["output_locale"]
     new_questions = analysis["questions"]
     resolved = {d["question"] for d in analysis["question_dispositions"] if d["disposition"] == "RESOLVED_BY_ADR"} |         {q for q, items in base["question_dispositions"].items() if items[-1]["disposition"] == "RESOLVED_BY_ADR"}
@@ -125,7 +222,7 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
                       "basis": design["basis"], "primary_type": design["primary_type"]})
         linked = {q["id"] for q in new_questions if entry["id"] in q["tests"] and q["blocking"]}
         previous = by_id.get(entry["id"], {})
-        linked |= set(previous.get("question_refs", [])) & blocking
+        linked |= set(associated(previous.get("question_refs", []), entry, "question")) & blocking
         blocking_by_test[entry["id"]] = bool(linked)
     adr_texts, parent_texts = context["adr_texts"], context["parent_texts"]
     validated: dict[str, Any] = {}
@@ -143,7 +240,10 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
         ref = str(item.get("test") or "")
         entry = next((e for e in writes if ref in {e["id"], e["key"]}), None)
         label = f"procedure for {ref or '<missing>'}"
-        for evidence in [r for r in item.get("evidence_refs", []) or [] if isinstance(r, dict)]:
+        refs = [r for r in item.get("evidence_refs", []) or [] if isinstance(r, dict)]
+        refs.extend(ref for variant in validated.get((entry or {}).get("id"), {}).get("execution_variants", [])
+                    for ref in variant["evidence_refs"])
+        for evidence in refs:
             source = str(evidence.get("source", ""))
             if source not in known_sources:
                 errors.append(f"{label} evidence_refs source {source!r} is neither an ADR file nor a parent source")
@@ -203,7 +303,7 @@ def build_cases(payload: dict[str, Any], analysis: dict[str, Any], base: dict[st
         changes[survivor] = change_record(by_id[survivor], case)
         revalidation.setdefault(survivor, {})["absorbed"] = retired
     return {"errors": errors, "cases": cases, "changes": changes, "procedures": validated,
-            "traceability": revalidation,
+            "traceability": revalidation, "patch_report": reports,
             "new_scenarios": allocations["scenarios"], "new_coverage_points": allocations["coverage_points"]}
 
 
@@ -352,7 +452,7 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         "notes": procedure["notes"] + [f"{u['kind']}: {u['detail']}" for u in procedure["unknowns"]],
         "test_basis": design["basis"], "primary_type": design["primary_type"],
         "secondary_tags": list((previous or {}).get("secondary_tags", [])), "execution_status": procedure["status"],
-        "question_refs": sorted(set(questions)), "finding_refs": sorted(set(findings)),
+        "question_refs": associated(questions, entry, "question"), "finding_refs": associated(findings, entry, "finding"),
         "composes": list((previous or {}).get("composes", [])) or list(entry.get("composes", [])),
         "automation_candidate": procedure["automation_suitability"] in {"HIGH", "MEDIUM"},
         "automation_layer": procedure["automation_layer"], "automation_tool_hint": procedure["automation_tool_hint"],
@@ -372,12 +472,21 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
         still = [c for c in exception.get("claim_ids", []) if any(k["claim_id"] == c for k in kept)]
         if len(still) > 1:
             case["atomicity_exception"] = {**copy.deepcopy(exception), "claim_ids": still}
+    consolidation, consolidation_note = carried_consolidation(previous, kept, procedure["steps"], record)
+    if consolidation:
+        case["consolidation"] = consolidation
+    if consolidation_note:
+        notes["consolidation"] = consolidation_note
     for field in ("e2e_stage_map", "expansion_checklist_item"):
         if (previous or {}).get(field):
             case[field] = copy.deepcopy(previous[field])
     for field in ("execution_variants", "request_contract"):
         if procedure.get(field):
             case[field] = procedure[field]
+    if case.get("execution_variants"):  # PM-38: a new Question's key becomes its id
+        case["execution_variants"] = [
+            {**v, "oracle": {**v["oracle"], "question": question_ids.get(v["oracle"]["question"], v["oracle"]["question"])}}
+            if (v.get("oracle") or {}).get("question") else v for v in case["execution_variants"]]
     if design.get("dimension"):
         case["expansion_dimension"] = design["dimension"]
     elif (previous or {}).get("expansion_dimension"):
@@ -387,12 +496,42 @@ def assemble(entry: dict[str, Any], procedure: dict[str, Any], previous: dict[st
     return case, notes
 
 
+def carried_consolidation(previous: dict[str, Any] | None, kept: list[dict[str, Any]], steps: list[dict[str, Any]],
+                          record: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
+    """Front T: a consolidated case keeps its per-check judgment through an update only for the
+    claims the revalidated claim mapping still exercises, each on the step that mapping names. A
+    check revalidated on a step takes that step's expected result (the model wrote it this
+    round); a check whose step did not change keeps its own. Fewer than two checks on distinct
+    steps no longer make a consolidated case, and the consolidation is withdrawn, never kept stale."""
+    previous_consolidation = (previous or {}).get("consolidation")
+    if not previous_consolidation:
+        return None, None
+    mapped = {item["claim_id"]: item["step_refs"] for item in kept if item.get("step_refs")}
+    revalidated = {r["claim"] for r in record if r["result"] == "REVALIDATED"}
+    checks = []
+    for check in previous_consolidation["checks"]:
+        refs = mapped.get(check["claim_id"])
+        if not refs:
+            continue
+        expected = check["expected"]
+        if check["claim_id"] in revalidated and 0 < refs[0] <= len(steps):
+            expected = steps[refs[0] - 1].get("expected_result") or expected
+        checks.append({**copy.deepcopy(check), "step_refs": list(refs), "expected": expected})
+    distinct = len({tuple(c["step_refs"]) for c in checks}) == len(checks)
+    if len(checks) < 2 or not distinct:
+        return None, ("WITHDRAWN: fewer than two claims remain on distinct steps"
+                      if len(checks) < 2 else "WITHDRAWN: two remaining claims share a step")
+    return {**copy.deepcopy(previous_consolidation), "checks": checks}, \
+        ("KEPT" if len(checks) == len(previous_consolidation["checks"]) else "NARROWED")
+
+
 def retrace(previous: dict[str, Any], entry: dict[str, Any], analysis: dict[str, Any], base: dict[str, Any]
             ) -> tuple[dict[str, Any], dict[str, Any]]:
     """A traceability correction: only requirement refs, identifiers and tags change; the procedure,
     oracle and every other field keep their bytes."""
     trace, notes = traceability(previous, {**entry, "decisions": []}, analysis, base)
-    return {**copy.deepcopy(previous), **trace}, notes
+    links = {f"{kind}_refs": associated(previous.get(f"{kind}_refs", []), entry, kind) for kind in ("question", "finding")}
+    return {**copy.deepcopy(previous), **trace, **links}, notes
 
 
 def absorb(survivor: dict[str, Any], retired: list[dict[str, Any]]) -> dict[str, Any]:

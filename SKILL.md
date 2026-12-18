@@ -58,7 +58,7 @@ finalize (runtime)  validation (8 gates) → canonical state → HTML / JSON / M
 python scripts/pipeline.py start --workspace <root> --source "<selector>=FUNCTIONAL_AUTHORITY" \
     [--source "<selector>=IMPLEMENTATION_EVIDENCE" ...] --artifact-root <dest> --run-id <id> [--locale pt-BR]
 # read <run>/work-order.json, write the stage payload, then:
-python scripts/pipeline.py submit --run <run> --stage design --file design.json
+python scripts/pipeline.py submit --run <run> --stage design --file design.json [--executed-by <model that ran>]
 python scripts/pipeline.py submit --run <run> --stage expansion --file expansion.json
 python scripts/pipeline.py submit --run <run> --stage procedures --file procedures.json
 python scripts/pipeline.py finalize --run <run> --formats HTML,JSON,MARKDOWN
@@ -81,7 +81,7 @@ Authority the runtime cannot extract (a scanned PDF, a PDF without pypdf, an ima
   - **Sharding.** Split an oversized selector into internal shards only when real context limits require it. Shards are submitted with the same `selector_id` and reconcile back into one selector catalog.
   - **Submission.** Submit with `pipeline.py reading-submit`, then run `pipeline.py reading-reconcile`, which refuses while any physical file is unaccounted.
   - **User preferences win.** Honor a worker count, a model, or "sequential" / "no subagents". For no subagents, restart with `--reading-strategy SEQUENTIAL` and read the sources yourself. Never claim a model or mode you did not use.
-  - **Reuse.** Unchanged files reuse cached catalogs (`REUSED`); only changed files under a selector are read again.
+  - **Reuse.** Unchanged files reuse cached catalogs (`REUSED`); only changed files under a selector are read again. Identical content selected under another path (same bytes, role and format) is read once; the copy is not assigned to any reader and gets that reading under its own path (`same_content_as`).
   - **Semantic barrier.** While readers finish, you may prepare an authority-only normative skeleton: identifiers, titles and candidate obligations. The domain model, claims, Test Cases, Findings and Questions are decided, and Design is submitted, only after reconciliation.
 - **You alone own the semantic synthesis**, working from the reconciled catalog, the evidence snapshots and `authority-text/`:
   - decomposing requirements into claims and deciding oracles;
@@ -134,14 +134,14 @@ Run it only after the canonical suite is finalized. It is the real-world, advers
 
 ## /ftd-azure-publish — guarded remote publication (explicit only)
 
-The only command that can write to Azure DevOps. Run it only when the user explicitly asks to publish — never because of `/ftd-azure`, vague "convert/generate/prepare Azure" wording or available credentials. `--prepare` is read-only against an exactly named organization, project and Test Plan; show the preview (counts, suites, placements, `DELETE operations 0`); `--apply` writes only after the user types `PUBLISH <project> / <plan>` (or passes `--approved` non-interactively). No deletes, no overwrite of unmanaged or remotely changed Test Cases; a new Test Plan, Tests/Tested By links and suite renames only with their explicit flags; credentials are runtime-only. Read [entrypoints/azure-publish.md](entrypoints/azure-publish.md) before running it.
+The only command that can write to Azure DevOps. Run it only when the user explicitly asks to publish — never because of `/ftd-azure`, vague "convert/generate/prepare Azure" wording or available credentials. `--prepare` is read-only against an exactly named organization, project and Test Plan; show the preview (counts, suites, placements, `DELETE operations 0`); `--apply` writes only after the user types `PUBLISH <project> / <plan> #<digest>` (the previewed plan's digest, as prepare prints it) (or passes `--approved` non-interactively). No deletes, no overwrite of unmanaged or remotely changed Test Cases; a new Test Plan, Tests/Tested By links and suite renames only with their explicit flags; credentials are runtime-only. Read [entrypoints/azure-publish.md](entrypoints/azure-publish.md) before running it.
 
 ## /ftd --adr — incremental suite maintenance (`ftd-adr`)
 
 Generate the suite once with `/ftd-gen`; when ADRs, approved decisions, QA reviews or other change material arrive, run `/ftd --adr <file|folder>` (alias `/ftd-adr`; natural language passes `resolved_intent="ftd-adr"`). It updates the suite through an immutable overlay **without regenerating it and without rereading the original sources**; the baseline is `--run`, else the current validated run plus its latest finalized ADR round. Drive it with `scripts/workflow.py adr` (`start` → `submit-analysis` → `submit-procedures` → `finalize`). Read [entrypoints/adr.md](entrypoints/adr.md) first: it holds the payload fields and rules.
 
 - Only an APPROVED behavior decision may UPDATE, CREATE or SUPERSEDE a Test Case; drafts and notes become Questions, Findings or REVIEW_ONLY. Unaffected Test Cases are never rewritten and the parent run is never modified.
-- Suite maintenance is typed and never a behavior change: an approved `MAINTAINS_TEST_SUITE` decision backs `CORRECT` (a defective procedure or oracle, readiness, fixture or evidence update, as a patch), `RETRACE` (add or remove a requirement trace, with its reason) and `CONSOLIDATE` (retire an equivalent duplicate into a survivor, keeping aliases and references). Approval to correct a Test Case is never authority to change product behavior.
+- Suite maintenance is typed and never a behavior change: an approved `MAINTAINS_TEST_SUITE` decision backs `CORRECT` (a defective procedure or oracle, readiness, fixture or evidence update, as a patch), `RETRACE` (add or remove a requirement trace, or attach / detach a non-blocking Question or Finding with `associations`, each with its reason) and `CONSOLIDATE` (retire an equivalent duplicate into a survivor, keeping aliases and references). Approval to correct a Test Case is never authority to change product behavior.
 - A case keeps the requirements it verifies; a decision's merely related requirements are recorded as context, not coverage. A Question never becomes a normative requirement.
 - `/ftd --adr` never contacts Azure; publishing the delta is an explicit `/ftd-azure-publish --prepare --adr <adr-id>` then an approved `--apply`.
 

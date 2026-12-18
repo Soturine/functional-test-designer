@@ -15,7 +15,7 @@ Agent Skill that designs **traceable, executable functional Test Cases** using o
 
 The model performs the QA reasoning; the runtime protects scope, traceability, validation, and publication. Nothing is silently invented: when the selected sources do not define something safely, the FTD records a Question or an explicit pending item instead.
 
-> Published version: 2.8.0.
+> Published version: 2.9.0.
 
 ## Install
 
@@ -23,12 +23,34 @@ FTD is an Agent Skill plus eight `/ftd-*` command wrappers. In Claude Code:
 
 ~~~bash
 # for one project (run in the project root); use ~/.claude/ instead of .claude/ to install it for every project
-git clone --depth 1 --branch v2.8.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+git clone --depth 1 --branch v2.9.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
-python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.10+; pypdf is optional
+python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.11+ (tested 3.11 and 3.12; 3.10 not qualified); pypdf is optional
 ~~~
 
 Start a new session: the skill is listed as `functional-test-designer`, and `/ftd-gen`, `/ftd-check` and the other commands appear in the command list. Plain requests such as “generate the test cases for this PRD” also select it. To update, run `git -C .claude/skills/functional-test-designer pull` (or clone the new tag) and copy the command files again.
+
+On Windows PowerShell, keep FTD's packages out of the global interpreter. Use the `py` launcher, not the Microsoft Store alias:
+
+~~~powershell
+py -3.11 -m venv .venv-ftd
+.\.venv-ftd\Scripts\python -m pip install -r .claude\skills\functional-test-designer\requirements.txt
+.\.venv-ftd\Scripts\python .claude\skills\functional-test-designer\scripts\doctor.py --project .
+~~~
+
+`scripts/doctor.py` is read-only. It reports the interpreter that actually runs, its version, whether packages are isolated, a Store alias, missing packages, path quirks, and whether the project's `/ftd-*` wrappers are missing or outdated. It never installs or copies anything.
+
+Two optional, smaller ways to install the same skill (the full repository above stays supported):
+
+- **Runtime-only archive:** the skill, scripts, contracts, wrappers and the six worked domain packs, without screenshots, history, examples or unit tests (about 0.5 MB zipped instead of about 3 MB). Unzip it where you would clone the repository; the steps above are the same.
+- **Claude Code plugin `ftd`:** the same skill, byte for byte, packaged as a plugin. Its commands are namespaced: `/ftd:gen`, `/ftd:check`, `/ftd:adr` and so on, instead of `/ftd-gen`. Install it from the generated local marketplace folder:
+
+~~~bash
+claude plugin marketplace add ./ftd-local
+claude plugin install ftd@ftd-local
+~~~
+
+How to build both is under Advanced.
 
 ## Quick start
 
@@ -85,6 +107,43 @@ The FTD interprets the intent and follows: suite → chaos → refreshed report 
 
 Full commented template: [`docs/instructions.md`](docs/instructions.md).
 
+## Generation profiles
+
+By default FTD writes the full atomic suite. A profile changes how the same design is written, never what it must cover:
+
+~~~text
+/ftd-gen --input-file ./docs/instructions.md --profile hybrid
+~~~
+
+| Profile | What changes |
+| --- | --- |
+| `legacy` / `standard` (default) | The full atomic contract, as before |
+| `atomic` | One observable outcome per Test Case |
+| `balanced` | Related checks of one flow can share a Test Case |
+| `manual-compact` | Fewer, longer cases for people running them by hand: each check keeps its own step and verdict |
+| `hybrid` | One design, two views: consolidated cases for people, per-check items in the executor handoff |
+| `risk-focused` | Every authority obligation stays covered; only expansion candidates may be left out, each with a reason shown in the reports |
+
+You can also set one axis: `--granularity`, `--modality` (`MANUAL`, `ASSISTED`, `AUTOMATED`, `MIXED`) or `--design-scope`. When people run the suite, each named fixture (such as `ADMIN_USER`) is explained beside the step that uses it.
+
+To try another profile on the same sources, run `/ftd-gen` with a new `--run-id`, the new profile and `--derive-from <earlier-run-id>`: the earlier run's stages that the change does not affect are reused (and validated again), and only the rest is redone. The `instructions.md` file accepts the same keys; an explicit option wins.
+
+## Interrupted runs and large projects
+
+**If a session stops** (the usage window ran out, the terminal closed, the machine restarted), run the same `/ftd-gen` command again. FTD adopts the interrupted run whose sources have not changed and continues from the first unfinished stage. What was already accepted is reused, never redone or duplicated, and this also works for a run started by v2.8.0. If the sources changed, the old run is archived under `.ftd/invalidated-runs/` and a new one starts.
+
+**For large specification sets** (for example a Spec Kit project with hundreds of `specs/NNN-feature/` folders), select them with patterns and give each kind of file its role:
+
+~~~markdown
+## Sources
+1. `specs/*/spec.md` — functional authority
+2. `specs/*/plan.md` — technical/product context
+3. `specs/*/tasks.md` — technical/product context
+4. `src/` — implementation evidence
+~~~
+
+Tasks and checklists are context, never requirements, and a ticked checkbox proves nothing. When every feature numbers its own requirements (`FR-001` in each spec), each one stays its own requirement, shown as `001-checkout/FR-001`. Large selections are read in parallel shards, and above about 120 requirements Design is drafted in packets of whole specs that are checked one by one and then accepted together. Coverage is never sampled.
+
 ## Commands
 
 | Command | What it does | Writes outside the machine? |
@@ -128,10 +187,10 @@ Review the preview first: organization, project, Test Plan, CREATE/UPDATE/CONFLI
 ~~~
 
 - `--prepare` first shows which run and canonical digest will be used, then reads the target and creates a `publication-plan.json` bound to that exact state.
-- `--apply` rechecks the target and remote revisions, then writes only after you type `PUBLISH <project> / <plan>` (or pass `--approved` in non-interactive mode).
+- `--apply` rechecks the target and remote revisions, then writes only after you type `PUBLISH <project> / <plan> #<digest>` (the digest of the plan you previewed) (or pass `--approved` in non-interactive mode).
 - Every published Test Case carries FTD execution metadata for downstream executors: status, readiness, suitability, automation layer/tool hint, blockers, and Question ids — through a human-readable Description section, `FTD_STATUS:`/`FTD_READINESS:`/`FTD_SUITABILITY:`/`FTD_LAYER:`/`FTD_TOOL:` tags, and a versioned `FTD_METADATA_V1` JSON block. Structured `request_contract` data and related Test Cases are preserved. Full Question details remain in the HTML report, allowing Azure to act as the operational execution source without the original source corpus.
 - The destination is never guessed, nothing is deleted, Test Cases not managed by FTD are not overwritten, and credentials are never stored. Details: [`entrypoints/azure-publish.md`](entrypoints/azure-publish.md).
-- Safe to repeat: every write is recorded in a local receipt journal, so a create whose answer was lost is found again by its `ftd-key` instead of being duplicated. A Test Case someone edited in Azure is reported as a conflict, never overwritten. After apply, `--verify <plan>` reads every managed field and suite membership back and reports VERIFIED, MISMATCH or INCOMPLETE. Opt-in extras: `--create-plan` (create the Test Plan), `--link-requirements` (Tests/Tested By links to requirement work items you map), `--rename-suites`, and `--question-details` / `--case-context` on `/ftd-azure` (Question bodies; priority rationale, what is missing before execution, the Findings that concern the case and its source evidence, in the Description).
+- Safe to repeat: every write is recorded in a local receipt journal, so a create whose answer was lost is found again by its `ftd-key` instead of being duplicated, and `--recover` records a write the local state missed once its revision and content are proven. A Test Case someone edited in Azure is reported as a conflict, never overwritten. After apply, `--verify <plan>` reads every managed field and suite membership back and reports VERIFIED, MISMATCH or INCOMPLETE. Opt-in extras: `--create-plan` (create the Test Plan), `--link-requirements` (Tests/Tested By links to requirement work items you map), `--rename-suites`, and `--question-details` / `--case-context` on `/ftd-azure` (Question bodies; priority rationale, what is missing before execution, the Findings that concern the case and its source evidence, in the Description). Presentation options, all off by default: `--setup-step` (a first runner step with the preconditions and test data, since the runner hides the Description), `--title-reason` (a REVIEW/BLOCKED/EXPLORATORY title ends with why), `--procedure-notes`, `--localized-context` (the Description in the run's language), `--wrapped-metadata` (the metadata JSON one key per line), `--publish-consolidated` (front T consolidated cases) and `--strict` (a distinct non-zero exit code for conflict, not applied, read-back mismatch and incomplete).
 
 ### Manual Azure DevOps import
 
@@ -171,6 +230,8 @@ FTD uses the project's current validated run (and its latest finalized ADR round
 - writes an offline report (`output/adr/<adr-id>/adr-report.html`) with decisions, before/after and procedure changes, and a local Azure delta with only the changed Test Cases;
 - never publishes by itself: `/ftd-azure-publish --prepare --adr <adr-id>` and an approved `--apply` update the same Azure Test Cases, and an executed Test Case whose behavior changed needs your explicit decision first;
 - also fixes the suite itself when an approved QA review asks for it, without a behavior decision: **correct** a defective Test Case (for example a missing positive control) under the same id, **retrace** a wrong requirement link with its reason, or **consolidate** a duplicate into a survivor that keeps every reference. Nothing is deleted, and the history shows each change.
+
+A round that went wrong before finalize can be reopened at analysis or procedures, or abandoned, always with a reason and without losing its files. Two rounds built in parallel on the same base can be compared read-only before you pick one (see Advanced).
 
 Details: [`entrypoints/adr.md`](entrypoints/adr.md).
 
@@ -238,6 +299,10 @@ python scripts/pipeline.py finalize --run <run>
 python scripts/pipeline.py verify --run <run>
 ~~~
 
+- Build the optional distributions (local files only; reproducible, with a SHA-256 manifest): `python scripts/build_dist.py runtime --output <folder>` writes `functional-test-designer-runtime-<version>.zip`; `python scripts/build_dist.py plugin --output <folder>` writes the `ftd-local` marketplace folder with the `ftd` plugin and the same tree as a zip.
+- Optional offline configuration panel (one HTML file, no network) to choose a profile and copy the command: `python scripts/panel.py --output ftd-output/ftd-panel.html`.
+- ADR rounds: `python scripts/adr.py reopen --adr-id <adr-id> --to <phase> --reason "<why>"`, `python scripts/adr.py abandon --adr-id <adr-id> --reason "<why>"`, and `python scripts/adr_compare.py --local <adr-id> --remote <adr-id>` (read-only comparison of two parallel rounds).
+- Executor handoff: besides identity and lineage, it carries declared variant-matrix rows and the execution plan (recommended phases, mandatory predecessors), see [`references/execution-handoff.md`](references/execution-handoff.md).
 - Validate and test:
 
 ~~~bash

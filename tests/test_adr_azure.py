@@ -137,7 +137,7 @@ class GuardedPublicationTests(AdrAzureTestCase):
         writes_before = len(self.azure.writes())
         self.assertEqual("APPROVAL_REQUIRED", pub.apply(self.plan_path(), self.azure)["status"])
         self.assertEqual(writes_before, len(self.azure.writes()))
-        result = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        result = pub.apply(self.plan_path(), self.azure, confirmation=ado.approval_phrase(json.loads(self.plan_path().read_text(encoding="utf-8"))))
         self.assertEqual("APPLIED", result["status"])
         self.assertEqual(before + 1, len(self.azure.items))  # only TC-013 is new
         updated = self.azure.items[self.work_item["canonical:TC-002"]]
@@ -231,6 +231,127 @@ class GuardedPublicationTests(AdrAzureTestCase):
         with self.assertRaises(ado.PublicationError):
             pub.apply(self.plan_path(), self.azure, approved=True)
         self.assertEqual(writes, len(self.azure.writes()))
+
+
+class AdrOptInParityTests(AdrAzureTestCase):
+    """PM-06: the canonical publisher's opt-ins act on an ADR selection, or are refused — never
+    silently dropped. Fake Azure only."""
+
+    def map_requirements(self, mapping: dict) -> None:
+        az.convert_run(self.run_dir, requirement_mapping=mapping)
+
+    def links_of(self, work_item: int) -> set[int]:
+        return {r["target_id"] for r in self.azure.relations.get(work_item, []) if r["rel"] == ado.TESTS_LINK}
+
+    def test_requirement_links_follow_the_effective_refs_and_are_added_once(self) -> None:
+        self.run.round()
+        self.map_requirements({"FR-01": {"external_id": "777"}})
+        plan = json.loads(Path(self.prepare()["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual([], plan["operations"]["links"])  # off by default
+        result = self.prepare(link_requirements=True)
+        plan = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual({("canonical:TC-002", 777), ("adr:TC-013", 777)},
+                         {(link["export_key"], link["requirement_id"]) for link in plan["operations"]["links"]})
+        self.assertIn("ADD Tests links", result["preview"])  # shown before approval
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        state = self.state()["test_cases"]
+        for key in ("canonical:TC-002", "adr:TC-013"):
+            self.assertEqual({777}, self.links_of(int(state[key]["external_id"])))
+        writes = len(self.azure.writes())
+        again = self.prepare(link_requirements=True)
+        self.assertEqual((0, 0, 0), (again["summary"]["create_test_cases"], again["summary"]["update_test_cases"],
+                                     json.loads(Path(again["plan"]).read_text(encoding="utf-8"))["reconciliation"]["links"]))
+        self.assertEqual(writes, len(self.azure.writes()))
+
+    def test_an_unmapped_requirement_is_reported_never_guessed(self) -> None:
+        self.run.round()
+        self.map_requirements({"BR-01": {"external_id": "501"}})  # not a requirement of the changed cases
+        result = self.prepare(link_requirements=True)
+        plan = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual([], plan["operations"]["links"])
+        self.assertEqual(["FR-01"], plan["reconciliation"]["unmapped_requirement_refs"])
+        self.assertIn("Requirements not mapped (no link): FR-01", result["preview"])
+
+    def test_missing_or_stale_requirement_mapping_is_refused(self) -> None:
+        self.run.round()
+        with self.assertRaises(ado.PublicationError) as missing:  # /ftd-azure ran without a mapping
+            self.prepare(link_requirements=True)
+        self.assertIn("REQUIREMENT_MAPPING_MISSING", str(missing.exception))
+        self.map_requirements({"FR-01": {"external_id": "777"}})
+        path = self.run.artifacts / "output" / "azure" / "azure-export-package.json"
+        package = json.loads(path.read_text(encoding="utf-8"))
+        package["source_run"]["canonical_digest"] = "0" * 64
+        path.write_text(json.dumps(package), encoding="utf-8")
+        with self.assertRaises(ado.PublicationError) as stale:
+            self.prepare(link_requirements=True)
+        self.assertIn("REQUIREMENT_MAPPING_STALE", str(stale.exception))
+        self.assertEqual([], [w for w in self.azure.writes() if w == "add_requirement_link"])
+
+    def test_a_mapping_changed_after_prepare_stops_apply(self) -> None:
+        self.run.round()
+        self.map_requirements({"FR-01": {"external_id": "777"}})
+        self.prepare(link_requirements=True)
+        self.map_requirements({"FR-01": {"external_id": "888"}})
+        writes = len(self.azure.writes())
+        with self.assertRaises(ado.PublicationError) as changed:
+            pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertIn("PACKAGE_CHANGED", str(changed.exception))
+        self.assertEqual(writes, len(self.azure.writes()))
+
+    def test_an_unmanaged_edit_is_rebased_only_when_asked(self) -> None:
+        self.run.round()
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        work_item = self.work_item["canonical:TC-002"]
+        self.azure.edit(work_item, **{"System.State": "Closed"})
+        self.assertEqual("CONFLICT", self.operations_after(rebase_unmanaged=False)["canonical:TC-002"]["action"])
+        operation = self.operations_after(rebase_unmanaged=True)["canonical:TC-002"]
+        self.assertEqual("UNCHANGED", operation["action"])
+        writes = len(self.azure.writes())
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual([], [w for w in self.azure.writes()[writes:] if w in {"update_test_case", "create_test_case"}])
+        self.assertEqual("Closed", self.azure.items[work_item]["fields"]["System.State"])
+        self.assertEqual(0, self.prepare()["summary"]["conflicts"])
+
+    def test_a_managed_edit_stays_a_conflict_even_with_rebase(self) -> None:
+        self.run.round()
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        work_item = self.work_item["canonical:TC-002"]
+        self.azure.edit(work_item, **{"System.Description": "<p>edited by a tester</p>"})
+        self.assertEqual("CONFLICT", self.operations_after(rebase_unmanaged=True)["canonical:TC-002"]["action"])
+        self.assertEqual("CONFLICTS", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual("<p>edited by a tester</p>", self.azure.items[work_item]["fields"]["System.Description"])
+
+    def operations_after(self, **kwargs) -> dict:
+        self.prepare(**kwargs)
+        return self.operations()
+
+    def test_the_command_line_passes_every_opt_in_with_adr(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+        with mock.patch.object(pub, "remote_for", return_value=self.azure), \
+                mock.patch.object(pub, "prepare", return_value={"preview": ""}) as prepare, \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = pub.main(["--prepare", "--run", str(self.run_dir), "--organization", TARGET["organization"],
+                             "--project", "Shop", "--plan", "Release", "--adr", "adr-001",
+                             "--link-requirements", "--rename-suites", "--rebase-unmanaged"])
+        self.assertEqual(0, code)
+        kwargs = prepare.call_args.kwargs
+        self.assertEqual((True, True, True, "adr-001"), (kwargs["link_requirements"], kwargs["rename_suites"],
+                                                         kwargs["rebase_unmanaged"], kwargs["adr"]))
+
+    def test_prepare_only_flags_are_refused_outside_prepare(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+        for flag in ("--link-requirements", "--rename-suites", "--rebase-unmanaged", "--create-plan"):
+            out = io.StringIO()
+            with mock.patch.object(pub, "remote_for", side_effect=AssertionError("no remote")), \
+                    contextlib.redirect_stdout(out):
+                code = pub.main(["--apply", str(self.plan_path()), flag])
+            self.assertEqual((1, True), (code, "OPTIONS_REQUIRE_PREPARE" in out.getvalue()), flag)
 
 
 class WriteSurfaceTests(unittest.TestCase):

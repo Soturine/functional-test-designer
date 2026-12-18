@@ -285,6 +285,7 @@
         }
       }
     },
+    "consolidation": {"type": "object", "additionalProperties": false, "required": ["kind", "rationale", "continue_after_failure", "failure_note", "checks"], "properties": {"kind": {"enum": ["SAME_ACTION_OBSERVATIONS", "SHARED_SETUP_SEQUENCE"]}, "rationale": {"type": "string", "minLength": 1}, "continue_after_failure": {"type": "boolean"}, "failure_note": {"type": "string", "minLength": 1}, "checks": {"type": "array", "minItems": 2, "items": {"type": "object", "additionalProperties": false, "required": ["claim", "claim_id", "failure_domain", "expected", "step_refs"], "properties": {"claim": {"type": "string"}, "claim_id": {"type": "string"}, "step_refs": {"type": "array", "minItems": 1, "items": {"type": "integer"}}, "failure_domain": {"type": "string", "minLength": 1}, "expected": {"type": "string", "minLength": 1}}}}}},
     "e2e_stage_map": {
       "type": "array",
       "items": {
@@ -428,7 +429,35 @@
         "required": ["kind", "description"],
         "properties": {
           "kind": {"enum": ["PHYSICAL_DEVICE", "SIMULATED_DEVICE", "MANUAL_FIELD"]},
-          "description": {"type": "string", "minLength": 1}
+          "description": {"type": "string", "minLength": 1},
+          "oracle": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["judgment"],
+            "properties": {
+              "judgment": {"enum": ["SAME", "VARIANT_SPECIFIC", "INFORMATIONAL", "BLOCKED"]},
+              "expected": {"type": "string", "minLength": 1},
+              "fails_when": {"type": "string", "minLength": 1},
+              "reason": {"type": "string", "minLength": 1},
+              "question": {"type": "string", "minLength": 1}
+            }
+          },
+          "evidence_refs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "reference"],
+              "properties": {
+                "source": {"type": "string", "minLength": 1},
+                "reference": {"type": "string", "minLength": 1},
+                "line_start": {"type": "integer", "minimum": 1},
+                "line_end": {"type": "integer", "minimum": 1}
+              }
+            }
+          }
         }
       }
     },
@@ -586,6 +615,42 @@
         "description": {
           "type": "string",
           "minLength": 1
+        },
+        "entity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "eligibility": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "how_to_obtain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "differs_from": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "difference"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "difference": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },

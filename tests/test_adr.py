@@ -3,7 +3,6 @@ nothing here reruns a benchmark, calls a model or contacts Azure."""
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 import unittest
@@ -173,6 +172,22 @@ class IncrementalReadingTests(AdrTestCase):
         adr.submit_analysis(self.run_dir, adr_id, fx.analysis())
         adr.submit_procedures(self.run_dir, adr_id, fx.procedures())
         self.assertEqual(1, adr.finalize_adr(self.run_dir, adr_id)["metrics"]["targeted_parent_lookups"])
+
+    def test_analysis_uses_the_parent_catalog_without_loading_all_evidence_text(self) -> None:
+        adr_id = self.start()["adr_run_id"]
+        text_folder = (self.run_dir / "evidence" / "text").resolve()
+        original_read = Path.read_text
+
+        def guarded(path, *args, **kwargs):
+            if text_folder in path.resolve().parents:
+                raise AssertionError(f"analysis requested parent evidence text: {path}")
+            return original_read(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", guarded):
+            result = adr.submit_analysis(self.run_dir, adr_id, fx.analysis())
+        self.assertEqual("ANALYZED", result["status"])
+        adr.submit_procedures(self.run_dir, adr_id, fx.procedures())
+        self.assertEqual("FINALIZED", adr.finalize_adr(self.run_dir, adr_id)["status"])
 
 
 class AuthorityTests(AdrTestCase):

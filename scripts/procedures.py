@@ -38,7 +38,7 @@ READINESS_ORDER = (
     "BLOCKED_EXTERNAL_DEPENDENCY", "NEEDS_POLICY", "NEEDS_ENVIRONMENT", "NEEDS_FIXTURE",
     "NEEDS_SELECTOR",
 )
-PROCEDURE_KEYS = {"procedures"}
+PROCEDURE_KEYS = {"procedures", "execution_plan", "variant_matrices"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
@@ -80,7 +80,8 @@ _META_OUTCOME = {
 }
 # Literals a designed oracle may state: a quoted message, a number, a code. Fixture-shaped
 # names (USER_A, ORDER_1) are excluded: stages may legitimately rename semantic fixtures.
-ORACLE_LITERAL = re.compile(r'"[^"]+"|“[^”]+”|\b\d+(?:[.,]\d+)?\b|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b')
+ORACLE_NUMBER = re.compile(r"(?<![\w+-])[+-]?\d+(?:[.,]\d+)?(?!\w)")
+ORACLE_LITERAL = re.compile(r'"[^"]+"|“[^”]+”|' + ORACLE_NUMBER.pattern + r'|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b')
 TRUNCATED = re.compile(
     r"(?:\b(?:and|or|the|of|to|with|e|ou|de|do|da|com|para|que|y|o|del|con)|[,:;(\-])\s*$|\.\.\.\s*$|…\s*$",
     re.IGNORECASE)
@@ -160,6 +161,8 @@ def check_claim_steps(raw: Any, test: dict[str, Any], steps: list[dict[str, Any]
     (by default every claim is credited to the oracle step). The agent decides which step observes
     what; the runtime checks the claim is the case's and the step exists."""
     if raw in (None, {}):
+        if test.get("consolidation"):
+            errors.append(f"{label} is consolidated: claim_steps must map every claim to its own step")
         return {}
     if not isinstance(raw, dict):
         errors.append(f"{label} claim_steps maps each claim id to the step that observes it")
@@ -176,6 +179,14 @@ def check_claim_steps(raw: Any, test: dict[str, Any], steps: list[dict[str, Any]
             errors.append(f"{label} claim_steps {claim} names step {step}, which has no expected result")
         else:
             result[claim] = step
+    if test.get("consolidation"):  # front T: every check of a consolidated case keeps its own verdict
+        missing = [claim for claim in test.get("claims", []) if claim not in result]
+        steps_used = list(result.values())
+        if missing:
+            errors.append(f"{label} is consolidated: claim_steps must map every claim to its own step (missing {missing})")
+        elif len(set(steps_used)) != len(steps_used):
+            errors.append(f"{label} is consolidated: two claims share one step, so their verdicts cannot be told apart; "
+                          "give each claim its own observing step")
     return result
 
 
@@ -325,6 +336,82 @@ INDEPENDENT_VARIANTS = re.compile(
 
 _text = text  # one shared helper (common.text)
 
+# T07: people need more than a fixture's name. Who runs the suite comes from the profile's modality.
+from profiles import HUMAN_MODALITIES  # noqa: E402
+
+
+def check_fixture_details(row: dict[str, Any], label: str, locale: str, errors: list[str]) -> dict[str, Any]:
+    """The optional details of one test_data row, checked for structure only: what the fixture is,
+    what it must satisfy, how a person finds or prepares one, and how it differs from the case's
+    other fixtures. Their meaning is the agent's, from the sources; absent fields stay absent."""
+    details: dict[str, Any] = {}
+    for field in ("entity", "how_to_obtain"):
+        if row.get(field) in (None, ""):
+            continue
+        value = _text(row[field])
+        if not isinstance(row[field], str) or not value:
+            errors.append(f"{label} {field} must be text")
+            continue
+        if PLACEHOLDER.search(value):
+            errors.append(f"{label} {field} is a placeholder; state it from the sources or declare MISSING_FIXTURE")
+        check_locale(f"{label}.{field}", value, locale, errors)
+        details[field] = value
+    if row.get("eligibility") not in (None, []):
+        items = row["eligibility"]
+        if not isinstance(items, list) or not all(isinstance(i, str) and _text(i) for i in items):
+            errors.append(f"{label} eligibility must be a list of conditions")
+        else:
+            details["eligibility"] = [_text(i) for i in items]
+            for condition in details["eligibility"]:
+                check_locale(f"{label}.eligibility", condition, locale, errors)
+    if row.get("differs_from") not in (None, []):
+        items = row["differs_from"]
+        if not isinstance(items, list) or not all(isinstance(i, dict) and _text(i.get("name"))
+                                                  and _text(i.get("difference")) for i in items):
+            errors.append(f"{label} differs_from rows require name and difference")
+        else:
+            details["differs_from"] = [{"name": _text(i["name"]), "difference": _text(i["difference"])}
+                                       for i in items]
+            for other in details["differs_from"]:
+                check_locale(f"{label}.differs_from", other["difference"], locale, errors)
+    return details
+
+
+def check_fixture_coverage(rows: list[dict[str, Any]], unknowns: list[dict[str, Any]],
+                           profile: dict[str, Any] | None, label: str, errors: list[str]) -> None:
+    """A difference names another fixture of the same case. When people run the suite, every fixture
+    says how to find or prepare it, an entity says what it must satisfy, and fixtures of the same
+    entity say how they differ; a fixture no source lets the agent describe is declared as a
+    MISSING_FIXTURE unknown naming it, never invented."""
+    names = {row["name"] for row in rows}
+    for row in rows:
+        for other in row.get("differs_from", []):
+            if other["name"] == row["name"] or other["name"] not in names:
+                errors.append(f"{label} test data {row['name']!r} differs_from names {other['name']!r}, "
+                              "which is not another fixture of this case")
+    modality = (profile or {}).get("modality")
+    if modality not in HUMAN_MODALITIES:
+        return
+    pending = " ".join(u["detail"] for u in unknowns if u["kind"] == "MISSING_FIXTURE")
+    by_entity: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(row['name'])}(?![A-Za-z0-9_])", pending):
+            continue
+        if not row.get("how_to_obtain"):
+            errors.append(f"{label} test data {row['name']!r}: people run this suite ({modality}); say how to find or "
+                          "prepare it (how_to_obtain), or declare a MISSING_FIXTURE unknown naming it")
+        if row.get("entity"):
+            if not row.get("eligibility"):
+                errors.append(f"{label} test data {row['name']!r} is an existing {row['entity']!r}; state what it must "
+                              "satisfy to be usable (eligibility)")
+            by_entity.setdefault(" ".join(row["entity"].lower().split()), []).append(row)
+    for group in by_entity.values():
+        if len(group) > 1:
+            for row in group:
+                if not row.get("differs_from"):
+                    errors.append(f"{label} test data {row['name']!r} shares its entity with "
+                                  f"{[r['name'] for r in group if r is not row]}; say how they differ (differs_from)")
+
 
 # Literal technical content in a step (paths, query strings, inline JSON, code identifiers
 # such as reader_name) is data, not actions: it must not be counted as verbs or separators.
@@ -413,7 +500,8 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             if PLACEHOLDER.search(f"{name} {description}"):
                 errors.append(f"{label} test data {name!r} is a placeholder; use a semantic fixture with clear properties")
             check_locale(f"{label}.test_data.{name}", description, locale, errors)
-            normalized_data.append({"name": name, "description": description})
+            normalized_data.append({"name": name, "description": description,
+                                    **check_fixture_details(row, f"{label} test data {name!r}", locale, errors)})
         unknowns = []
         for unknown in item.get("unknowns", []) or []:
             kind = str(unknown.get("kind", ""))
@@ -463,9 +551,9 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                 errors.append(
                     f"{label} step {number} expected result names nothing specific ({expected!r}); say which "
                     "state, message, record, counter or outcome becomes observable")
-            for part, text in (("action", action), ("expected result", expected)):
-                if malformed_prose(text):
-                    errors.append(f"{label} step {number} {part} is truncated or unbalanced: {text[-60:]!r}")
+            for part, prose in (("action", action), ("expected result", expected)):
+                if malformed_prose(prose):
+                    errors.append(f"{label} step {number} {part} is truncated or unbalanced: {prose[-60:]!r}")
             if expected and ACTION_ECHO.search(expected):
                 errors.append(
                     f"{label} step {number} expected result only says the action happened; state what becomes "
@@ -503,9 +591,11 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             })
         case_text = " ".join([*preconditions, *(s["action"] for s in normalized_steps)])
         variants = check_execution_variants(item.get("execution_variants"), label,
-                                            {row["name"] for row in normalized_data}, case_text, locale, errors)
+                                            {row["name"] for row in normalized_data}, case_text, locale, errors,
+                                            {u["question"] for u in unknowns if u.get("question")})
         contract = check_request_contract(item.get("request_contract"), label, designed_numbers, errors)
         defined = {row["name"] for row in normalized_data}
+        check_fixture_coverage(normalized_data, unknowns, context.get("profile"), label, errors)
         used_text = " ".join([*preconditions, *(s["action"] + " " + (s["expected_result"] or "") for s in normalized_steps),
                               *[variant["description"] for variant in variants],
                               *([str(contract.get("body") or ""), str(contract.get("fixture_pool") or "")] if contract else []),
@@ -543,14 +633,15 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                         "step's result proves it (naming what the step shows and what the oracle requires)"
                     )
                 # Same words, opposite polarity ("no membership is created" / "a membership is created")
-                # is a contradiction, not a paraphrase: no alignment can explain it away. Symmetric overlap,
-                # so a longer, differently worded observation ("EMAIL_OLD is absent from the member list")
-                # is never read as the same sentence negated.
+                # is a contradiction when the negation applies to the aligned clause.
                 if opposite_wording(observed, test["expected"], locale_language(locale)):
                     errors.append(f"{label} step {oracle_step} states the opposite of the designed oracle "
                                   f"{test['expected']!r}: {observed!r}")
+                observed_numbers = set(ORACLE_NUMBER.findall(observed))
                 lost = [value for value in ORACLE_LITERAL.findall(str(test["expected"]))
-                        if not FIXTURE_SHAPE.search(value) and value not in observed and value.strip('"“”') not in observed]
+                        if not FIXTURE_SHAPE.search(value)
+                        and (value not in observed_numbers if ORACLE_NUMBER.fullmatch(value)
+                             else value.strip('"“”') not in observed)]
                 if lost:
                     errors.append(
                         f"{label} step {oracle_step} drops what the designed oracle states exactly {lost}; keep the "
@@ -606,36 +697,223 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
     missing = [test["id"] for test in tests if test["id"] not in procedures]
     if missing:
         errors.append(f"{len(missing)} Test Case(s) have no procedure: " + ", ".join(missing[:20]))
+    plan = validate_execution_plan(payload.get("execution_plan"), by_ref, locale, errors)
+    matrices = validate_variant_matrices(payload.get("variant_matrices"), by_ref, errors)
     if errors:
         raise StageError("procedures", errors)
-    return {"procedures": procedures, "warnings": procedure_warnings(procedures), "metrics": procedure_metrics(procedures)}
+    return {"procedures": procedures, "warnings": procedure_warnings(procedures), "metrics": procedure_metrics(procedures),
+            **({"execution_plan": plan} if plan else {}),
+            **({"variant_matrices": matrices} if matrices else {})}
+
+
+def validate_execution_plan(raw: Any, by_ref: dict[str, dict[str, Any]], locale: str,
+                            errors: list[str]) -> dict[str, Any] | None:
+    """Resolve the agent's explicit phases and evidence-backed ordering to canonical IDs."""
+    if raw is None:
+        return None
+    if (not isinstance(raw, dict) or set(raw) - {"phases", "dependencies"}
+            or not isinstance(raw.get("phases"), list) or not isinstance(raw.get("dependencies", []), list)):
+        errors.append("execution_plan requires phases and accepts a dependencies list")
+        return None
+    placements: dict[str, tuple[int, int]] = {}
+    phases = []
+    for phase in raw["phases"]:
+        if (not isinstance(phase, dict) or set(phase) - {"name", "cases", "parallel"}
+                or not isinstance(phase.get("name"), str) or not phase["name"].strip()
+                or not isinstance(phase.get("cases"), list) or not phase["cases"]
+                or not isinstance(phase.get("parallel", False), bool)):
+            errors.append("execution_plan phase requires a name, case references and optional parallel boolean")
+            continue
+        name = phase["name"].strip()
+        check_locale("execution_plan phase name", name, locale, errors)
+        cases = []
+        for ref in phase["cases"]:
+            case = by_ref.get(_text(ref))
+            if not case:
+                errors.append(f"execution_plan phase {name!r} names unknown Test Case {ref!r}")
+                continue
+            case_id = case["id"]
+            if case_id in placements:
+                errors.append(f"execution_plan lists {case_id} more than once")
+                continue
+            placements[case_id] = (len(phases), len(cases))
+            cases.append(case_id)
+        phases.append({"name": name, "cases": cases, "parallel": phase.get("parallel", False)})
+    missing = {test["id"] for test in by_ref.values()} - placements.keys()
+    if missing:
+        errors.append(f"execution_plan is missing Test Cases {', '.join(sorted(missing))}")
+    dependencies = []
+    seen = set()
+    for dependency in raw.get("dependencies", []):
+        if not isinstance(dependency, dict) or set(dependency) - {"before", "after", "reason", "evidence"}:
+            errors.append("execution_plan dependency accepts before, after, reason and evidence")
+            continue
+        before = by_ref.get(_text(dependency.get("before")), {}).get("id")
+        after = by_ref.get(_text(dependency.get("after")), {}).get("id")
+        reason = _text(dependency.get("reason"))
+        evidence = dependency.get("evidence")
+        if (before not in placements or after not in placements or not reason or not isinstance(evidence, dict)
+                or not _text(evidence.get("source")) or not _text(evidence.get("reference"))):
+            errors.append("execution_plan dependency needs two placed cases, a reason and a selected source locator")
+            continue
+        start, end = placements[before], placements[after]
+        if start >= end or (start[0] == end[0] and phases[start[0]]["parallel"]):
+            errors.append(f"execution_plan dependency {before} -> {after} conflicts with the declared phase order")
+        if (before, after) in seen:
+            errors.append(f"execution_plan repeats dependency {before} -> {after}")
+        seen.add((before, after))
+        check_locale("execution_plan dependency reason", reason, locale, errors)
+        dependencies.append({"before": before, "after": after, "reason": reason,
+                             "evidence": {key: _text(evidence[key]) for key in ("source", "reference")}})
+    return {"phases": phases, "dependencies": dependencies}
+
+
+def validate_variant_matrices(raw: Any, by_ref: dict[str, dict[str, Any]],
+                              errors: list[str]) -> list[dict[str, Any]]:
+    """Preserve the declared rows. The runtime never generates combinations or new cases."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        errors.append("variant_matrices must be a list")
+        return []
+    matrices = []
+    for matrix in raw:
+        if not isinstance(matrix, dict) or set(matrix) != {"name", "axes", "rows"}:
+            errors.append("each variant matrix requires name, axes and rows")
+            continue
+        name, axes, rows = matrix["name"], matrix["axes"], matrix["rows"]
+        if (not isinstance(name, str) or not name.strip() or not isinstance(axes, list) or not axes
+                or any(not isinstance(axis, str) or not axis.strip() for axis in axes)
+                or len({axis.strip().casefold() for axis in axes}) != len(axes)
+                or not isinstance(rows, list) or not rows):
+            errors.append("variant matrix requires a name, distinct axis labels and at least one row")
+            continue
+        label = f"variant matrix {name!r}"
+        normalized = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {"values", "cases", "evidence"}:
+                errors.append(f"{label} row requires values, cases and evidence")
+                continue
+            values, cases, evidence = row["values"], row["cases"], row["evidence"]
+            if (not isinstance(values, list) or len(values) != len(axes)
+                    or any(not isinstance(value, str) or not value.strip() for value in values)):
+                errors.append(f"{label} row needs one value per axis")
+                continue
+            if not isinstance(cases, list) or not cases or any(_text(ref) not in by_ref for ref in cases):
+                errors.append(f"{label} row must name existing Test Cases")
+                continue
+            if not isinstance(evidence, dict) or not _text(evidence.get("source")) or not _text(evidence.get("reference")):
+                errors.append(f"{label} row requires a selected source locator")
+                continue
+            ordered_values = tuple(value.strip() for value in values)
+            ids = [by_ref[_text(ref)]["id"] for ref in cases]
+            if ordered_values in seen or len(set(ids)) != len(ids):
+                errors.append(f"{label} repeats a combination or a case within the row")
+                continue
+            seen.add(ordered_values)
+            normalized.append({"values": list(ordered_values), "cases": ids,
+                               "evidence": {key: _text(evidence[key]) for key in ("source", "reference")}})
+        matrices.append({"name": name.strip(), "axes": [axis.strip() for axis in axes], "rows": normalized})
+    return matrices
+
+
+# PM-38: how a variant is judged. SAME is the default when a variant has no oracle, so older payloads
+# keep their bytes. An outcome is recorded by whoever runs the case, never written in its design.
+VARIANT_JUDGMENTS = ("SAME", "VARIANT_SPECIFIC", "INFORMATIONAL", "BLOCKED")
+VARIANT_ORACLE_FIELDS = {"SAME": (), "VARIANT_SPECIFIC": ("expected", "fails_when"), "INFORMATIONAL": ("reason",),
+                         "BLOCKED": ("question",)}
+PRERECORDED = {"result", "outcome", "verdict", "status", "observed", "passed", "failed"}
+
+
+def check_variant_oracle(raw: Any, label: str, questions: set[str] | None, locale: str,
+                         errors: list[str]) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        errors.append(f"{label} oracle must be an object with a judgment")
+        return None
+    judgment = _text(raw.get("judgment")).upper()
+    if judgment not in VARIANT_JUDGMENTS:
+        errors.append(f"{label} oracle judgment must be one of {VARIANT_JUDGMENTS}")
+        return None
+    allowed = VARIANT_ORACLE_FIELDS[judgment]
+    extra = sorted(set(raw) - {"judgment", *allowed})
+    if extra:
+        why = ("; whoever runs the case records the outcome, the design never does"
+               if set(extra) & PRERECORDED else "")
+        errors.append(f"{label} oracle {judgment} takes only {['judgment', *allowed]} (got {extra}){why}")
+    oracle: dict[str, Any] = {"judgment": judgment}
+    if judgment == "VARIANT_SPECIFIC":
+        expected, fails = _text(raw.get("expected")), _text(raw.get("fails_when"))
+        if len(expected.split()) < 3 or len(fails.split()) < 3:
+            errors.append(f"{label} oracle VARIANT_SPECIFIC states what this variant must show (`expected`) and "
+                          "which observed divergence fails it (`fails_when`)")
+        for name, value in (("expected", expected), ("fails_when", fails)):
+            check_locale(f"{label}.oracle.{name}", value, locale, errors)
+        oracle.update(expected=expected, fails_when=fails)
+    elif judgment == "INFORMATIONAL":
+        reason = _text(raw.get("reason"))
+        if len(reason.split()) < 3:
+            errors.append(f"{label} oracle INFORMATIONAL says why the observation is recorded but not judged (`reason`)")
+        check_locale(f"{label}.oracle.reason", reason, locale, errors)
+        oracle["reason"] = reason
+    elif judgment == "BLOCKED":
+        question = _text(raw.get("question"))
+        if not question or (questions is not None and question not in questions):
+            errors.append(f"{label} oracle BLOCKED names the Question that blocks judging this variant; the case "
+                          "must cite that Question in an unknown")
+        oracle["question"] = question
+    return oracle
 
 
 def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text: str, locale: str,
-                             errors: list[str]) -> list[dict[str, str]]:
+                             errors: list[str], questions: set[str] | None = None) -> list[dict[str, Any]]:
     """Other ways to run the same case. Each cites evidence and names the concrete resource it
     runs through: a described fixture the case itself already uses, never one a neighbouring
     scenario happens to use. Shared by canonical procedures and post-suite cases."""
     variants = []
+    if raw is not None and not isinstance(raw, list):
+        errors.append(f"{label} execution_variants must be a list")
+        return variants
     for variant in raw or []:
         variant = variant if isinstance(variant, dict) else {}
         kind, description = _text(variant.get("kind")), _text(variant.get("description"))
-        evidence = [ref for ref in variant.get("evidence_refs") or [] if isinstance(ref, dict) and _text(ref.get("source"))]
+        refs = variant.get("evidence_refs") or []
+        if set(variant) & PRERECORDED:
+            errors.append(f"{label} execution variant {kind} records {sorted(set(variant) & PRERECORDED)}; whoever "
+                          "runs the case records the outcome, the design never does")
         resources = [name for name in FIXTURE_NAME.findall(description)
                      if name in fixtures and re.search(rf"\b{re.escape(name)}\b", case_text)]
         if kind not in EXECUTION_VARIANT_KINDS:
             errors.append(f"{label} execution_variants kind must be one of {EXECUTION_VARIANT_KINDS}")
         elif len(description.split()) < 4:
             errors.append(f"{label} execution variant {kind} must describe how that execution differs")
-        elif not evidence:
-            errors.append(f"{label} execution variant {kind} needs evidence_refs showing that this case can run that way")
+        elif (not isinstance(refs, list) or not refs or any(
+                not isinstance(ref, dict) or not _text(ref.get("source")) or not _text(ref.get("reference"))
+                for ref in refs)):
+            errors.append(f"{label} execution variant {kind} needs evidence_refs showing that this case can run that way "
+                          "(source and locator for each reference)")
         elif not resources:
             errors.append(
                 f"{label} execution variant {kind} must name the concrete resource it runs through: a fixture "
                 "described in test_data that this case's preconditions or steps already use")
         else:
             check_locale(f"{label}.execution_variant", description, locale, errors)
-            variants.append({"kind": kind, "description": description})
+            evidence = []
+            for ref in refs:
+                normalized = {"source": _text(ref["source"]), "reference": _text(ref["reference"])}
+                bounds = {key: ref[key] for key in ("line_start", "line_end") if key in ref}
+                if (any(type(bound) is not int or bound < 1 for bound in bounds.values())
+                        or "line_end" in bounds and "line_start" not in bounds):
+                    errors.append(f"{label} execution variant {kind} has an invalid evidence line range")
+                normalized.update(bounds)
+                if normalized not in evidence:
+                    evidence.append(normalized)
+            oracle = check_variant_oracle(variant.get("oracle"), f"{label} execution variant {kind}", questions,
+                                          locale, errors)
+            variants.append({"kind": kind, "description": description, "evidence_refs": evidence,
+                             **({"oracle": oracle} if oracle else {})})
     return variants
 
 

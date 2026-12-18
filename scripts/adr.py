@@ -39,7 +39,7 @@ ADR_FOLDER = "adr"
 POINTER_FILE = "current-adr.json"
 ROUND_FILE = "adr-run.json"
 ROUND_ID = re.compile(r"^adr-(\d{3,})$")
-STATES = ("STARTED", "ANALYZED", "PROCEDURES_READY", "FINALIZED")
+STATES = ("STARTED", "ANALYZED", "PROCEDURES_READY", "FINALIZED", "ABANDONED")
 SOURCE_DISPOSITIONS = ("NEW_READ", "CHANGED_READ", "UNCHANGED_REUSED", "UNSUPPORTED", "FAILED",
                        "SOURCE_REMOVED_FROM_SELECTION")
 READABLE = {"NEW_READ", "CHANGED_READ"}
@@ -217,9 +217,7 @@ def mark_current_adr(run_dir: Path, adr_id: str, document: dict[str, Any]) -> Pa
     data["lineages"][Path(run_dir).name] = {
         "run_dir": str(run_dir), "canonical_digest": document["parent"]["canonical_digest"],
         "adr_run_id": adr_id, "effective_digest": document["effective_digest"], "finalized_at": now()}
-    temporary = path.with_name(f".{POINTER_FILE}.{adr_id}.tmp")
-    write_json(temporary, data)
-    temporary.replace(path)
+    write_json(path, data)  # atomic and durable (common.write_text_atomic)
     return path
 
 
@@ -481,9 +479,7 @@ def status(run_dir: Path, adr_id: str | None = None) -> dict[str, Any]:
 def _set_status(round_dir: Path, lineage: dict[str, Any], status_value: str, **changes: Any) -> None:
     """One atomic replacement of the round's lineage record; nothing else advances the state."""
     lineage.update(status=status_value, **changes)
-    temporary = round_dir / f".{ROUND_FILE}.tmp"
-    write_json(temporary, lineage)
-    temporary.replace(round_dir / ROUND_FILE)
+    write_json(round_dir / ROUND_FILE, lineage)  # atomic and durable (common.write_text_atomic)
 
 
 def _open_round(run_dir: Path, adr_id: str, expected: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:
@@ -516,10 +512,14 @@ def _ledger_texts(run_dir: Path, base: dict[str, Any]) -> dict[str, str]:
             for path, entry in base["sources"].items() if entry.get("text_ref")}
 
 
+def _parent_snapshot_paths(run_dir: Path) -> dict[str, Path]:
+    evidence = Path(run_dir) / "evidence"
+    catalog = read_json(evidence / "source-catalog.json")["sources"]
+    return {entry["path"]: evidence / entry["text_ref"] for entry in catalog if entry.get("text_ref")}
+
+
 def _parent_texts(run_dir: Path) -> dict[str, str]:
-    catalog = read_json(Path(run_dir) / "evidence" / "source-catalog.json")["sources"]
-    return {e["path"]: (Path(run_dir) / "evidence" / e["text_ref"]).read_text(encoding="utf-8")
-            for e in catalog if e.get("text_ref")}
+    return {source: path.read_text(encoding="utf-8") for source, path in _parent_snapshot_paths(run_dir).items()}
 
 
 # --- analysis --------------------------------------------------------------------------
@@ -578,7 +578,7 @@ def previous_definitions(run_dir: Path, base: dict[str, Any]) -> dict[str, dict[
     return result
 
 
-def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any], *, check: bool = False) -> dict[str, Any]:
     """Validate the model's ADR analysis and allocate every id. A rejection records nothing."""
     from adr_contract import validate_analysis
     from common import StageError
@@ -588,11 +588,13 @@ def submit_analysis(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict
     run_dir = Path(run_dir).resolve()
     digests = {e["path"]: e.get("digest") for e in read_json(round_dir / "inventory.json")["sources"]}
     checked = validate_analysis(payload, {"base": base, "texts": _round_texts(round_dir), "digests": digests,
-                                          "parent_sources": set(_parent_texts(run_dir)),
+                                          "parent_sources": set(_parent_snapshot_paths(run_dir)),
                                           "previous": previous_definitions(run_dir, base)})
     errors = checked.pop("errors")
     if errors:
         raise StageError("adr-analysis", errors)
+    if check:
+        return {"adr_run_id": adr_id, "stage": "analysis", "valid": True, "recorded": False}
     result = allocate(base, checked, adr_id)
     write_json(round_dir / "analysis.payload.json", payload)
     write_json(round_dir / "analysis.result.json", result)
@@ -693,7 +695,7 @@ def functional_kind(base: dict[str, Any]) -> str:
 
 # --- procedures ------------------------------------------------------------------------
 
-def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any], *, check: bool = False) -> dict[str, Any]:
     """Every UPDATE / CREATE gets a complete procedure, validated by the same procedure gate as
     canonical Test Cases plus the ADR invention guard. The result holds each complete resulting
     Test Case and its field-level before/after record."""
@@ -708,14 +710,22 @@ def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any]) -> di
     result = adr_cases.build_cases(payload, analysis, base, {"adr_texts": texts, "parent_texts": _parent_texts(run_dir),
                                                              "previous": previous_definitions(run_dir, base)})
     errors = result.pop("errors")
+    patches = result.pop("patch_report", {})  # PM-21: what each typed patch adds, removes and changes
     if errors:
         raise StageError("adr-procedures", errors)
+    if check:
+        entries = read_json(round_dir / "inventory.json")["sources"]
+        _checked_effective(run_dir, adr_id, lineage, base, analysis, result, entries)
+        return {"adr_run_id": adr_id, "stage": "procedures", "valid": True, "recorded": False,
+                "warnings": dropped_claims(result), **({"patch_report": patches} if patches else {})}
     write_json(round_dir / "procedures.payload.json", payload)
+    if patches:
+        write_json(round_dir / "procedures.patch-report.json", patches)
     write_json(round_dir / "procedures.result.json", result)
     _set_status(round_dir, lineage, "PROCEDURES_READY", procedures_at=now())
     return {"adr_run_id": adr_id, "status": "PROCEDURES_READY", "cases": sorted(result["cases"]),
             "statuses": {cid: case["status"] for cid, case in result["cases"].items()}, "next": "finalize",
-            "warnings": dropped_claims(result)}
+            "warnings": dropped_claims(result), **({"patch_report": patches} if patches else {})}
 
 
 def dropped_claims(built: dict[str, Any]) -> list[str]:
@@ -727,6 +737,56 @@ def dropped_claims(built: dict[str, Any]) -> list[str]:
             "with claim_exercises STILL_EXERCISED and that step (or NO_LONGER_EXERCISED with the reason)"
             for cid, notes in sorted((built.get("traceability") or {}).items())
             for item in notes.get("claim_exercises", []) if item["result"] == "STALE_REMOVED"]
+
+
+# --- PM-18: retry or abandon a round that is not finalized -----------------------------
+
+REOPEN = {"analysis": ("STARTED", ("analysis", "procedures")), "procedures": ("ANALYZED", ("procedures",))}
+
+
+def reopen_round(run_dir: Path, adr_id: str, stage: str, reason: str) -> dict[str, Any]:
+    """Take a round that is not finalized back to `analysis` or `procedures`, so a failed late gate
+    is fixed in place instead of in a replacement round. The refused attempt is archived with its
+    digests under attempts/NNN and is never read as evidence again. A finalized round is immutable,
+    and the round must still sit on the same parent and base."""
+    if stage not in REOPEN:
+        raise AdrError(f"reopen to one of {sorted(REOPEN)}")
+    if len(str(reason or "").split()) < 3:
+        raise AdrError("reopening a round needs a reason (what failed and what will change)")
+    round_dir = _round_dir(run_dir, adr_id)
+    status_value = _round(round_dir)["status"]
+    allowed = ("ANALYZED", "PROCEDURES_READY") if stage == "analysis" else ("PROCEDURES_READY",)
+    if status_value not in allowed:
+        raise AdrError(f"ADR round {adr_id} is {status_value}; reopening to {stage} needs {' or '.join(allowed)}"
+                       + (" (a finalized round is immutable: start a new round)" if status_value == "FINALIZED" else ""))
+    round_dir, lineage, _ = _open_round(run_dir, adr_id, status_value)
+    target, stages = REOPEN[stage]
+    number = len(lineage.get("attempts", [])) + 1
+    folder = round_dir / "attempts" / f"{number:03d}"
+    folder.mkdir(parents=True, exist_ok=False)
+    archived = {}
+    for name in sorted(p.name for p in round_dir.iterdir()
+                       if p.is_file() and p.name.split(".")[0] in stages and p.suffix == ".json"):
+        archived[name] = file_digest(round_dir / name)
+        (round_dir / name).replace(folder / name)
+    attempt = {"attempt": number, "reopened_to": stage, "from_status": status_value, "reason": str(reason).strip(),
+               "at": now(), "archived": archived}
+    _set_status(round_dir, lineage, target, attempts=[*lineage.get("attempts", []), attempt])
+    return {"adr_run_id": adr_id, "status": target, "attempt": attempt, "next": f"submit-{stage}"}
+
+
+def abandon_round(run_dir: Path, adr_id: str, reason: str) -> dict[str, Any]:
+    """Stop a round for good. Its files stay as history, it can never be finalized, and the
+    current-round pointer is untouched; start a new round (or fork with --base-adr) instead."""
+    if len(str(reason or "").split()) < 3:
+        raise AdrError("abandoning a round needs a reason")
+    round_dir = _round_dir(run_dir, adr_id)
+    lineage = _round(round_dir)
+    if lineage["status"] in ("FINALIZED", "ABANDONED"):
+        raise AdrError(f"ADR round {adr_id} is {lineage['status']}; only an open round can be abandoned")
+    _set_status(round_dir, lineage, "ABANDONED", abandoned={"reason": str(reason).strip(), "at": now(),
+                                                            "from_status": lineage["status"]})
+    return {"adr_run_id": adr_id, "status": "ABANDONED", "current_adr": current_adr(Path(run_dir).resolve())}
 
 
 # --- finalize --------------------------------------------------------------------------
@@ -773,7 +833,8 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "reason": entry["reason"], "previous_definition_digest": case_digest(before) if before else None,
             "effective_definition_digest": case_digest(after), "supersedes": document["case_states"][cid].get("supersedes"),
             "superseded_by": entry["superseded_by"], "changed_fields": built["changes"].get(cid, {}).get("changed", []),
-            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence", "stage_reviews")
+            **{k: entry[k] for k in ("intent", "defects", "authority_refs", "survivor", "equivalence", "stage_reviews",
+                                     "associations")
                if entry.get(k)},
             **({"traceability": built["traceability"][cid]} if built.get("traceability", {}).get(cid) else {})})
     survivors: dict[str, list[str]] = {}
@@ -812,6 +873,7 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
         document["decisions"] = [d for d in document["decisions"] if d["id"] != decision["id"]] + [decision]
     document["adr_requirements"] += analysis["new_requirements"]
     document["coverage_points"] += built["new_coverage_points"]
+    supersede_obligations(document, analysis, adr_id)
     document["scenarios"] += built["new_scenarios"]
     for case in document["cases"]:
         for scenario in document["scenarios"]:
@@ -838,6 +900,13 @@ def build_effective(base: dict[str, Any], analysis: dict[str, Any], built: dict[
             "related_test_cases": sorted(set(finding["tests"])),
             "coverage_disposition": "QUESTION" if finding["questions"] else "COVERED_BY_EXISTING_SCENARIO",
             "question_refs": sorted(set(finding["questions"]))})
+    for entry in analysis["test_cases"]:  # PM-16: the other direction of an explicit association
+        for link in entry.get("associations") or []:
+            for record in document[f"{link['kind']}s"]:
+                if record["id"] == link["ref"]:
+                    related = set(record.get("related_test_cases", []))
+                    (related.discard if link["op"] == "DETACH" else related.add)(entry["id"])
+                    record["related_test_cases"] = sorted(related)
     for kind in ("question", "finding"):
         for item in analysis[f"{kind}_dispositions"]:
             document[f"{kind}_dispositions"].setdefault(item[kind], []).append({**item, "adr_run_id": adr_id})
@@ -910,6 +979,58 @@ def _uncovering_authority(point: dict[str, Any], analysis: dict[str, Any], lost:
     return None
 
 
+SUPERSEDING = {"CHANGES", "SUPERSEDES"}
+
+
+def supersede_obligations(document: dict[str, Any], analysis: dict[str, Any], adr_id: str) -> None:
+    """PM-15: an APPROVED decision that changes or supersedes an earlier decision versions the coverage
+    points that decision created. The point's original `statement` is never rewritten. A new entry in
+    `statement_versions` records the decision, its wording, which witnesses this round migrated and
+    which still describe the old rule, and the point's `effective_statement` follows the decision.
+    A point whose witnesses were not migrated is not credited as current coverage
+    (`effective_unmigrated_points`)."""
+    index = witness_index(document)
+    defined: dict[str, set[str]] = {}
+    for entry in analysis["test_cases"]:
+        if entry["action"] in DEFINING_ACTIONS:
+            for decision_id in entry["decisions"]:
+                defined.setdefault(decision_id, set()).add(entry["id"])
+    for decision in analysis["decisions"]:
+        if decision.get("status") != "APPROVED" or decision.get("relationship") not in SUPERSEDING:
+            continue
+        replaced = set((decision.get("previous_authority") or {}).get("decisions") or [])
+        for point in document["coverage_points"]:
+            current = point.get("effective_decision") or point.get("adr_decision")
+            if not current or current not in replaced:
+                continue
+            witnesses = active_witnesses(document, point, index)
+            migrated = sorted(witnesses & defined.get(decision["id"], set()))
+            pending = sorted(witnesses - set(migrated))
+            point.setdefault("statement_versions", []).append({
+                "adr_run_id": adr_id, "decision": decision["id"], "replaces": current,
+                "relationship": decision["relationship"], "statement": decision["statement"],
+                "migrated_witnesses": migrated, "pending_witnesses": pending,
+                "migration": "MIGRATED" if migrated and not pending else "PARTIAL" if migrated else "NOT_MIGRATED"})
+            point["effective_statement"], point["effective_decision"] = decision["statement"], decision["id"]
+
+
+def unmigrated_points(document: dict[str, Any]) -> list[str]:
+    """Points whose latest version still has witnesses describing the superseded rule."""
+    return [p["id"] for p in document["coverage_points"]
+            if p.get("statement_versions") and p["statement_versions"][-1]["migration"] != "MIGRATED"]
+
+
+def obligation_warnings(document: dict[str, Any], adr_id: str) -> list[str]:
+    """Said at finalize while the round can still be redone, never silently."""
+    return [f"OBLIGATION_NOT_MIGRATED: {p['id']} now states {p['effective_decision']}, but "
+            f"{p['statement_versions'][-1]['pending_witnesses'] or 'no witness'} still describe "
+            f"{p['statement_versions'][-1]['replaces']}; UPDATE them under the new decision, or cover the point "
+            "with a case that observes it, before crediting it as current coverage"
+            for p in document["coverage_points"]
+            if p.get("statement_versions") and p["statement_versions"][-1]["adr_run_id"] == adr_id
+            and p["statement_versions"][-1]["migration"] != "MIGRATED"]
+
+
 def record_uncovered_points(base: dict[str, Any], document: dict[str, Any], analysis: dict[str, Any],
                             adr_id: str) -> None:
     """A point that loses its last active witness this round keeps its identity and is marked
@@ -979,8 +1100,9 @@ def validate_round(base: dict[str, Any], document: dict[str, Any], analysis: dic
     if any(e.get("disposition") not in SOURCE_DISPOSITIONS for e in entries) or \
             not set(base["sources"]) <= accounted:
         errors.append("ADR source accounting is incomplete")
+    from adr_contract import RELATIONSHIPS
     for decision in analysis["decisions"]:
-        if decision["relationship"] not in __import__("adr_contract").RELATIONSHIPS:
+        if decision["relationship"] not in RELATIONSHIPS:
             errors.append(f"decision {decision['id']} has no relationship disposition")
     decisions = {d["id"] for d in document["decisions"]}
     affected = {}
@@ -1050,6 +1172,16 @@ def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: di
     states = document["case_states"]
     changed = {cid for cid, change in (built.get("changes") or {}).items()
                if PROCEDURE_FIELDS & set(change.get("changed", []))}
+    journeys_by_component: dict[str | None, set[str]] = {}
+    for case in document["cases"]:
+        if states[case["id"]]["state"] == "ACTIVE":
+            for stage in case.get("e2e_stage_map", []):
+                journeys_by_component.setdefault(stage.get("atomic_test_ref"), set()).add(case["id"])
+    pending = list(changed)
+    while pending:
+        affected_journeys = journeys_by_component.get(pending.pop(), set()) - changed
+        changed.update(affected_journeys)
+        pending.extend(affected_journeys)
     errors = []
     for case in document["cases"]:
         if states[case["id"]]["state"] != "ACTIVE" or not case.get("e2e_stage_map"):
@@ -1071,22 +1203,14 @@ def stale_journeys(document: dict[str, Any], affected: dict[str, str], built: di
     return errors
 
 
-def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
-    """Validate the round, write the effective suite, the ADR report and the local Azure ADR delta,
-    seal the round, and only then move the current-ADR pointer. Never contacts Azure."""
+def _checked_effective(run_dir: Path, adr_id: str, lineage: dict[str, Any], base: dict[str, Any],
+                       analysis: dict[str, Any], built: dict[str, Any], entries: list[dict[str, Any]]
+                       ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Validate the prospective suite and local delta before the first finalize write."""
     import adr_azure
-    import adr_render
-    run_dir = Path(run_dir).resolve()
-    round_dir = _round_dir(run_dir, adr_id)
-    if _round(round_dir)["status"] == "FINALIZED":
-        return _complete_pointer(run_dir, adr_id)
-    round_dir, lineage, base = _open_round(run_dir, adr_id, "PROCEDURES_READY")
     before = parent_snapshot(run_dir)
     if stable_digest(before) != lineage["parent_snapshot_digest"]:
         raise AdrError("the parent canonical run's files changed since this ADR round started")
-    analysis = read_json(round_dir / "analysis.result.json")
-    built = read_json(round_dir / "procedures.result.json")
-    entries = read_json(round_dir / "inventory.json")["sources"]
     document = build_effective(base, analysis, built, entries, adr_id)
     delta = adr_azure.build_delta_package(run_dir, document, analysis, built)
     errors = validate_round(base, document, analysis, built, entries)
@@ -1094,6 +1218,28 @@ def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
     if errors:
         from common import StageError
         raise StageError("adr-finalize", errors)
+    return document, delta, before
+
+
+def finalize_adr(run_dir: Path, adr_id: str, *, check: bool = False) -> dict[str, Any]:
+    """Validate the round, write the effective suite, the ADR report and the local Azure ADR delta,
+    seal the round, and only then move the current-ADR pointer. Never contacts Azure."""
+    import adr_render
+    run_dir = Path(run_dir).resolve()
+    round_dir = _round_dir(run_dir, adr_id)
+    if _round(round_dir)["status"] == "FINALIZED":
+        if check:
+            load_effective(run_dir, adr_id)
+            return {"adr_run_id": adr_id, "stage": "finalize", "valid": True, "recorded": False}
+        return _complete_pointer(run_dir, adr_id)
+    round_dir, lineage, base = _open_round(run_dir, adr_id, "PROCEDURES_READY")
+    analysis = read_json(round_dir / "analysis.result.json")
+    built = read_json(round_dir / "procedures.result.json")
+    entries = read_json(round_dir / "inventory.json")["sources"]
+    document, delta, before = _checked_effective(run_dir, adr_id, lineage, base, analysis, built, entries)
+    if check:
+        return {"adr_run_id": adr_id, "stage": "finalize", "valid": True, "recorded": False,
+                "warnings": dropped_claims(built) + obligation_warnings(document, adr_id)}
     lookups = read_json(round_dir / "lookups.json")["lookups"] if (round_dir / "lookups.json").is_file() else []
     metrics = round_metrics(base, document, analysis, built, entries, lookups, delta)
     write_json(round_dir / "effective-suite.json", document)
@@ -1112,7 +1258,7 @@ def finalize_adr(run_dir: Path, adr_id: str) -> dict[str, Any]:
     mark_current_adr(run_dir, adr_id, document)
     return {"adr_run_id": adr_id, "status": "FINALIZED", "effective_digest": document["effective_digest"],
             "outputs": outputs, "metrics": metrics, "live_azure_calls": 0, "azure_writes": 0,
-            "warnings": dropped_claims(built)}
+            "warnings": dropped_claims(built) + obligation_warnings(document, adr_id)}
 
 
 def _complete_pointer(run_dir: Path, adr_id: str) -> dict[str, Any]:
@@ -1170,6 +1316,7 @@ def round_metrics(base: dict[str, Any], document: dict[str, Any], analysis: dict
         "effective_review_cases": sum(c["status"] == "NEEDS_REVIEW" for c in active),
         "effective_blocked_cases": sum(str(c["status"]).startswith("BLOCKED") for c in active),
         "effective_uncovered_points": sum(bool(p.get("uncovered")) for p in document["coverage_points"]),
+        "effective_unmigrated_points": len(unmigrated_points(document)),
     }
 
 
@@ -1196,15 +1343,19 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     if payload is None and request.get("file"):
         payload = read_json(Path(request["file"]))
     if phase == "analysis":
-        return submit_analysis(run_dir, adr_id, payload)
+        return submit_analysis(run_dir, adr_id, payload, check=bool(request.get("check")))
     if phase == "procedures":
-        return submit_procedures(run_dir, adr_id, payload)
+        return submit_procedures(run_dir, adr_id, payload, check=bool(request.get("check")))
     if phase == "finalize":
-        return finalize_adr(run_dir, adr_id)
+        return finalize_adr(run_dir, adr_id, check=bool(request.get("check")))
+    if phase == "reopen":
+        return reopen_round(run_dir, request["adr_id"], request.get("to") or "", request.get("reason") or "")
+    if phase == "abandon":
+        return abandon_round(run_dir, request["adr_id"], request.get("reason") or "")
     if phase == "lookup":
         return lookup(run_dir, adr_id, request["source"], query=request.get("query"),
                       line_start=request.get("line_start"), line_end=request.get("line_end"))
-    raise AdrError(f"unknown ADR phase {phase!r}; use start, analysis, procedures, finalize, lookup or status")
+    raise AdrError(f"unknown ADR phase {phase!r}; use start, analysis, procedures, finalize, reopen, abandon, lookup or status")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1214,7 +1365,9 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     phases = {"start": "start a round over the ADR file or folder", "submit-analysis": "submit the ADR analysis",
               "submit-procedures": "submit the procedures of every UPDATE / CREATE", "finalize": "finalize the round",
-              "lookup": "bounded excerpt of a parent source", "status": "the current ADR round of the run"}
+              "lookup": "bounded excerpt of a parent source", "status": "the current ADR round of the run",
+              "reopen": "take an unfinalized round back to analysis or procedures (PM-18)",
+              "abandon": "stop an unfinalized round for good, keeping its files (PM-18)"}
     for name, text in phases.items():
         sub = commands.add_parser(name, help=text)
         sub.add_argument("--run", help="canonical run (default: the current validated run of --output-dir)")
@@ -1229,6 +1382,12 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--adr-id", required=name != "status")
         if name.startswith("submit-"):
             sub.add_argument("--file", required=True, type=Path)
+        if name.startswith("submit-") or name == "finalize":
+            sub.add_argument("--check", action="store_true", help="validate without recording or advancing the round")
+        if name == "reopen":
+            sub.add_argument("--to", required=True, choices=sorted(REOPEN))
+        if name in ("reopen", "abandon"):
+            sub.add_argument("--reason", required=True)
         if name == "lookup":
             sub.add_argument("--source", required=True)
             sub.add_argument("--query")
@@ -1237,7 +1396,7 @@ def main(argv: list[str] | None = None) -> int:
     request: dict[str, Any] = {"run": args.run, "output_dir": args.output_dir,
                                "phase": {"submit-analysis": "analysis", "submit-procedures": "procedures"}.get(
                                    args.command, args.command)}
-    for field in ("scope", "base_adr", "adr_id", "file", "source", "query"):
+    for field in ("scope", "base_adr", "adr_id", "file", "source", "query", "check", "to", "reason"):
         if getattr(args, field, None) is not None:
             request[field] = getattr(args, field)
     if getattr(args, "transcription", None):

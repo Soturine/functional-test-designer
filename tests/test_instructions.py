@@ -11,7 +11,6 @@ from pathlib import Path
 from support import PackRun
 
 import instructions
-import pipeline
 import workflow
 
 ROOT = Path(__file__).resolve().parents[1]

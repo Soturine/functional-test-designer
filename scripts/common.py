@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import secrets
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,15 +61,61 @@ def read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+# PM-40: Windows reports a file briefly held by another process (an indexer, a scanner, a
+# concurrent reader) as access denied (5), a sharing violation (32) or a lock violation (33).
+# Only those are retried, a bounded number of times; anything else - a read-only path, a full
+# disk, a POSIX permission error - fails at once, with the previous file intact.
+TRANSIENT_WINERRORS = frozenset({5, 32, 33})
+REPLACE_ATTEMPTS = 6
+REPLACE_DELAY = 0.05  # seconds, doubled per attempt: at most about 1.6 s in total
+
+
+def _temporary_for(path: Path) -> Path:
+    """A temporary sibling no other writer shares (two writers never truncate each other's)."""
+    return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+
+
+def replace_durably(temporary: Path, path: Path) -> None:
+    """os.replace with the bounded transient retry above, then a best-effort directory flush so
+    the new entry survives a crash (POSIX; Windows has no directory handle to flush)."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, path)
+            break
+        except PermissionError as error:
+            if attempt == REPLACE_ATTEMPTS - 1 or getattr(error, "winerror", None) not in TRANSIENT_WINERRORS:
+                raise
+            time.sleep(REPLACE_DELAY * 2 ** attempt)
+    if os.name == "posix":
+        try:
+            handle = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(handle)
+        except OSError:
+            pass
+        finally:
+            os.close(handle)
+
+
 def write_text_atomic(path: Path, value: str, newline: str | None = None) -> None:
     """Write UTF-8 text by replacing the directory entry: an interrupted write never leaves half
     a file, and a destination that is a hard link shared with another tree (a `cp -l` copy of an
-    artifact root) is detached instead of written through."""
+    artifact root) is detached instead of written through. The content is flushed to disk before
+    the rename; a failure removes the temporary file and leaves the previous file untouched."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(value, encoding="utf-8", newline=newline)
-    temporary.replace(path)
+    temporary = _temporary_for(path)
+    try:
+        with temporary.open("w", encoding="utf-8", newline=newline) as handle:
+            handle.write(value)
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_durably(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -79,9 +128,13 @@ def copy_atomic(source: Path, destination: Path) -> None:
     import shutil
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(f".{destination.name}.tmp")
-    shutil.copy2(source, temporary)
-    temporary.replace(destination)
+    temporary = _temporary_for(destination)
+    try:
+        shutil.copy2(source, temporary)
+        replace_durably(temporary, destination)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def detach_hard_link(path: Path) -> None:
@@ -243,6 +296,12 @@ def negated(text: Any, language: str | None = None) -> bool | None:
 
 
 OPPOSITE_WORDING_OVERLAP = 0.8
+ORACLE_CLAUSE_BOUNDARY = re.compile(
+    r'(?P<literal>"[^"\n]*"|“[^”\n]*”|`[^`\n]*`)|'
+    r'(?P<separator>[.!?;,][ \t]+|\n+|\s+(?:and|but|e|mas|y|pero)\s+)',
+    re.IGNORECASE,
+)
+ORACLE_FIXTURE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 
 
 def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
@@ -252,7 +311,37 @@ def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
 
 
 def opposite_wording(left: Any, right: Any, language: str | None = None) -> bool:
-    return jaccard(left, right) >= OPPOSITE_WORDING_OVERLAP and not polarity_match(left, right, language)
+    """Compare polarity within aligned clauses, preserving quoted text inside each clause."""
+    before, after = _oracle_clauses(left), _oracle_clauses(right)
+    if len(before) == len(after) == 1:
+        return jaccard(left, right) >= OPPOSITE_WORDING_OVERLAP and not polarity_match(left, right, language)
+    # Splitting conjunctions is only a lexical cue. For compound phrasing, require matching
+    # clause content before treating a marker as an opposite assertion about that content.
+    before_tokens = [_oracle_clause_signature(clause) for clause in before]
+    after_tokens = [_oracle_clause_signature(clause) for clause in after]
+    return any(len(left_tokens) >= 2 and left_tokens == right_tokens
+               and (not left_fixtures or not right_fixtures or left_fixtures == right_fixtures)
+               and not polarity_match(a, b, language)
+               for a, left_tokens, left_fixtures in before_tokens
+               for b, right_tokens, right_fixtures in after_tokens)
+
+
+def _oracle_clause_signature(clause: str) -> tuple[str, set[str], set[str]]:
+    # A procedure can bind a generic design assertion to a fixture. Different explicit
+    # bindings describe different subjects even when the remaining words match.
+    return clause, content_tokens(ORACLE_FIXTURE.sub(" ", clause)), set(ORACLE_FIXTURE.findall(clause))
+
+
+def _oracle_clauses(value: Any) -> list[str]:
+    prose = str(value or "").strip()
+    clauses = []
+    start = 0
+    for match in ORACLE_CLAUSE_BOUNDARY.finditer(prose):
+        if match.lastgroup == "separator":
+            clauses.append(prose[start:match.start()])
+            start = match.end()
+    clauses.append(prose[start:])
+    return clauses
 
 
 def grounded_alignment(alignment: str, observed: str, expected: str) -> bool:
@@ -281,11 +370,6 @@ def jaccard(left: Any, right: Any) -> float:
     return len(a & b) / len(a | b)
 
 
-def require(condition: bool, errors: list[str], message: str) -> None:
-    if not condition:
-        errors.append(message)
-
-
 class StageError(ValueError):
     """A stage payload violates a framework invariant; the message lists every problem."""
 
@@ -311,3 +395,97 @@ def normalize_post_generation(actions: Any) -> list[str]:
     if POST_GENERATION_ACTIONS[0] in chosen:
         chosen.add(POST_GENERATION_ACTIONS[1])
     return [action for action in POST_GENERATION_ACTIONS if action in chosen]
+
+
+# T07: what a person needs to run a case with a semantic fixture (ACTOR_A, ITEM_ELIGIBLE_B): the
+# agent writes these from the sources; the runtime only checks structure and shows them.
+FIXTURE_DETAIL_FIELDS = ("entity", "eligibility", "how_to_obtain", "differs_from")
+FIXTURE_DETAIL_LABELS = {
+    "en": {"entity": "What it is", "eligibility": "Must satisfy", "how_to_obtain": "How to find or prepare it",
+           "differs_from": "Differs from"},
+    "pt": {"entity": "O que é", "eligibility": "Deve atender", "how_to_obtain": "Como localizar ou preparar",
+           "differs_from": "Diferença para"},
+    "es": {"entity": "Qué es", "eligibility": "Debe cumplir", "how_to_obtain": "Cómo encontrarlo o prepararlo",
+           "differs_from": "Diferencia con"},
+}
+
+
+# PM-38: how each execution variant is judged, in the run's language. A variant without an oracle
+# renders exactly as before.
+VARIANT_ORACLE_TEXT = {
+    "en": {"SAME": "Judged by the case's expected results.", "VARIANT_SPECIFIC": "Expected for this variant: {expected} "
+           "Fails when: {fails_when}", "INFORMATIONAL": "Recorded, not judged: {reason}",
+           "BLOCKED": "Not judged until {question} is answered."},
+    "pt": {"SAME": "Avaliada pelos resultados esperados do caso.", "VARIANT_SPECIFIC": "Esperado nesta variante: "
+           "{expected} Falha quando: {fails_when}", "INFORMATIONAL": "Registrada, sem julgamento: {reason}",
+           "BLOCKED": "Sem julgamento até a resposta de {question}."},
+    "es": {"SAME": "Se evalúa con los resultados esperados del caso.", "VARIANT_SPECIFIC": "Esperado en esta variante: "
+           "{expected} Falla cuando: {fails_when}", "INFORMATIONAL": "Se registra, sin juzgar: {reason}",
+           "BLOCKED": "Sin juzgar hasta que se responda {question}."},
+}
+
+
+def variant_oracle_text(variant: dict[str, Any], locale: str | None = "en",
+                        questions: dict[str, str] | None = None) -> str | None:
+    """The judgment of one execution variant, or None when it declares none. A blocking Question is
+    shown with its full text when the caller has it."""
+    oracle = variant.get("oracle")
+    if not oracle:
+        return None
+    phrases = VARIANT_ORACLE_TEXT.get(str(locale or "en").split("-")[0].lower(), VARIANT_ORACLE_TEXT["en"])
+    question = oracle.get("question") or ""
+    if question and (questions or {}).get(question):
+        question = f"{question} ({questions[question]})"
+    return phrases[oracle["judgment"]].format(expected=oracle.get("expected", ""), fails_when=oracle.get("fails_when", ""),
+                                              reason=oracle.get("reason", ""), question=question)
+
+
+def variant_rows_by_case(matrices: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
+    """T04: each declared variant-matrix row, as the cases it links to see it. Rows are copied as
+    declared, never expanded into combinations; `judged_with` names the other cases of the row,
+    each of which keeps its own verdict."""
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for matrix in matrices or []:
+        for row in matrix.get("rows", []):
+            for case_id in row["cases"]:
+                rows.setdefault(case_id, []).append({
+                    "matrix": matrix["name"], "axes": list(matrix["axes"]), "values": list(row["values"]),
+                    "evidence": dict(row["evidence"]), "judged_with": [c for c in row["cases"] if c != case_id]})
+    return rows
+
+
+STEP_DATA_LABEL = {"en": "Data in this step", "pt": "Dados neste passo", "es": "Datos en este paso"}
+
+
+def step_fixtures(text: Any, rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """T07 alias resolution: the declared fixtures with details that a step names, in test_data
+    order. A fixture counts only by its exact declared name as a whole word: the runtime never
+    infers a fixture from the text's shape. Rows without details are never matched, so a suite whose
+    fixtures carry no details renders exactly as before."""
+    found = []
+    for row in rows or []:
+        name = str(row.get("name") or "")
+        if name and fixture_details(row) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", str(text or "")):
+            found.append(row)
+    return found
+
+
+def step_data_label(locale: str | None) -> str:
+    return STEP_DATA_LABEL.get(str(locale or "en").split("-")[0].lower(), STEP_DATA_LABEL["en"])
+
+
+def fixture_details(row: dict[str, Any], locale: str | None = "en") -> list[tuple[str, str]]:
+    """The optional details of a test_data row as (label, text) pairs, in field order; empty for a
+    row with only name and description, so such rows render exactly as before."""
+    labels = FIXTURE_DETAIL_LABELS.get(str(locale or "en").split("-")[0].lower(), FIXTURE_DETAIL_LABELS["en"])
+    out = []
+    for field in FIXTURE_DETAIL_FIELDS:
+        value = row.get(field)
+        if not value:
+            continue
+        if field == "eligibility":
+            value = "; ".join(str(item) for item in value)
+        elif field == "differs_from":
+            value = "; ".join(f"{item['name']}: {item['difference']}" for item in value)
+        out.append((labels[field], str(value)))
+    return out

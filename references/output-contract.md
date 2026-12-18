@@ -11,7 +11,8 @@ v2.3 publishes schema `2.2` with additive optional fields. Schema `1.2` suites r
 |   |-- test-cases/TC-XXX.json
 |   |-- test-cases-md/TC-XXX.md (Mermaid flow last, identical to the HTML flow)
 |   |-- organization.json      groups, memberships and order (references, never case copies)
-|   |-- execution-plan.md      every group with its cases in execution order (MARKDOWN)
+|   |-- execution-plan.md      suite order, optional semantic phases and variant matrices (MARKDOWN)
+|   |-- register.md            every Question and Finding in one triage file (only with REGISTER)
 |   `-- operational-scenarios.md (only with OPERATIONAL)
 |   |-- chaos/<chaos-id>/      (/ftd-chaos) chaos-cases.json, seed-dispositions.json,
 |   |                          chaos-plan.md, chaos-plan.html (per requested format)
@@ -26,6 +27,7 @@ v2.3 publishes schema `2.2` with additive optional fields. Schema `1.2` suites r
     |                          run-metrics.json, challenges/<chaos-id>/ (internal chaos state),
     |                          source-snapshots/ (only on request: index.json, objects/<sha256>)
     |-- catalog-cache/         validated reader catalogs, keyed by source key + digest + role
+    |   `-- by-content/        pointers from a content identity to its cached catalog (copies, moves)
     `-- text-cache/            extracted source text, keyed by content digest
 ```
 

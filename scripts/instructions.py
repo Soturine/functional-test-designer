@@ -24,18 +24,20 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import execution_policy
+import profiles
 from common import USER_POST_GENERATION_ACTIONS, normalize_post_generation
 
 INPUT_NAMES = ("instructions.md", "instructions.txt", "instructions.html")  # preference order
 INPUT_BASENAME = INPUT_NAMES[0]
 SCHEMA_VERSION = "1"
 ROLES = ("FUNCTIONAL_AUTHORITY", "IMPLEMENTATION_EVIDENCE", "TECHNICAL_CONTEXT", "TEST_ASSET")
-OUTPUT_TOKENS = {"json": "JSON", "md": "MARKDOWN", "markdown": "MARKDOWN", "html": "HTML"}
+OUTPUT_TOKENS = {"json": "JSON", "md": "MARKDOWN", "markdown": "MARKDOWN", "html": "HTML", "register": "REGISTER"}
 DEFAULT_OUTPUT = ("JSON", "MARKDOWN", "HTML")
 STRATEGIES = ("MULTI_AGENT_PER_SOURCE", "MULTI_AGENT_BATCHED", "SEQUENTIAL")
 REQUEST_KEYS = {
     "schema_version", "input_file", "scope_root", "sources", "source_order", "output", "reading",
-    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation",
+    "guidance", "seeds", "ambiguities", "transcriptions", "post_generation", "profile", "stage_models",
 }
 
 OUTPUT_KEYS = {"formats", "diagnostics", "locale", "output_dir"}
@@ -75,7 +77,8 @@ def resolve_input_file(explicit: str | Path | None, *, workspace: Path, skill_ro
         if path.name.casefold() not in INPUT_NAMES:
             raise InstructionsError(
                 f"--input-file must point to a file named {names} (or a directory containing one); "
-                f"got {path.name!r}. Rename your guidance file to instructions.md or instructions.txt."
+                f"got {path.name!r}. Ask the user to rename it, or, without touching their file, pass an unchanged "
+                "copy named instructions.md placed beside it (the name marks the file as guidance, never authority)."
             )
         if not path.is_file():
             raise InstructionsError(f"input file not found: {path}")
@@ -193,6 +196,18 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
             "output": "{formats?, diagnostics?, locale?, output_dir?} — only what the file actually asks for",
             "reading": "{strategy? (%s), worker_model?, concurrency?} — only when the file states a preference" % "/".join(STRATEGIES),
             "guidance": "[text] — any other user guidance, in the user's words",
+            "stage_models": "optional {design?|expansion?|procedures?: model name or 'inherit'} — only when the user "
+                            "asks for a model per stage ('use opus for the design'); never chosen by you",
+            # generated from profiles.py, so the host is never told a stale list of presets or values
+            "profile": f"optional {{preset? ({' | '.join(sorted(profiles.PRESETS))}), granularity? "
+                       f"({' | '.join(profiles.GRANULARITIES)}), modality? ({' | '.join(profiles.MODALITIES[1:])}), "
+                       f"design_scope? ({' | '.join(profiles.DESIGN_SCOPES)})}} — only what the user actually asks for, "
+                       "in any wording ('vou executar manualmente, agrupe o equivalente sem perder cobertura' -> "
+                       "manual-compact; 'todos os casos para automação' -> atomic; 'manual para as pessoas e cada "
+                       "verificação para a automação' -> hybrid; 'foque nos riscos maiores, pode deixar de fora o que "
+                       "for de baixo risco' -> risk-focused, which never drops an authority obligation, only expansion "
+                       "candidates, each with a stated reason). An ambiguous wish never narrows coverage: leave it out "
+                       "and list it under ambiguities",
             "seeds": "[{text, section?}] — one entry per idea; section is the user's own heading, verbatim",
             "ambiguities": "[text] — what you could not resolve; ask the user when it blocks source roles",
             "post_generation": "optional [CHAOS | AZURE_LOCAL_EXPORT] — follow-up actions the user asks for after the "
@@ -203,6 +218,11 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
         "rules": [
             "Interpret every section by meaning; headings are free-form and may be anything.",
             "Seeds and guidance provoke reasoning, never limit it, and are never FUNCTIONAL_AUTHORITY.",
+            "A strategy or plan written earlier (by the user or another agent) is guidance: take from it only the "
+            "selections, roles, order and seeds the user approved. What it says a source contains is a hint until "
+            "the reading stage verifies it; it never marks a file read, never replaces a selected source and never "
+            "becomes authority. Do not re-analyze the sources here to write a new strategy: reading happens once, "
+            "in the run.",
             "Assign roles from the user's wording and the real files, not from extensions or path names.",
             "Do not widen the source universe beyond what the file (or the user) selects.",
             "Explicit overrides above win over anything the file says; do not copy file hints over them.",
@@ -272,6 +292,8 @@ def validate_request(request: dict[str, Any], input_doc: dict[str, Any] | None) 
     for key in ("guidance", "ambiguities"):
         if not all(isinstance(item, str) for item in request.get(key) or []):
             errors.append(f"{key} must be a list of strings")
+    errors += profiles.validate(request.get("profile"))
+    errors += execution_policy.validate(request.get("stage_models"))
     return errors
 
 
@@ -305,10 +327,21 @@ def effective_request(
         after, provenance["post_generation"] = explicit["post_generation"], "EXPLICIT"
     else:
         after, provenance["post_generation"] = _layer(None, request.get("post_generation"), [])
+    profile, profile_provenance = profiles.layer(
+        {"preset": explicit.get("profile"), **{axis: explicit.get(axis) for axis in profiles.AXES}}, request.get("profile"))
+    provenance.update(profile_provenance)
+    stage_models = {**(request.get("stage_models") or {}), **(explicit.get("stage_models") or {})}
+    if execution_policy.validate(stage_models):
+        raise ValueError("; ".join(execution_policy.validate(stage_models)))
+    if stage_models:  # per stage: an explicit request wins over the file
+        provenance.update({f"stage_models.{stage}": "EXPLICIT" if stage in (explicit.get("stage_models") or {})
+                           else "INSTRUCTIONS" for stage in stage_models})
     return {
         "formats": formats, "diagnostics": bool(diagnostics), "locale": locale,
         "output_dir": str(output_dir), "reading": effective_reading,
         "post_generation": normalize_post_generation(after), "provenance": provenance,
+        "profile": profile,
+        **({"stage_models": stage_models} if stage_models else {}),
     }
 
 

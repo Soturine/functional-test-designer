@@ -165,6 +165,30 @@ class PolarityTests(unittest.TestCase):
                 self.assertFalse(opposite_wording(designed, observed, language))
                 self.assertFalse(opposite_wording(designed, observed, language=None))
 
+    def test_an_exclusion_in_another_clause_preserves_the_positive_oracle(self) -> None:
+        examples = (
+            ("en", "The confirmation page displays the active account balance and current credit limit.",
+             "The confirmation page displays the active account balance and current credit limit, and no banner."),
+            ("pt", "O painel de confirmação exibe o saldo da conta ativa e o limite de crédito vigente.",
+             "O painel de confirmação exibe o saldo da conta ativa e o limite de crédito vigente, e nenhum alerta."),
+            ("es", "El panel de confirmación muestra el saldo de la cuenta activa y el límite de crédito vigente.",
+             "El panel de confirmación muestra el saldo de la cuenta activa y el límite de crédito vigente, y ningún aviso."),
+        )
+        for language, designed, observed in examples:
+            with self.subTest(language=language):
+                self.assertGreaterEqual(jaccard(designed, observed), OPPOSITE_WORDING_OVERLAP)
+                self.assertFalse(opposite_wording(designed, observed, language))
+
+    def test_a_negated_matching_clause_is_still_rejected_in_a_compound_observation(self) -> None:
+        examples = (
+            ("en", "The balance is updated.", 'The label says "and no error"; the balance is not updated.'),
+            ("pt", "O saldo é atualizado.", 'O rótulo exibe "e sem erro"; o saldo não é atualizado.'),
+            ("es", "El saldo queda actualizado.", 'La etiqueta muestra "y sin error"; el saldo no queda actualizado.'),
+        )
+        for language, designed, observed in examples:
+            with self.subTest(language=language):
+                self.assertTrue(opposite_wording(designed, observed, language))
+
 
 class JustificationTests(unittest.TestCase):
     def test_a_near_identical_opposite_observation_is_a_contradiction(self) -> None:

@@ -218,11 +218,32 @@ class ApplyTests(PublisherTestCase):
         self.assertEqual(("APPROVAL_REQUIRED", 0), (result["status"], result["writes"]))
         wrong = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Billing / Release")
         self.assertEqual("APPROVAL_REQUIRED", wrong["status"])
+        # PM-03: the destination alone no longer approves; the phrase names this plan's digest
+        unbound = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        self.assertEqual("APPROVAL_REQUIRED", unbound["status"])
+        self.assertEqual([], self.azure.writes())
+
+    def test_a_plan_changed_after_prepare_or_never_sealed_is_refused_before_any_read(self) -> None:
+        self.prepare()
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertRegex(ado.approval_phrase(plan), r"^PUBLISH Shop / Release #[0-9a-f]{12}$")
+        phrase = ado.approval_phrase(plan)
+        tampered = json.loads(json.dumps(plan))
+        tampered["operations"]["test_cases"][0]["payload"]["title"] = "edited after the preview"
+        unsealed = {k: v for k, v in plan.items() if k != "plan_digest"}
+        for code, document in (("PLAN_CHANGED", tampered), ("PLAN_UNBOUND", unsealed)):
+            self.plan_path().write_text(json.dumps(document), encoding="utf-8")
+            for phase in (lambda: pub.apply(self.plan_path(), self.azure, confirmation=phrase, approved=True),
+                          lambda: pub.verify(self.plan_path(), self.azure),
+                          lambda: pub.recover(self.plan_path(), self.azure, approved=True)):
+                with self.subTest(code), self.assertRaises(ado.PublicationError) as caught:
+                    phase()
+                self.assertEqual(code, caught.exception.code)
         self.assertEqual([], self.azure.writes())
 
     def test_the_typed_target_phrase_approves_and_multi_suite_cases_reuse_one_work_item(self) -> None:
         self.prepare()
-        result = pub.apply(self.plan_path(), self.azure, confirmation="PUBLISH Shop / Release")
+        result = pub.apply(self.plan_path(), self.azure, confirmation=ado.approval_phrase(json.loads(self.plan_path().read_text(encoding="utf-8"))))
         self.assertEqual("APPLIED", result["status"])
         package = json.loads((self.run.artifacts / "output" / "azure" / "azure-export-package.json").read_text(encoding="utf-8"))
         self.assertEqual(len(package["test_cases"]), self.azure.calls.count("create_test_case"))
@@ -241,6 +262,123 @@ class ApplyTests(PublisherTestCase):
         self.assertEqual((0, 0, 12, 0, 0), (summary["create_test_cases"], summary["update_test_cases"], summary["unchanged"],
                                            summary["create_suites"], summary["add_suite_placements"]))
         self.assertEqual(before, len(self.azure.writes()))
+
+    def test_a_manual_suite_order_survives_republication_and_a_removed_placement_is_shown_before_it_returns(self) -> None:
+        """PM-34: FTD only appends missing placements; it has no reorder or removal operation."""
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        suite_id, members = max(self.azure.members.items(), key=lambda item: len(item[1]))
+        self.assertGreater(len(members), 1)
+        members.reverse()  # a person reorders the suite in Azure DevOps
+        reordered = list(members)
+        removed = members.pop()  # and takes one Test Case out of it
+        plan = self.prepare() and json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertEqual(1, plan["summary"]["add_suite_placements"])  # visible before approval
+        self.assertEqual("ADD suite placements    1", next(line for line in ado.publication_preview(plan).splitlines()
+                                                           if line.startswith("ADD suite placements")))
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertEqual(reordered[:-1] + [removed], self.azure.members[suite_id])  # the manual order is kept
+
+    def test_apply_keeps_a_snapshot_of_what_it_rewrites_before_the_first_write(self) -> None:
+        """PM-11: prior revision and fields of every rewritten Work Item, and the placements added."""
+        self.prepare()
+        pub.apply(self.plan_path(), self.azure, approved=True)
+        state_path = self.run.run_dir / "integration-state" / "azure-devops.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        key = sorted(state["test_cases"])[0]
+        state["test_cases"][key]["content_hash"] = "changed-locally"  # FTD has a new definition
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        self.prepare()
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        work_item = int(state["test_cases"][key]["external_id"])
+        before = json.loads(json.dumps(self.azure.items[work_item]))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        path = self.plan_path().with_name(f"publication-snapshot-{plan['plan_digest'][:12]}.json")
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([{"export_key": key, "work_item_id": work_item, "rev": before["rev"], "fields": before["fields"]}],
+                         snapshot["test_cases"])
+        self.assertEqual(plan["operations"]["placements"], snapshot["placements_added"])
+
+    def test_an_unsaved_snapshot_stops_apply_before_any_write(self) -> None:
+        self.prepare()
+        with mock.patch.object(pub, "write_json", side_effect=OSError("disk full")):
+            with self.assertRaises(ado.PublicationError) as caught:
+                pub.apply(self.plan_path(), self.azure, approved=True)
+        self.assertEqual("SNAPSHOT_FAILED", caught.exception.code)
+        self.assertEqual([], self.azure.writes())
+
+    def test_the_opt_in_setup_step_shows_preconditions_and_fixtures_in_the_runner(self) -> None:
+        """PM-32 / T07: the runner does not show the description, so fixtures named by the steps
+        must be defined in a step; opt-in, and the metadata declares the step offset."""
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        self.assertIn("RUNNER setup step", ado.publication_preview(plan))
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        op = next(o for o in plan["operations"]["test_cases"] if o["payload"].get("test_data"))
+        item = self.azure.items[self.work_item_of(op["export_key"])]
+        rendered, _ = ado.parse_steps(item["fields"]["Microsoft.VSTS.TCM.Steps"])
+        trailing = 1 if op["payload"].get("cleanup") else 0  # the declared cleanup closes the runner steps
+        self.assertEqual(len(op["payload"]["steps"]) + 1 + trailing, len(rendered))
+        self.assertTrue(rendered[0][1].startswith("Before running: ") or rendered[0][1].startswith("Test data: "))
+        for row in op["payload"]["test_data"]:
+            self.assertIn(row["name"], rendered[0][1])
+        self.assertEqual(ado.SETUP_STEP_EXPECTED, rendered[0][2])
+        self.assertEqual(op["payload"]["steps"][0]["action"], rendered[1][1])
+        metadata = ado.read_ftd_metadata(item["fields"]["System.Description"])
+        self.assertEqual(1, metadata["runner_step_offset"])
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        self.assertEqual(0, json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"])
+        self.prepare()  # switching it off is a visible, approval-gated update, never silent
+        self.assertGreater(json.loads(self.plan_path().read_text(encoding="utf-8"))["summary"]["update_test_cases"], 0)
+
+    def test_the_setup_step_closes_with_the_declared_cleanup_and_follows_the_run_language(self) -> None:
+        """PM-32: preparation, action, observation and cleanup are all visible in the runner; the
+        cleanup step exists only when the case declares cleanup, and oracle steps keep their numbers.
+        The mapper is the one Prepare, Apply and Verify share (PM-04)."""
+        pub.prepare(self.run.run_dir, TARGET, self.azure, setup_step=True)
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        base = next(o for o in plan["operations"]["test_cases"] if o["payload"].get("test_data"))["payload"]
+        payload = {**base, "cleanup": ["Delete INVITATION_A.", "Free the seat of ACCOUNT_A."]}
+        fields = ado.work_item_fields(payload, "canonical:TC-X")
+        rendered, _ = ado.parse_steps(fields["Microsoft.VSTS.TCM.Steps"])
+        self.assertEqual(len(base["steps"]) + 2, len(rendered))
+        self.assertEqual("After running, restore the environment: Delete INVITATION_A.; Free the seat of ACCOUNT_A.",
+                         rendered[-1][1])
+        self.assertEqual(base["steps"][-1]["action"], rendered[-2][1])  # the oracle keeps its number
+        metadata = ado.read_ftd_metadata(fields["System.Description"])
+        self.assertEqual((1, 1), (metadata["runner_step_offset"], metadata["runner_trailing_steps"]))
+        plain = ado.read_ftd_metadata(ado.work_item_fields({**base, "cleanup": []}, "canonical:TC-X")["System.Description"])
+        self.assertNotIn("runner_trailing_steps", plain)
+        localized = {**payload, "context_locale": "pt-BR"}
+        self.assertTrue(ado.setup_step_of(localized)["expected_result"].startswith("Todas as pré-condições"))
+        self.assertTrue(ado.cleanup_step_of(localized)["action"].startswith("Depois de executar"))
+        self.assertIsNone(ado.cleanup_step_of({**payload, "setup_step": False}))
+        self.assertEqual(ado.SETUP_STEP_EXPECTED, ado.setup_step_of(payload)["expected_result"])  # English unchanged
+
+    def test_verify_separates_stale_managed_placements_from_unrelated_suite_members(self) -> None:
+        """PM-12: extras are reported by kind, never removed, and do not change a verified status."""
+        self.prepare()
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        clean = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual((0, 0), (clean["summary"]["managed_extra_placements"], clean["summary"]["unrelated_extra_members"]))
+        suites = {}
+        for placement in clean["placements"]:
+            suites.setdefault(placement["suite_id"], set()).add(placement["export_key"])
+        crowded = max(suites, key=lambda s: len(suites[s]))
+        outsider = next(k for k in (o["export_key"] for o in plan["operations"]["test_cases"]) if k not in suites[crowded])
+        self.azure.members[crowded] += [self.work_item_of(outsider), 987654]  # a stale FTD placement, a human item
+        report = pub.verify(self.plan_path(), self.azure)
+        self.assertEqual("VERIFIED", report["status"])
+        audit = next(s for s in report["layout"] if s["suite_id"] == crowded)
+        self.assertEqual(([outsider], 1), (audit["managed_extra"], audit["unrelated_extra"]))
+        self.assertEqual((1, 1), (report["summary"]["managed_extra_placements"], report["summary"]["unrelated_extra_members"]))
+        self.assertIn(987654, self.azure.members[crowded])  # nothing removed
+
+    def work_item_of(self, key: str) -> int:
+        state = json.loads((self.run.run_dir / "integration-state" / "azure-devops.json").read_text(encoding="utf-8"))
+        return int(state["test_cases"][key]["external_id"])
 
     def test_cases_synchronized_with_the_previous_representation_update_once_then_stay_unchanged(self) -> None:
         self.prepare()

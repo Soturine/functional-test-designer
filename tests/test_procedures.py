@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import re
 import unittest
 
 from support import PackRun, procedure
 
 from common import StageError
+import pipeline
 from procedures import ABSTRACT_ACTION, ENVIRONMENT_CONTROL, classify
 
 
@@ -107,6 +109,106 @@ class ProcedureStageTests(unittest.TestCase):
         with self.assertRaisesRegex(StageError, "states the opposite of the designed oracle"):
             run.submit("procedures")
 
+    def test_an_oracle_number_must_match_the_whole_numeric_value(self) -> None:
+        def change_days(pack):
+            step = procedure(pack, "T2")["steps"][-1]
+            step["expected_result"] = step["expected_result"].replace("7 days", "17 days")
+
+        run = self.reach_procedures("saas-accounts", change_days)
+        with self.assertRaisesRegex(StageError, "drops what the designed oracle states exactly"):
+            run.submit("procedures")
+
+    def test_semantic_phase_plan_validates_placements_and_dependencies_before_rendering(self) -> None:
+        run = self.reach_procedures("saas-accounts")
+        payload = deepcopy(run.pack["stages"]["procedures"])
+        order = ["T3", "TC-001"]
+        payload["execution_plan"] = {
+            "phases": [
+                {"name": "Independent starting states", "parallel": True,
+                 "cases": [item["test"] for item in payload["procedures"] if item["test"] not in ("T3", "T1")]},
+                {"name": "Invitation lifecycle checks", "cases": order},
+            ],
+            "dependencies": [{"before": "T3", "after": "T1", "reason": "The available seat must be restored before reusing the account.",
+                              "evidence": {"source": "docs/requirements.md", "reference": "BR-01"}}],
+        }
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["dependencies"].append({
+            "before": "T1", "after": "TC-003", "reason": "An invented reverse dependency.",
+            "evidence": {"source": "docs/requirements.md", "reference": "BR-01"},
+        })
+        with self.assertRaisesRegex(StageError, "conflicts with the declared phase order"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["phases"][1]["parallel"] = True
+        with self.assertRaisesRegex(StageError, "conflicts with the declared phase order"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["phases"][1]["cases"] = ["T3", "TC-003"]
+        with self.assertRaisesRegex(StageError, "lists TC-003 more than once"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+        faulty = deepcopy(payload)
+        faulty["execution_plan"]["dependencies"][0]["evidence"]["source"] = "unselected.md"
+        with self.assertRaisesRegex(StageError, "outside the selected scope"):
+            pipeline.submit_stage(run.run_dir, "procedures", faulty, check=True)
+
+        pipeline.submit_stage(run.run_dir, "procedures", payload)
+        pipeline.finalize_run(run.run_dir, ["JSON", "MARKDOWN"])
+        plan = run.output("test-cases.json")["execution_plan"]
+        self.assertEqual(["TC-003", "TC-001"], plan["phases"][1]["cases"])
+        report = (run.artifacts / "output" / "execution-plan.md").read_text(encoding="utf-8")
+        phase = report.split("### Invitation lifecycle checks", 1)[1]
+        self.assertLess(phase.index("[TC-003]"), phase.index("[TC-001]"))
+        self.assertIn("TC-003 → TC-001", report)
+        self.assertIn("Parallel execution", report)
+        self.assertIn("semantic phase order", report)
+
+    def test_variant_matrix_projects_declared_channels_and_keeps_each_case_oracle(self) -> None:
+        source = "docs/matrix.md"
+
+        def add_matrix_authority(pack):
+            pack["sources"][source] = {"role": "TECHNICAL_CONTEXT", "text": (
+                "# Entry point and dropdown selection\n"
+                "- On the member page, New starts an invitation by email.\n"
+                "- An invitation link supports Existing and Expired. An expired link is refused.\n"
+                "- The member-page dropdown has no Expired option.\n"
+            )}
+
+        run = self.reach_procedures("saas-accounts", add_matrix_authority)
+        payload = deepcopy(run.pack["stages"]["procedures"])
+        payload["variant_matrices"] = [{
+            "name": "Invitation configurations",
+            "axes": ["Input channel", "Dropdown selection"],
+            "rows": [
+                {"values": ["Member page", "New"], "cases": ["T1"],
+                 "evidence": {"source": source, "reference": "member page"}},
+                {"values": ["Invitation link", "Existing"], "cases": ["T3"],
+                 "evidence": {"source": source, "reference": "invitation link"}},
+                {"values": ["Invitation link", "Expired"], "cases": ["TC-004"],
+                 "evidence": {"source": source, "reference": "expired link"}},
+            ],
+        }]
+        invalid = deepcopy(payload)
+        invalid["variant_matrices"][0]["rows"][0]["cases"] = ["TC-999"]
+        with self.assertRaisesRegex(StageError, "must name existing Test Cases"):
+            pipeline.submit_stage(run.run_dir, "procedures", invalid, check=True)
+        invalid = deepcopy(payload)
+        invalid["variant_matrices"][0]["rows"].append(invalid["variant_matrices"][0]["rows"][0])
+        with self.assertRaisesRegex(StageError, "repeats a combination"):
+            pipeline.submit_stage(run.run_dir, "procedures", invalid, check=True)
+        pipeline.submit_stage(run.run_dir, "procedures", payload)
+        pipeline.finalize_run(run.run_dir, ["JSON", "MARKDOWN"])
+
+        matrix = run.output("test-cases.json")["variant_matrices"][0]
+        self.assertEqual([["Member page", "New"], ["Invitation link", "Existing"], ["Invitation link", "Expired"]],
+                         [row["values"] for row in matrix["rows"]])
+        self.assertEqual([["TC-001"], ["TC-003"], ["TC-004"]], [row["cases"] for row in matrix["rows"]])
+        existing = run.output("test-cases/TC-003.json")
+        expired = run.output("test-cases/TC-004.json")
+        self.assertNotEqual(existing["steps"][-1]["expected_result"], expired["steps"][-1]["expected_result"])
+        report = (run.artifacts / "output" / "execution-plan.md").read_text(encoding="utf-8")
+        self.assertIn("| Invitation link | Expired | [TC-004]", report)
+        self.assertNotIn("| Member page | Expired |", report)
+
     def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
         from procedures import malformed_prose
         self.assertFalse(malformed_prose("Values in the range [1, 10) are accepted."))
@@ -188,7 +290,6 @@ class UbiquitousProcedureTests(unittest.TestCase):
                                                   "detail": "the evidence names no locator for the invite form"}]
         run = self.reach_procedures(unknown_selector)
         run.submit("procedures")
-        pipeline_result = run.submit  # noqa: F841 - procedures accepted; finalize to read the case
         import pipeline
         pipeline.finalize_run(run.run_dir, ["JSON"])
         case = run.output("test-cases/TC-001.json")

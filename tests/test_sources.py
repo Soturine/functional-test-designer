@@ -184,5 +184,55 @@ class TestAssetDiscoveryTests(unittest.TestCase):
             sources.discover_all_test_assets([{"path": "t/test_x.py", "role": "TEST_ASSET"}], {"t/test_x.py": "def (:\n"})
 
 
+def _text_pdf(sentence: str) -> bytes:
+    """A one-page synthetic PDF with a text layer, built with pypdf only."""
+    import io
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    writer = PdfWriter()
+    page = writer.add_blank_page(300, 200)
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica")})
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})})
+    stream = DecodedStreamObject()
+    stream.set_data(f"BT /F1 12 Tf 20 100 Td ({sentence}) Tj ET".encode("latin-1"))
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+class DamagedPdfTests(unittest.TestCase):
+    """DGF-11: pypdf logs "EOF marker not found" while trying to recover a damaged PDF. The
+    warning is pypdf's; what matters is that FTD never reports a damaged file as READ."""
+
+    def setUp(self) -> None:
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            self.skipTest("optional pypdf is not installed")
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.data = _text_pdf("Refund limit is 500 within 30 days")
+
+    def read(self, data: bytes) -> tuple[str | None, str, str]:
+        path = Path(self.temp_dir.name) / "spec.pdf"
+        path.write_bytes(data)
+        return sources.read_text(path)
+
+    def test_a_valid_pdf_is_read(self) -> None:
+        text, status, _ = self.read(self.data)
+        self.assertEqual("READ", status)
+        self.assertIn("Refund limit is 500", text)
+
+    def test_a_damaged_pdf_is_failed_never_read(self) -> None:
+        eof = self.data.rfind(b"%%EOF")
+        for name, damaged in (("no EOF marker", self.data[:eof]), ("truncated", self.data[: len(self.data) // 2])):
+            text, status, reason = self.read(damaged)
+            self.assertEqual((None, "FAILED"), (text, status), name)
+            self.assertIn("PDF text extraction failed", reason, name)
+
+
 if __name__ == "__main__":
     unittest.main()

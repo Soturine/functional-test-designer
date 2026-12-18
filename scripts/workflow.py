@@ -46,6 +46,8 @@ import challenge as challenge_stage  # noqa: E402
 import azure_export  # noqa: E402
 import azure_publish  # noqa: E402
 import instructions  # noqa: E402
+import execution_policy  # noqa: E402
+import profiles  # noqa: E402
 from common import normalize_post_generation, read_json  # noqa: E402
 from procedures import audit_case  # noqa: E402
 
@@ -170,6 +172,7 @@ def _formats(request: dict[str, Any]) -> list[str] | None:
 def generate(
     *, input_file: str | Path | None = None, normalized: dict[str, Any] | None = None,
     explicit: dict[str, Any] | None = None, workspace: Path | None = None, run_id: str | None = None,
+    derive_from: str | None = None,
 ) -> dict[str, Any]:
     """/ftd-gen from the instructions file (instructions.md/.txt). Without `normalized`, return the normalization
     order for the host model. With it, validate, merge precedence (explicit > file >
@@ -197,7 +200,9 @@ def generate(
         run_id=run_id or time.strftime("ftd-%Y%m%d-%H%M%S"), locale=effective["locale"],
         request_text=document["text"], transcriptions=normalized.get("transcriptions"),
         formats=effective["formats"], diagnostics=effective["diagnostics"], source_order=order or None,
-        reading=effective["reading"], normalized_request=record,
+        reading=effective["reading"], normalized_request=record, profile=effective["profile"],
+        stage_models=effective.get("stage_models"), derive_from=derive_from,
+        adopt_interrupted=run_id is None,  # a new session continues the interrupted run of the same selection
     )
     return {**result, "normalized_request": str(Path(result["run_dir"]) / "normalized-request.json"),
             "provenance": effective["provenance"]}
@@ -246,6 +251,14 @@ def chaos(
 
 # --- dispatch ---------------------------------------------------------------------------
 
+def _direct_profile(request: dict[str, Any]) -> dict[str, str] | None:
+    """The effective profile of a direct (programmatic) start: its own preset/axes over the default."""
+    asked = {"preset": request.get("profile"), **{axis: request.get(axis) for axis in profiles.AXES}}
+    if not any(asked.values()):
+        return None
+    return profiles.layer(asked, None)[0]
+
+
 def dispatch(intent: str, **request: Any) -> Any:
     intent = str(intent).lstrip("/$").casefold()
     if intent in RETIRED:
@@ -265,8 +278,12 @@ def dispatch(intent: str, **request: Any) -> Any:
                 explicit={"output": request.get("output"), "diagnostics": request.get("diagnostics"),
                           "locale": request.get("locale"), "output_dir": request.get("output_dir"),
                           "post_generation": parse_after(request.get("after")),
+                          "profile": request.get("profile"), "granularity": request.get("granularity"),
+                          "modality": request.get("modality"), "design_scope": request.get("design_scope"),
+                          "stage_models": request.get("stage_models"),
                           **{f"reading_{k}": v for k, v in (request.get("reading") or {}).items()}},
                 workspace=request.get("workspace"), run_id=request.get("run_id"),
+                derive_from=request.get("derive_from"),
             )
         missing = [key for key in ("workspace", "artifact_root", "run_id") if key not in request]
         if missing or not (request.get("sources") or request.get("selectors")):
@@ -280,7 +297,8 @@ def dispatch(intent: str, **request: Any) -> Any:
             formats=_formats(request),
             diagnostics=bool(request.get("diagnostics", request.get("diagnostic", False))),
             source_order=request.get("source_order"), clarifications=request.get("clarifications"),
-            reading=request.get("reading"),
+            reading=request.get("reading"), profile=_direct_profile(request),
+            stage_models=request.get("stage_models"), derive_from=request.get("derive_from"),
         )
     if intent == "ftd-clarify":
         questions = request.get("questions")
@@ -312,12 +330,15 @@ def dispatch(intent: str, **request: Any) -> Any:
             selection = request.get("selection") or "delta"
             case_context = bool(request.get("case_context"))
             question_details = bool(request.get("question_details"))
-            if not adr_id and (selection != "delta" or case_context or question_details):
+            procedure_notes = bool(request.get("procedure_notes"))
+            localized_context = bool(request.get("localized_context"))
+            if not adr_id and (selection != "delta" or case_context or question_details or procedure_notes or localized_context):
                 raise ValueError("effective selection and publication context flags require a finalized ADR")
             remote = request.get("remote") or azure_publish.remote_for(str(target["organization"] or ""), request.get("auth", ""))
             return azure_publish.prepare(_run_dir(request), target, remote, adr=adr_id, review=request.get("review"),
                                          selection=selection, layout=request.get("layout") or "grouped",
-                                         case_context=case_context, question_details=question_details)
+                                         case_context=case_context, question_details=question_details,
+                                         procedure_notes=procedure_notes, localized_context=localized_context)
         if phase in {"apply", "verify"}:
             path = Path(request["plan_file"])
             plan = read_json(path)
@@ -332,7 +353,8 @@ def dispatch(intent: str, **request: Any) -> Any:
         requirement_mapping=request.get("requirement_mapping"),
         target={key: request.get(key) for key in ("project", "plan", "suite")},
         manual_import=request.get("manual_import"), question_details=bool(request.get("question_details")),
-        case_context=bool(request.get("case_context")),
+        case_context=bool(request.get("case_context")), procedure_notes=bool(request.get("procedure_notes")),
+        localized_context=bool(request.get("localized_context")),
     )
 
 
@@ -429,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     gen = commands.add_parser("gen", help="/ftd-gen: canonical suite from instructions.md/.txt")
     gen.add_argument("--input-file")
-    gen.add_argument("--output", help="json,md,html (any case; default json,md,html)")
+    gen.add_argument("--output", help="json,md,html,register (any case; default json,md,html; register adds register.md with every question and finding)")
     gen.add_argument("--diagnostics", action="store_true")
     gen.add_argument("--output-dir")
     gen.add_argument("--locale")
@@ -437,6 +459,17 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--run-id")
     gen.add_argument("--after", help="follow-up after the run: chaos,azure (local export) or none; overrides the file")
     gen.add_argument("--workspace", type=Path, help="current workspace (default: cwd)")
+    gen.add_argument("--profile", help="generation profile: " + " | ".join(sorted(profiles.PRESETS))
+                     + " (default legacy: the full atomic contract)")
+    gen.add_argument("--granularity", help="LEGACY | ATOMIC | BALANCED | CONSOLIDATED (overrides the profile)")
+    gen.add_argument("--modality", help="MANUAL | ASSISTED | AUTOMATED | MIXED (who will run the suite)")
+    gen.add_argument("--design-scope", help="FULL (default) | RISK_FOCUSED (expansion candidates may be left out, "
+                                            "each with a reason, listed in the reports)")
+    gen.add_argument("--derive-from", metavar="RUN_ID",
+                     help="T09: a validated run of the same sources with another profile; its stages before the "
+                          "first one the profile change affects are reused (validated again)")
+    gen.add_argument("--stage-model", action="append", default=[], metavar="STAGE=MODEL",
+                     help="request a model for design, expansion or procedures (repeatable; 'inherit' = main model)")
     gen.add_argument("--reading-strategy", choices=instructions.STRATEGIES)
     gen.add_argument("--reading-worker-model")
     gen.add_argument("--reading-concurrency", type=int)
@@ -464,6 +497,10 @@ def main(argv: list[str] | None = None) -> int:
     azure.add_argument("--output", default="json")
     azure.add_argument("--chaos-id", action="append", default=None)
     azure.add_argument("--canonical-only", action="store_true")
+    azure.add_argument("--procedure-notes", action="store_true",
+                       help="add procedure notes to the Azure description (PM-14)")
+    azure.add_argument("--localized-context", action="store_true",
+                       help="use the run language for Azure description labels (PM-27)")
     azure_export.add_manual_import_arguments(azure)
     args = parser.parse_args(argv)
     try:
@@ -472,10 +509,13 @@ def main(argv: list[str] | None = None) -> int:
                 input_file=args.input_file, normalized=read_json(args.normalized) if args.normalized else None,
                 explicit={"output": args.output, "diagnostics": args.diagnostics or None, "locale": args.locale,
                           "output_dir": args.output_dir, "post_generation": parse_after(args.after),
+                          "profile": args.profile, "granularity": args.granularity, "modality": args.modality,
+                          "design_scope": args.design_scope,
+                          "stage_models": execution_policy.parse_pairs(args.stage_model) or None,
                           "reading_strategy": args.reading_strategy,
                           "reading_worker_model": args.reading_worker_model,
                           "reading_concurrency": args.reading_concurrency},
-                workspace=args.workspace, run_id=args.run_id,
+                workspace=args.workspace, run_id=args.run_id, derive_from=args.derive_from,
             )
         elif args.command == "chaos":
             result = chaos(
@@ -492,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
             result = azure_export.convert_run(
                 pipeline.resolve_run(args.run, args.output_dir), chaos_ids=[] if args.canonical_only else args.chaos_id,
                 output=args.output, manual_import=azure_export.manual_import_request(args),
+                procedure_notes=args.procedure_notes, localized_context=args.localized_context,
             )
     except (ValueError, OSError) as exc:
         errors = getattr(exc, "errors", None) or [str(exc)]

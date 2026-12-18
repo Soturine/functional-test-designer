@@ -27,13 +27,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import artifact_root_of, normalize_identifier, read_json, write_json
-from procedures import state_contract
+from common import artifact_root_of, locale_language, normalize_identifier, read_json, variant_rows_by_case, write_json
+from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS, state_contract
 import pipeline
 from integrations import azure_manual_import as manual
 from integrations.azure_devops import (
-    build_group_suite_mapping, build_preview, load_integration_state, persist_integration_state,
-    write_fallback_export,
+    build_group_suite_mapping, build_preview, load_integration_state,
 )
 
 UNASSIGNED = "Unassigned"
@@ -74,6 +73,11 @@ def _export_canonical_case(case: dict[str, Any]) -> dict[str, Any]:
         "requirement_refs": case.get("source_identifiers", []),
         "related_test_cases": [], "question_refs": list(case.get("question_refs", [])),
         "execution_tags": list(case.get("tags", [])),
+        **({"consolidation": {"continue_after_failure": case["consolidation"]["continue_after_failure"],
+                              "failure_note": case["consolidation"]["failure_note"],
+                              "checks": [{k: c[k] for k in ("claim_id", "step_refs", "expected")}
+                                         for c in case["consolidation"]["checks"]]}}
+           if case.get("consolidation") else {}),
         "automation_suitability": case.get("automation_suitability"),
         "automation_readiness": case.get("automation_readiness"),
         "readiness_blockers": list(case.get("readiness_blockers", [])),
@@ -85,8 +89,7 @@ def _export_canonical_case(case: dict[str, Any]) -> dict[str, Any]:
 
 def readiness_reasons(case: dict[str, Any]) -> list[dict[str, str]]:
     """DF-21: what is missing, in the procedure's own words — the structured unknowns it declared
-    (`KIND: detail` notes), never an invented blocker. Free-text notes are not exported."""
-    from procedures import AUTOMATION_UNKNOWNS, MATERIAL_UNKNOWNS
+    (`KIND: detail` notes), never an invented blocker."""
     kinds = {*MATERIAL_UNKNOWNS, *AUTOMATION_UNKNOWNS}
     reasons = []
     for note in case.get("notes", []) or []:
@@ -95,6 +98,29 @@ def readiness_reasons(case: dict[str, Any]) -> list[dict[str, str]]:
             reasons.append({"kind": kind, "detail": detail.strip(),
                             "affects": "AUTOMATION_ONLY" if kind in AUTOMATION_UNKNOWNS else "EXECUTION"})
     return reasons
+
+
+def procedure_notes(case: dict[str, Any]) -> list[str]:
+    """PM-14: the procedure's own free-text notes (execution hints, known limitations), as the
+    agent wrote them. A `KIND: detail` unknown is not repeated here: it is a readiness reason."""
+    unknown_notes = {f"{item['kind']}: {item['detail']}" for item in readiness_reasons(case)}
+    return [note for note in case.get("notes", []) or []
+            if note.strip() and note.strip() not in unknown_notes]
+
+
+def attach_procedure_notes(package: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Opt-in (`--procedure-notes`): each canonical record carries its procedure notes, shown in
+    their own Azure description section as context, never as preconditions, evidence or a result.
+    Off by default, so published hashes do not change for anyone who did not ask for it."""
+    by_id = {c["id"]: c for c in cases}
+    for record in package["test_cases"]:
+        case = by_id.get(record.get("local_id"))
+        if case and record.get("source_kind", "CANONICAL") == "CANONICAL":
+            notes = procedure_notes(case)
+            if notes:
+                record["procedure_notes"] = notes
+    package.setdefault("options", {})["procedure_notes"] = True
+    return package
 
 
 def chaos_question_refs(case: dict[str, Any]) -> list[str]:
@@ -180,8 +206,17 @@ def attach_case_context(package: dict[str, Any], cases: list[dict[str, Any]],
     return package
 
 
+def attach_context_locale(package: dict[str, Any], locale: str) -> None:
+    language = locale_language(locale)
+    for record in package["test_cases"]:
+        record["context_locale"] = language
+    package.setdefault("options", {})["localized_context"] = True
+
+
 def build_export_package(
     run_dir: Path, *, chaos_ids: list[str] | None = None, requirement_mapping: dict[str, Any] | None = None,
+    question_details: bool = False, case_context: bool = False, procedure_notes: bool = False,
+    localized_context: bool = False,
 ) -> dict[str, Any]:
     """`chaos_ids=None` includes every finalized chaos run under this parent; an empty
     list means canonical-only; a specific list includes exactly those (each must be
@@ -210,6 +245,10 @@ def build_export_package(
         export_cases.extend(_export_chaos_case(item["chaos_run_id"], case) for case in item["cases"])
         chaos_runs.append({"chaos_run_id": item["chaos_run_id"], "parent_run_id": item["parent_run_id"],
                            "cases": len(item["cases"])})
+    rows = variant_rows_by_case(canonical["index"].get("variant_matrices"))  # T04: declared rows only
+    for entry in export_cases:
+        if entry["source_kind"] == "CANONICAL" and rows.get(entry["local_id"]):
+            entry["variant_rows"] = rows[entry["local_id"]]
     requirement_mapping = requirement_mapping or {}
     by_identifier: dict[str, list[str]] = {}
     for entry in export_cases:
@@ -238,7 +277,7 @@ def build_export_package(
         })
     canonical_count = sum(1 for c in export_cases if c["source_kind"] == "CANONICAL")
     suites = _organization_suites(run_dir, canonical, picked, requirements)
-    return {
+    package = {
         "schema_version": SCHEMA_VERSION,
         "source_run": {"run_id": run["run_id"], "canonical_digest": canonical.get("semantic_fingerprint")},
         "chaos_runs": chaos_runs,
@@ -256,6 +295,15 @@ def build_export_package(
             "cloned_test_cases": 0,
         },
     }
+    if question_details:
+        attach_question_details(package, canonical["questions"]["questions"])
+    if case_context:
+        attach_case_context(package, canonical["cases"], canonical["index"].get("findings", []))
+    if procedure_notes:
+        attach_procedure_notes(package, canonical["cases"])
+    if localized_context:
+        attach_context_locale(package, canonical["index"].get("output_locale", "en"))
+    return package
 
 
 def suite_name(identifier: str | None, title: str | None) -> str:
@@ -344,7 +392,7 @@ def preview_export(
                "automation_readiness", "readiness_blockers", "automation_layer", "automation_tool_hint",
                "required_resources", "environment_requirements", "chaos_run_id", "execution_variants",
                "request_contract", "question_details", "restoration", "priority_reason", "readiness_reasons",
-               "finding_details", "evidence")
+               "finding_details", "evidence", "procedure_notes", "context_locale")
     azure_cases = [{"id": case["export_key"], "tags": case["execution_tags"], "coverage_point_refs": [],
                     **{field: case.get(field) for field in carried}} for case in package["test_cases"]]
     return build_preview(
@@ -358,6 +406,7 @@ def convert_run(
     run_dir: Path, *, chaos_ids: list[str] | None = None, output: Any = "json",
     requirement_mapping: dict[str, Any] | None = None, target: dict[str, str | None] | None = None,
     manual_import: dict[str, Any] | None = None, question_details: bool = False, case_context: bool = False,
+    procedure_notes: bool = False, localized_context: bool = False,
 ) -> dict[str, Any]:
     """/ftd-azure: validated FTD state -> local Azure DevOps input JSON. Writes
     `<artifact_root>/output/azure/azure-export-package.json` (requirement-grouped input) and
@@ -370,12 +419,9 @@ def convert_run(
         raise ValueError("/ftd-azure produces local JSON only; use --output json")
     run_dir = Path(run_dir).resolve()
     run = read_json(run_dir / "run.json")
-    package = build_export_package(run_dir, chaos_ids=chaos_ids, requirement_mapping=requirement_mapping)
-    if question_details:
-        attach_question_details(package, pipeline.read_canonical(run_dir / "canonical-suite.json")["questions"]["questions"])
-    if case_context:
-        canonical = pipeline.read_canonical(run_dir / "canonical-suite.json")
-        attach_case_context(package, canonical["cases"], canonical["index"].get("findings", []))
+    package = build_export_package(run_dir, chaos_ids=chaos_ids, requirement_mapping=requirement_mapping,
+                                   question_details=question_details, case_context=case_context,
+                                   procedure_notes=procedure_notes, localized_context=localized_context)
     import_plan = None
     if manual_import is not None:  # decided before anything is written
         options = manual.import_options(**{k: manual_import.get(k) for k in ("area_path", "assigned_to", "state")})
@@ -450,6 +496,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--case-context", action="store_true",
                         help="carry each case's priority rationale and what is missing before execution "
                              "into the Azure description")
+    parser.add_argument("--procedure-notes", action="store_true",
+                        help="carry each case's procedure notes into their own Azure description section (PM-14)")
+    parser.add_argument("--localized-context", action="store_true",
+                        help="use the run language for Azure description labels (PM-27)")
     add_manual_import_arguments(parser)
     args = parser.parse_args(argv)
     try:
@@ -458,7 +508,8 @@ def main(argv: list[str] | None = None) -> int:
             requirement_mapping=read_json(args.requirement_mapping) if args.requirement_mapping else None,
             target={"project": args.project, "plan": args.plan, "suite": args.suite},
             manual_import=manual_import_request(args), question_details=args.question_details,
-            case_context=args.case_context,
+            case_context=args.case_context, procedure_notes=args.procedure_notes,
+            localized_context=args.localized_context,
         )
     except (ValueError, OSError) as exc:
         print(json.dumps({"errors": [str(exc)]}, indent=2, ensure_ascii=False))

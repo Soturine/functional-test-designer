@@ -32,6 +32,9 @@ Roles, one sentence each:
 - existing tests (TEST_ASSET): a challenge set for the new suite, never authority.
 -->
 
+<!-- Large projects: patterns work, e.g. `specs/*/spec.md` — functional authority, `specs/*/tasks.md` — technical/product
+context (tasks are context, never requirements). If a session stops halfway, run the same /ftd-gen again: it resumes. -->
+
 ## Main flow
 
 - create the order
@@ -63,6 +66,11 @@ Optional follow-up, in any words or language ("depois da run: fazer chaos, conve
 "no final quero chaos + Azure local"). Order: suite → chaos → report refreshed → local Azure package → stop.
 Azure wording always means the LOCAL package; publishing to Azure DevOps is never automatic.
 -->
+
+## Profile (optional)
+
+- standard
+<!-- standard · atomic · balanced · manual-compact · hybrid · risk-focused (or your own words): how cases are written, never what is covered. -->
 
 ## Output
 

@@ -1,0 +1,103 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t1-candidate-seq",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 414.2,
+    "duration_ms": 408958,
+    "duration_api_ms": 383640,
+    "num_turns": 28,
+    "total_cost_usd_reported": 2.4844592000000003,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 54,
+      "cache_creation_input_tokens": 127625,
+      "cache_read_input_tokens": 2505116,
+      "output_tokens": 48111
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 54,
+        "outputTokens": 48111,
+        "cacheReadInputTokens": 2505116,
+        "cacheCreationInputTokens": 127625,
+        "webSearchRequests": 0,
+        "costUSD": 2.4844592000000003,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 8291,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 127625,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "final_text_tail": "Q5:** which email formats are accepted?\n  - **Q6:** what happens if an invitation is accepted twice?\n  - **Q7:** can the same email be invited twice?\n  - **Q8:** must the person accepting use the invited email address?\n- **Existing tests:**\n  - `test_owner_can_invite` is already covered by TC-001.\n  - `test_invite_rejected_when_seats_full` is already covered by TC-007.\n  - `test_token_hash_is_sha256` is classed as technical only: no requirement mentions token hashing.\n- **Not applied:** no benchmark baseline was loaded (`baseline: NOT_APPLIED`), and no chaos pass or Azure export was requested."
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {
+      "expansion": 1
+    },
+    "stage_seconds": {
+      "design": 90.911,
+      "expansion": 120.35,
+      "procedures": 128.345
+    },
+    "integrity_checks": 4,
+    "metrics": {
+      "test_cases": 23,
+      "by_basis": {
+        "ACCEPTANCE": 12,
+        "CHARACTERIZATION": 1,
+        "DERIVED": 8,
+        "E2E": 1,
+        "EXPLORATORY": 1
+      },
+      "by_status": {
+        "EXPLORATORY": 1,
+        "NEEDS_REVIEW": 15,
+        "READY": 7
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 8,
+        "blocked_normative_tests": 0
+      },
+      "questions": 8,
+      "findings": 2,
+      "procedures_generated": 23,
+      "average_steps": 2.43
+    },
+    "skill_commit": null,
+    "release": "2.9.0"
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge"
+}

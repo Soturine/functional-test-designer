@@ -37,7 +37,6 @@ class FakeTransport:
 
 class AzureDevOpsAdapterTests(unittest.TestCase):
     def test_preview_is_idempotent_and_never_writes_without_approval(self) -> None:
-        payload = map_test_case(case())
         initial = build_preview([case()], {}, project="P", plan="Plan", suite="Suite")
         mapping = {"test_cases": {"TC-001": {
             "external_id": "100", "content_hash": initial["create"][0]["content_hash"],
@@ -222,8 +221,8 @@ class PublicationHashTests(unittest.TestCase):
         payload = map_test_case(review_case())
         original = azure_devops.work_item_fields
 
-        def with_one_more_field(p, key):
-            return {**original(p, key), "System.History": "x"}
+        def with_one_more_field(p, key, **options):
+            return {**original(p, key, **options), "System.History": "x"}
         with unittest.mock.patch.object(azure_devops, "work_item_fields", with_one_more_field):
             changed = publication_hash(payload, "canonical:TC-001")
         self.assertNotEqual(publication_hash(payload, "canonical:TC-001"), changed)

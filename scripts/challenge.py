@@ -122,8 +122,8 @@ def segment_seed(name: str, content: str) -> list[dict[str, Any]]:
     bullets = [(number, BULLET.match(line)) for number, line in enumerate(lines, 1)]
     bullets = [(number, match.group(1)) for number, match in bullets if match]
     if bullets:
-        for text_number, (line_number, text) in enumerate(bullets, 1):
-            items.append({"anchor": f"{name}#seed-{text_number:03d}", "text": text, "line": line_number})
+        for text_number, (line_number, bullet) in enumerate(bullets, 1):
+            items.append({"anchor": f"{name}#seed-{text_number:03d}", "text": bullet, "line": line_number})
         return items
     paragraph, start_line = [], 1
     for number, line in enumerate(lines + [""], 1):
@@ -480,6 +480,8 @@ def validate_challenge_payload(payload: dict[str, Any], context: dict[str, Any])
         variants = check_execution_variants(
             item.get("execution_variants"), label, {row["name"] for row in test_data},
             " ".join([*preconditions, *(s["action"] for s in normalized_steps)]), locale, errors)
+        for variant in variants:
+            _validate_evidence_refs(variant["evidence_refs"], label, known_sources, context["source_lines"], errors)
         contract = check_request_contract(item.get("request_contract"), label, related_numbers, errors)
         if set(tags) & LOAD_TAGS and contract is None and any(NAMED_REQUEST.search(s["action"]) for s in normalized_steps):
             errors.append(

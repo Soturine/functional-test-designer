@@ -9,6 +9,8 @@ cases minus TC-005, with TC-002 and TC-013 at their latest definitions, plus TC-
 from __future__ import annotations
 
 import io
+import html
+import json
 import shutil
 import sys
 import tempfile
@@ -23,12 +25,73 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import adr  # noqa: E402
 import adr_azure  # noqa: E402
+import adr_cases  # noqa: E402
 import adr_support as fx  # noqa: E402
 import azure_export as az  # noqa: E402
 import azure_publish as pub  # noqa: E402
 import workflow  # noqa: E402
+from common import StageError  # noqa: E402
 from integrations import azure_devops as ado  # noqa: E402
 from test_azure_publish import ORG, TARGET, FakeAzure  # noqa: E402
+
+
+class VariantEvidencePublicationTests(unittest.TestCase):
+    def test_variant_evidence_survives_a_later_patch_and_remote_read_back(self) -> None:
+        fixture = fx.AdrRun()
+        self.addCleanup(fixture.close)
+        fx.write_corpus(fixture.corpus)
+        procedures = fx.procedures()
+        refs = [
+            {"source": fx.ADR_FILE, "reference": "Physical client instructions"},
+            {"source": "docs/requirements.md", "reference": "FR-01", "line_start": 3, "line_end": 4},
+        ]
+        (fixture.corpus / fx.ADR_FILE).write_text(
+            fx.ADR_TEXT + "\nPhysical client instructions: the legacy invitation link opens on a handheld client.\n",
+            encoding="utf-8")
+        variant = {"kind": "PHYSICAL_DEVICE",
+                   "description": "Open the legacy link received by EMAIL_LEGACY on a handheld client.",
+                   "evidence_refs": [{"source": "unselected.md", "reference": "Instructions"}]}
+        procedures["procedures"][1]["execution_variants"] = [variant]
+        first = adr.start_adr(fixture.run_dir, fixture.corpus)["adr_run_id"]
+        adr.submit_analysis(fixture.run_dir, first, fx.analysis())
+        with self.assertRaisesRegex(StageError, "neither an ADR file nor a parent source"):
+            adr.submit_procedures(fixture.run_dir, first, procedures)
+        variant["evidence_refs"] = [*refs, refs[0]]
+        adr.submit_procedures(fixture.run_dir, first, procedures)
+        adr.finalize_adr(fixture.run_dir, first)
+
+        (fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
+        updated = fx.round2_procedures()
+        fields = updated["procedures"][0]
+        # PM-21: the patch replaces round 1's preconditions, unknowns and evidence; it says so on purpose
+        prior = procedures["procedures"][1]
+        remove = {}
+        for field in adr_cases.GUARDED:
+            if field in fields:
+                kept = {adr_cases.item_identity(field, v) for v in fields[field]}
+                dropped = [v for v in prior.get(field, []) if adr_cases.item_identity(field, v) not in kept]
+                if dropped:
+                    remove[field] = dropped
+        self.assertEqual({"preconditions", "unknowns", "evidence_refs"}, set(remove))
+        updated["procedures"][0] = {"test": fields["test"], "remove": remove, "patch": {
+            **{key: value for key, value in fields.items() if key != "test"}, "oracle_step": 2,
+        }}
+        second = fixture.round(fx.round2_analysis(), updated)["adr_run_id"]
+        effective = adr.load_effective(fixture.run_dir, second)
+        case = next(case for case in effective["cases"] if case["id"] == "TC-013")
+        self.assertEqual(refs, case["execution_variants"][0]["evidence_refs"])
+        package = adr_azure.build_effective_package(fixture.run_dir, effective)
+        record = next(case for case in package["test_cases"] if case["export_key"] == "adr:TC-013")
+        self.assertEqual(refs, record["execution_variants"][0]["evidence_refs"])
+        azure = FakeAzure()
+        result = pub.prepare(fixture.run_dir, TARGET, azure, adr=second, selection="effective")
+        plan = Path(result["plan"])
+        self.assertEqual("APPLIED", pub.apply(plan, azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", pub.verify(plan, azure)["status"])
+        wid = int(ado.load_integration_state(fixture.run_dir)["test_cases"]["adr:TC-013"]["external_id"])
+        description = azure.items[wid]["fields"]["System.Description"]
+        self.assertIn("Variant source: docs/requirements.md:3-4 (FR-01)", description)
+        self.assertIn(f"Variant source: {fx.ADR_FILE} (Physical client instructions)", description)
 
 
 class EffectivePublicationTests(unittest.TestCase):
@@ -40,7 +103,9 @@ class EffectivePublicationTests(unittest.TestCase):
         (cls.fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
         cls.fixture.round(fx.round2_analysis(), fx.round2_procedures())
         (cls.fixture.corpus / fx.ROUND3_FILE).write_text(fx.ROUND3_TEXT, encoding="utf-8")
-        cls.last = cls.fixture.round(fx.round3_analysis(), fx.round3_procedures())["adr_run_id"]
+        procedures = fx.round3_procedures()
+        procedures["procedures"][0]["notes"] = ["Keep the invitation page open while recording the result."]
+        cls.last = cls.fixture.round(fx.round3_analysis(), procedures)["adr_run_id"]
         cls.document = adr.load_effective(cls.fixture.run_dir, cls.last)
 
     @classmethod
@@ -101,6 +166,23 @@ class EffectivePublicationTests(unittest.TestCase):
         self.assertGreater(self.azure.calls.count("create_suite"), 0)
         self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
 
+    def test_procedure_notes_plan_round_trips_for_delta_and_effective(self) -> None:
+        for selection in ("delta", "effective"):
+            with self.subTest(selection=selection):
+                self.prepare_result = workflow.dispatch(
+                    "ftd-azure-publish", phase="prepare", run_dir=str(self.fixture.run_dir), remote=self.azure,
+                    adr=self.last, selection=selection, layout="root-only", procedure_notes=True, **TARGET)
+                plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+                self.assertTrue(plan["source"]["options"]["procedure_notes"])
+                self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+                self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+                mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+                wid = int(mapping["adr:TC-015"]["external_id"])
+                self.assertIn("<li>Keep the invitation page open while recording the result.</li>",
+                              self.azure.items[wid]["fields"]["System.Description"])
+                repeated = self.prepare(selection=selection, procedure_notes=True)
+                self.assertEqual(0, repeated["summary"]["update_test_cases"])
+
     def test_effective_publication_adds_current_context_to_existing_items(self) -> None:
         self.publish()
         before = {wid: dict(item["fields"]) for wid, item in self.azure.items.items()}
@@ -133,6 +215,39 @@ class EffectivePublicationTests(unittest.TestCase):
         self.assertTrue(any("<h3>Open questions</h3>" in text for text in descriptions.values()))
         self.assertEqual(0, self.prepare(case_context=True, question_details=True)["summary"]["update_test_cases"])
 
+    def test_verify_detects_partial_questions_missing_finding_text_and_incorrect_blocking(self) -> None:
+        self.prepare_result = self.prepare(case_context=True, question_details=True)
+        self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
+        self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        cases = plan["operations"]["test_cases"]
+        with_question = next(case for case in cases if case["payload"].get("question_details"))
+        question = with_question["payload"]["question_details"][0]
+        with_finding = next(case for case in cases if case["payload"].get("finding_details"))
+        finding = with_finding["payload"]["finding_details"][0]
+        self.assertNotIn("Q-003", [q["id"] for case in cases for q in case["payload"].get("question_details", [])])
+        question_text = html.escape(question["question"])
+        flag = " (blocking)" if question["blocking"] else ""
+        mutations = [
+            (with_question, question_text, html.escape(question["question"][:len(question["question"]) // 2])),
+            (with_finding, html.escape(finding["statement"]), ""),
+            (with_question, f"{question['id']}{flag}: {question_text}",
+             f"{question['id']}{'' if flag else ' (blocking)'}: {question_text}"),
+        ]
+        mapping = ado.load_integration_state(self.fixture.run_dir)["test_cases"]
+        for case, original, revised in mutations:
+            key = case["export_key"]
+            with self.subTest(case=key, changed=original):
+                wid = int(mapping[key]["external_id"])
+                description = self.azure.items[wid]["fields"]["System.Description"]
+                self.assertIn(original, description)
+                self.azure.edit(wid, **{"System.Description": description.replace(original, revised, 1)})
+                report = pub.verify(self.plan_path(), self.azure)
+                outcome = next(item for item in report["test_cases"] if item["export_key"] == key)
+                self.assertEqual("MISMATCH", outcome["status"])
+                self.assertEqual(["System.Description"], [difference["field"] for difference in outcome["differences"]])
+                self.azure.edit(wid, **{"System.Description": description})
+
     def test_interrupted_create_requires_reprepare_and_adopts_the_remote_item(self) -> None:
         self.prepare_result = self.prepare()
         create = self.azure.create_test_case
@@ -148,7 +263,11 @@ class EffectivePublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ado.PublicationError, "prepare again"):
             pub.apply(self.plan_path(), self.azure, approved=True)
         self.prepare_result = self.prepare()
-        self.assertEqual(1, self.prepare_result["summary"]["update_test_cases"])
+        # PM-01: the lost create holds exactly the ADR definition, so it is adopted without a write
+        self.assertEqual(0, self.prepare_result["summary"]["update_test_cases"])
+        plan = json.loads(self.plan_path().read_text(encoding="utf-8"))
+        adopted = [op for op in plan["operations"]["test_cases"] if op.get("reason") == "ADOPTED_BY_FTD_KEY"]
+        self.assertEqual([("UNCHANGED", True)], [(op["action"], op.get("adopt")) for op in adopted])
         self.assertEqual("APPLIED", pub.apply(self.plan_path(), self.azure, approved=True)["status"])
         self.assertEqual(self.prepare_result["summary"]["create_test_cases"] + 1, len(self.azure.items))
         self.assertEqual("VERIFIED", pub.verify(self.plan_path(), self.azure)["status"])

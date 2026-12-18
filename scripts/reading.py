@@ -107,20 +107,70 @@ def _cache_path(artifact_root: Path, key: str) -> Path:
     return Path(artifact_root) / ".ftd" / "catalog-cache" / f"{key}.json"
 
 
+def content_identity(record: dict[str, Any]) -> str:
+    """What makes two selected files the same reading: identical bytes, the same role, and
+    the same facts the runtime knows about the original and its snapshot (format, snapshot
+    kind, page count, user transcription, reading hints). Two paths with this identity get
+    the same reading, so one reader's result serves both, each under its own path. A file
+    with the same bytes but another role or format is never shared (sections Q.3 and R.3:
+    read once, never collapse roles)."""
+    facts = _task_facts(record)
+    return json.dumps({"content_digest": record["content_digest"], "role": record["role"], **facts,
+                       **{hint: record.get(hint) or None for hint in ("transcription_digest", "native_reading",
+                                                              "extracted_layer")}}, sort_keys=True)
+
+
+def _content_index_path(artifact_root: Path, identity: str) -> Path:
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+    return Path(artifact_root) / ".ftd" / "catalog-cache" / "by-content" / f"{digest}.json"
+
+
+def _readdressed(result: dict[str, Any], from_path: str, task: dict[str, Any]) -> dict[str, Any]:
+    """A recorded reading of identical content, addressed to another selected path. Items the
+    reader tied to the original path now name this one; items citing other files are kept."""
+    catalog = {section: [{**item, "file": task["path"]} if isinstance(item, dict) and item.get("file") == from_path
+                         else item for item in items or []]
+               for section, items in (result.get("catalog") or {}).items()}
+    return {**result, "source_key": task["source_key"], "path": task["path"], "catalog": catalog,
+            "same_content_as": from_path}
+
+
+def _load_cached(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        return read_json(path)
+    except Exception:
+        return None
+
+
 def cached_catalog(artifact_root: Path, record: dict[str, Any]) -> dict[str, Any] | None:
     """A reusable file catalog must match key, digest, role and the reading policy exactly,
     and carry a valid reading declaration. A catalog cached before native-first reading is
     reused only for a full-text file (its snapshot is the whole original, so nothing visual
     could have been missed); it is then labelled LEGACY_UNASSESSED, never native-complete.
     A PDF, image or document catalog from before the policy is read again. A user-supplied
-    transcription that changed (or appeared, or vanished) invalidates the catalog too."""
-    path = _cache_path(artifact_root, source_key(record["path"]))
-    if not path.is_file():
+    transcription that changed (or appeared, or vanished) invalidates the catalog too.
+
+    Without a usable catalog under its own path, a file may reuse the catalog of identical
+    content cached under another path (a copy, a move, another area), only under the current
+    reading policy and only with the same `content_identity`; the entry then says where from."""
+    entry = _load_cached(_cache_path(artifact_root, source_key(record["path"])))
+    usable = _compatible(entry, record) if entry else None
+    if usable:
+        return usable
+    pointer = _load_cached(_content_index_path(artifact_root, content_identity(record)))
+    if not pointer or not pointer.get("source_key"):
         return None
-    try:
-        entry = read_json(path)
-    except Exception:
+    other = _load_cached(_cache_path(artifact_root, str(pointer["source_key"])))
+    if (not other or other.get("reading_policy") != READING_POLICY or other.get("path") == record["path"]
+            or source_format(str(other.get("path"))) != _task_facts(record)["format"]):
         return None
+    usable = _compatible(other, record)
+    return {**usable, "same_content_from": other["path"]} if usable else None
+
+
+def _compatible(entry: dict[str, Any], record: dict[str, Any]) -> dict[str, Any] | None:
     if (entry.get("content_digest") != record["content_digest"] or entry.get("role") != record["role"]
             or entry.get("status") != "CATALOGED"):
         return None
@@ -217,13 +267,18 @@ def plan(
             reused = cached_catalog(artifact_root, record)
             if reused:
                 results_dir.mkdir(parents=True, exist_ok=True)
-                write_json(results_dir / f"{key}.json", {**reused["result"], "reused_from_cache": True})
+                result = reused["result"]
+                if reused.get("same_content_from"):
+                    result = _readdressed(result, reused["same_content_from"], task)
+                    task["reused_from_path"] = reused["same_content_from"]
+                write_json(results_dir / f"{key}.json", {**result, "reused_from_cache": True})
                 task["state"] = "REUSED"
                 if reused.get("legacy_unassessed"):
                     task["legacy_unassessed"] = True
             else:
                 task["state"] = "PLANNED"
         tasks.append(task)
+    _link_same_content(tasks, results_dir)
     document = {
         "contract_version": CONTRACT_VERSION, "reading_policy": READING_POLICY, "reader_role": READER_ROLE,
         "strategy": strategy,
@@ -309,20 +364,75 @@ def pending(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [task for task in task_plan["tasks"] if task["state"] == "PLANNED"]
 
 
+def _tasks_by_selector(tasks: list[dict[str, Any]]) -> dict[str | None, list[dict[str, Any]]]:
+    grouped: dict[str | None, list[dict[str, Any]]] = {}
+    for task in tasks:
+        grouped.setdefault(task.get("selector_id"), []).append(task)
+    return grouped
+
+
 def assignments(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
     """One reader responsibility per selector that still has unaccounted files, queued in
     waves of at most `concurrency` concurrently active readers, in declared order."""
     limit = int(task_plan.get("concurrency") or 1)
+    grouped = _tasks_by_selector(task_plan["tasks"])
     out = []
     for selector in sorted(task_plan.get("selectors") or [], key=lambda s: s["order"]):
-        files = [t for t in task_plan["tasks"] if t.get("selector_id") == selector["selector_id"]]
-        todo = [t for t in files if t["state"] == "PLANNED"]
+        files = grouped.get(selector["selector_id"], [])
+        todo = [t for t in files if t["state"] == "PLANNED" and not t.get("same_content_as")]
         if not todo:
             continue
+        waiting = [t["path"] for t in files if t["state"] == "PLANNED" and t.get("same_content_as")]
         out.append({"selector_id": selector["selector_id"], "selector_path": selector["path"],
                     "role": selector["role"], "wave": len(out) // limit + 1, "files_total": len(files),
-                    "files_pending": todo, "files_already_accounted": len(files) - len(todo)})
+                    "files_pending": todo, "files_already_accounted": len(files) - len(todo) - len(waiting),
+                    **({"files_same_content_elsewhere": waiting} if waiting else {})})
     return out
+
+
+def _link_same_content(tasks: list[dict[str, Any]], results_dir: Path) -> None:
+    """Read once: among files of one plan with the same `content_identity`, a reading that
+    already exists (a reused catalog) serves the others now; otherwise the first file in
+    selection order is read and the others wait for its result (`same_content_as`), out of
+    every reader assignment. Each keeps its own task, path, selector and provenance."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks:
+        if task["state"] in {"PLANNED", "REUSED"}:
+            groups.setdefault(content_identity(task), []).append(task)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        source = next((t for t in group if t["state"] == "REUSED"), None)
+        if source is None:
+            for task in group[1:]:
+                task["same_content_as"] = group[0]["source_key"]
+            continue
+        for task in group:
+            if task["state"] == "PLANNED":
+                _reuse_same_content(task, source, results_dir)
+
+
+def _reuse_same_content(task: dict[str, Any], source: dict[str, Any], results_dir: Path) -> None:
+    result = read_json(results_dir / f"{source['source_key']}.json")
+    write_json(results_dir / f"{task['source_key']}.json", _readdressed(result, source["path"], task))
+    task.update({"state": "REUSED", "same_content_as": source["source_key"]})
+    if source.get("legacy_unassessed"):
+        task["legacy_unassessed"] = True
+
+
+def _propagate_same_content(task_plan: dict[str, Any], results_dir: Path) -> None:
+    """After results are recorded: a file waiting for identical content gets that reading once
+    it exists. If that reader failed, the link is dropped and the file is assigned on its own:
+    a failure is never copied, and nothing is left unread."""
+    by_key = {t["source_key"]: t for t in task_plan["tasks"]}
+    for task in task_plan["tasks"]:
+        source = by_key.get(task.get("same_content_as"))
+        if task["state"] != "PLANNED" or source is None:
+            continue
+        if source["state"] in {"CATALOGED", "REUSED"}:
+            _reuse_same_content(task, source, results_dir)
+        elif source["state"] != "PLANNED":
+            task.pop("same_content_as")
 
 
 def _check_page(item: dict[str, Any], task: dict[str, Any] | None, label: str, errors: list[str]) -> None:
@@ -570,6 +680,7 @@ def submit(run_dir: Path, results: list[dict[str, Any]]) -> dict[str, Any]:
         task["state"] = "FAILED_WORKER" if result["status"] == "FAILED" else "CATALOGED"
         if result["status"] == "FAILED":
             task["error"] = str(result["error"])
+    _propagate_same_content(task_plan, results_dir)
     for item in selector_catalogs:
         folder = run_dir / "reading" / "selector-results" / item["selector_id"]
         folder.mkdir(parents=True, exist_ok=True)
@@ -698,6 +809,8 @@ def refresh_file_cache(run_dir: Path, artifact_root: Path) -> int:
             if task.get("transcription_digest"):
                 entry["transcription_digest"] = task["transcription_digest"]
         write_json(_cache_path(artifact_root, task["source_key"]), entry)
+        if entry.get("reading_policy") == READING_POLICY:
+            write_json(_content_index_path(artifact_root, content_identity(task)), {"source_key": task["source_key"]})
         written += 1
     return written
 
@@ -758,12 +871,17 @@ def reconcile(run_dir: Path, artifact_root: Path, adopt_transcriptions: Any = No
     results_dir = run_dir / "reading" / "results"
     identifier_statements: dict[str, list[dict[str, str]]] = {}
     references: list[dict[str, Any]] = []
-    selected_paths = {task["path"] for task in task_plan["tasks"]}
+    paths_by_key = {task["source_key"]: task["path"] for task in task_plan["tasks"]}
+    selected_paths = set(paths_by_key.values())
     sources, models = [], set()
     buckets: dict[str, dict[str, list[Any]]] = {}
     for task in task_plan["tasks"]:
         entry = {k: task[k] for k in ("source_key", "path", "role", "content_digest", "state")}
         entry["selector_id"] = task.get("selector_id")
+        if task.get("same_content_as") and task["state"] == "REUSED":
+            entry["same_content_as"] = paths_by_key[task["same_content_as"]]
+        elif task.get("reused_from_path"):
+            entry["same_content_as"] = task["reused_from_path"]
         path = results_dir / f"{task['source_key']}.json"
         if task["state"] in {"CATALOGED", "REUSED"}:
             if not path.is_file():
@@ -817,8 +935,9 @@ def reconcile(run_dir: Path, artifact_root: Path, adopt_transcriptions: Any = No
         buckets[sid], removed = _dedupe(buckets[sid])
         duplicates_removed += removed
     selectors_out = []
+    grouped = _tasks_by_selector(task_plan["tasks"])
     for selector in task_plan.get("selectors") or []:
-        files = [t for t in task_plan["tasks"] if t.get("selector_id") == selector["selector_id"]]
+        files = grouped.get(selector["selector_id"], [])
         states: dict[str, int] = {}
         for t in files:
             states[t["state"]] = states.get(t["state"], 0) + 1
@@ -865,6 +984,8 @@ def reconcile(run_dir: Path, artifact_root: Path, adopt_transcriptions: Any = No
             "reader_models_reported": sorted(models),
             "reader_model_host_verified": None,  # a reader's own claim is not host verification
             "file_catalogs_reused": counts["REUSED"], "file_results_recorded": counts["CATALOGED"],
+            "file_readings_shared_by_content": sum(1 for t in task_plan["tasks"] if t["state"] == "REUSED"
+                                                   and (t.get("same_content_as") or t.get("reused_from_path"))),
             "failed_reader_files": counts["FAILED_WORKER"], "empty_files": counts["EMPTY"],
             "unsupported_files": counts["UNSUPPORTED"] + counts["FAILED_TO_READ"],
             "unaccounted_files": counts["PLANNED"],

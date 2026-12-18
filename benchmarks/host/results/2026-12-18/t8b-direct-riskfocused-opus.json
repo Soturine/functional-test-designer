@@ -1,0 +1,135 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t8b-direct-riskfocused-opus",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "change": null,
+  "tree_version": "2.9.0",
+  "requested_model": "claude-opus-5-5",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 412.0,
+    "duration_ms": 403727,
+    "duration_api_ms": 366347,
+    "num_turns": 26,
+    "total_cost_usd_reported": 2.2715892,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 50,
+      "cache_creation_input_tokens": 114766,
+      "cache_read_input_tokens": 2154106,
+      "output_tokens": 46122
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 50,
+        "outputTokens": 46122,
+        "cacheReadInputTokens": 2154106,
+        "cacheCreationInputTokens": 114766,
+        "webSearchRequests": 0,
+        "costUSD": 2.2715892,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 7710,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 114766,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "subagents": {
+      "spawned": 0,
+      "requested": {
+        "background": 0,
+        "foreground": 0,
+        "unset": 0
+      },
+      "started_in_background": 0,
+      "max_depth": 0,
+      "spawned_by_subagents": 0,
+      "completed": 0,
+      "failed": 0,
+      "killed": {
+        "parent": 0,
+        "user": 0,
+        "system": 0
+      },
+      "refused": {
+        "depth_limit": 0,
+        "concurrency_limit": 0,
+        "budget": 0
+      },
+      "by_type": {}
+    },
+    "models_used": [
+      "claude-opus-5-5"
+    ],
+    "requested_model_ran": true,
+    "final_text_tail": "invitations for the last seat. They are listed in the suite's scope exclusions, so the suite does not claim full coverage.\n\n**Existing tests:**\n- `test_owner_can_invite` is credited to TC-001.\n- `test_invite_rejected_when_seats_full` is credited to TC-006, but it only checks the error type, not the \"No seats available\" message.\n- `test_token_hash_is_sha256` is classed as technical only.\n\nBoth credits rely on my own alignment statement, and the reports flag them for a reviewer to judge. No benchmark baseline was loaded, and no follow-up actions were requested.\n\n**Run id: `ftd-20261218-153601`**"
+  },
+  "run": {
+    "runs_started": 1,
+    "run_id": "ftd-20261218-153601",
+    "status": "VALIDATED",
+    "rejections": {
+      "expansion": 1
+    },
+    "stage_seconds": {
+      "design": 87.259,
+      "expansion": 134.275,
+      "procedures": 118.806
+    },
+    "integrity_checks": 4,
+    "metrics": {
+      "test_cases": 19,
+      "by_basis": {
+        "ACCEPTANCE": 11,
+        "CHARACTERIZATION": 1,
+        "DERIVED": 4,
+        "E2E": 1,
+        "EXPLORATORY": 2
+      },
+      "by_status": {
+        "EXPLORATORY": 2,
+        "NEEDS_REVIEW": 13,
+        "READY": 4
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 8,
+        "blocked_normative_tests": 0
+      },
+      "questions": 8,
+      "findings": 3,
+      "procedures_generated": 19,
+      "average_steps": 2.37
+    },
+    "skill_commit": null,
+    "release": "2.9.0",
+    "derived_from": null
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge",
+  "change_applied": null
+}

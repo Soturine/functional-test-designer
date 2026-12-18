@@ -19,7 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import write_text_atomic  # noqa: E402
+from common import fixture_details, step_data_label, step_fixtures, variant_oracle_text, write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
 
@@ -52,6 +52,9 @@ LABELS = {
         "open_group": "Ver Test Cases", "modal_prev": "Anterior", "modal_next": "Próximo", "requirement_filter": "Requisito",
         "request_contract": "Contrato da requisição", "execution_variants": "Variantes de execução",
         "state_contract": "Restauração de estado", "rc_method": "Método", "rc_endpoint": "Endpoint",
+        "scope_banner": "Escopo declarado: focado em risco. Esta suíte não declara cobertura completa; {n} candidato(s) de expansão ficaram fora de propósito:",
+        "consolidation": "Verificações julgadas separadamente", "continue_after_failure": "Continuar após uma verificação reprovada",
+        "check_step": "passo",
         "rc_parameters": "Parâmetros", "rc_body": "Corpo", "rc_fixture_pool": "Massa de fixtures",
         "rc_varies": "O que varia", "rc_measurements": "Medições",
         "SELF_CLEANING": "o próprio caso limpa (ver Limpeza)",
@@ -118,6 +121,9 @@ LABELS = {
         "open_group": "View Test Cases", "modal_prev": "Previous", "modal_next": "Next", "requirement_filter": "Requirement",
         "request_contract": "Request contract", "execution_variants": "Execution variants",
         "state_contract": "State restoration", "rc_method": "Method", "rc_endpoint": "Endpoint",
+        "scope_banner": "Declared scope: risk-focused. This suite does not claim full coverage; {n} expansion candidate(s) were left out on purpose:",
+        "consolidation": "Checks judged separately", "continue_after_failure": "Continue after a failed check",
+        "check_step": "step",
         "rc_parameters": "Parameters", "rc_body": "Body", "rc_fixture_pool": "Fixture pool",
         "rc_varies": "What varies", "rc_measurements": "Measurements",
         "SELF_CLEANING": "the case cleans up itself (see Cleanup)",
@@ -335,7 +341,9 @@ def render_case_markdown(
     requirements: dict[str, dict[str, Any]], family: str | None,
 ) -> str:
     none = labels["none"]
-    data = [f"- **{item['name']}:** {item['description']}" for item in case["test_data"]]
+    data = [f"- **{item['name']}:** {item['description']}"
+            + "".join(f"\n  - {label}: {detail}" for label, detail in fixture_details(item, labels.get("_language")))
+            for item in case["test_data"]]
     steps = [
         f"| # | {labels['action']} | {labels['expected']} | {labels['clarification']} |",
         "|---:|---|---|:---:|",
@@ -343,7 +351,10 @@ def render_case_markdown(
     for step in case["steps"]:
         expected = step["expected_result"] or labels["needs_answer"]
         flag = labels["yes"] if step["needs_clarification"] else labels["no"]
-        steps.append(f"| {step['step']} | {_inline(step['action'])} | {_inline(expected)} | {flag} |")
+        used = _step_data(step, case["test_data"], labels.get("_language"))
+        note = (f"<br>_{step_data_label(labels.get('_language'))}_: "
+                + "; ".join(f"**{name}** \u2014 {_inline(text)}" for name, text in used)) if used else ""
+        steps.append(f"| {step['step']} | {_inline(step['action'])}{note} | {_inline(expected)} | {flag} |")
     requirement_names = [
         requirement_label(requirements[ref]) if ref in requirements else ref
         for ref in case["requirement_refs"]
@@ -434,6 +445,10 @@ def render_expansion_catalog(index: dict[str, Any], cases: list[dict[str, Any]])
     """Review projection of the second pass: it links canonical Test Cases, nothing more."""
     labels = labels_for(index)
     lines = [f"# {labels['catalog']}", "", labels["catalog_intro"], ""]
+    if "scope_exclusions" in index:  # front T: a declared risk-focused scope is stated first, never implied
+        lines += [f"> {labels['scope_banner'].format(n=len(index['scope_exclusions']))}", ""]
+        lines += [f"- {item['dimension']} / {item['key']}: {item['description']} — {item['reason']}"
+                  for item in index["scope_exclusions"]] + [""]
     for item in index.get("expansion_summary", []):
         own = [case for case in cases if case.get("expansion_dimension") == item["dimension"]]
         lines.append(
@@ -461,20 +476,35 @@ def _list(values: list[str], empty: str) -> str:
     return "<ul>" + "".join(f"<li>{esc(value)}</li>" for value in values) + "</ul>"
 
 
-def _data(rows: list[dict[str, Any]], empty: str) -> str:
+def _data(rows: list[dict[str, Any]], empty: str, language: str | None = None) -> str:
     if not rows:
         return f'<p class="empty">{esc(empty)}</p>'
+
+    def details(row: dict[str, Any]) -> str:
+        pairs = fixture_details(row, language)
+        return ("<ul>" + "".join(f"<li>{esc(label)}: {esc(text)}</li>" for label, text in pairs) + "</ul>") if pairs else ""
     return "<ul>" + "".join(
-        f'<li><strong>{esc(row["name"])}</strong>: {esc(row["description"])}</li>' for row in rows
+        f'<li><strong>{esc(row["name"])}</strong>: {esc(row["description"])}{details(row)}</li>' for row in rows
     ) + "</ul>"
 
 
-def _steps(steps: list[dict[str, Any]], labels: dict[str, str]) -> str:
+def _step_data(step: dict[str, Any], data: list[dict[str, Any]] | None, language: str | None) -> list[tuple[str, str]]:
+    """T07: each declared fixture the step names, with its meaning, next to the step."""
+    text = f"{step.get('action') or ''} {step.get('expected_result') or ''}"
+    return [(str(row["name"]), str(row.get("description") or "")) for row in step_fixtures(text, data)]
+
+
+def _steps(steps: list[dict[str, Any]], labels: dict[str, str], data: list[dict[str, Any]] | None = None) -> str:
     rows = []
+    language = labels.get("_language")
     for step in steps:
         expected = step.get("expected_result")
         cell = esc(expected) if expected is not None else f'<span class="needs-answer">{esc(labels["needs_answer"])}</span>'
-        rows.append(f'<tr><td class="step-number">{esc(step["step"])}</td><td>{esc(step["action"])}</td><td>{cell}</td></tr>')
+        used = _step_data(step, data, language)
+        note = (f'<br><small class="step-data">{esc(step_data_label(language))}: '
+                + "; ".join(f"<strong>{esc(name)}</strong> \u2014 {esc(text)}" for name, text in used)
+                + "</small>") if used else ""
+        rows.append(f'<tr><td class="step-number">{esc(step["step"])}</td><td>{esc(step["action"])}{note}</td><td>{cell}</td></tr>')
     return (
         '<div class="table-wrap"><table class="steps"><thead><tr><th scope="col">#</th>'
         f'<th scope="col">{esc(labels["action"])}</th><th scope="col">{esc(labels["expected"])}</th></tr></thead>'
@@ -526,9 +556,10 @@ def _flow_svg(source: str, flow_id: str) -> str:
         fill, stroke, color = palette[kind]
         radius = item["h"] / 2 if kind == "terminal" else 8
         first = item["y"] + item["h"] / 2 - (len(item["lines"]) - 1) * 10
+        title_class = ' class="node-label-title"'  # outside the f-string: Python < 3.12 (PEP 701)
         spans = "".join(
             f'<tspan x="{width / 2:g}" dy="{0 if position == 0 else 20}"'
-            f'{" class=\"node-label-title\"" if position == 0 and len(item["lines"]) > 1 else ""}>{esc(line)}</tspan>'
+            f'{title_class if position == 0 and len(item["lines"]) > 1 else ""}>{esc(line)}</tspan>'
             for position, line in enumerate(item["lines"])
         )
         dash = ' stroke-dasharray="4 3"' if kind == "clarification" else ""
@@ -768,9 +799,9 @@ def render_case_body(
     <p class="related-requirements"><strong>{esc(labels['requirements'])}:</strong> {esc('; '.join(requirement_names))}</p>
     <div class="two-column">
       <section><h3>{esc(labels['preconditions'])}</h3>{_list(case.get('preconditions', []), none)}</section>
-      <section><h3>{esc(labels['test_data'])}</h3>{_data(case.get('test_data', []), none)}</section>
+      <section><h3>{esc(labels['test_data'])}</h3>{_data(case.get('test_data', []), none, labels.get('_language'))}</section>
     </div>
-    <section><h3>{esc(labels['steps'])}</h3>{_steps(case['steps'], labels)}</section>
+    <section><h3>{esc(labels['steps'])}</h3>{_steps(case['steps'], labels, case.get('test_data'))}</section>
     <div class="two-column">
       <section><h3>{esc(labels['postconditions'])}</h3>{_list(case.get('postconditions', []), none)}</section>
       <section><h3>{esc(labels['cleanup'])}</h3>{_list(case.get('cleanup', []), none)}</section>
@@ -824,10 +855,18 @@ def _execution_context_markdown(case: dict[str, Any], labels: dict[str, str]) ->
             f"- **{name}:** {value}" for name, value in _contract_rows(case, labels)))
     if case.get("execution_variants"):
         sections.append(f"## {labels['execution_variants']}\n" + "\n".join(
-            f"- **{v['kind']}:** {v['description']}" for v in case["execution_variants"]))
+            f"- **{v['kind']}:** {v['description']}"
+            + (f" — {variant_oracle_text(v, labels.get('_language'))}" if v.get("oracle") else "")
+            for v in case["execution_variants"]))
     if case.get("state_contract"):
         shown = case.get("restoration") or case["state_contract"]
         sections.append(f"## {labels['state_contract']}\n{shown} — {labels[shown]}")
+    if case.get("consolidation"):
+        c = case["consolidation"]
+        sections.append(f"## {labels['consolidation']}\n" + "\n".join(
+            f"- [ ] {labels['check_step']} {', '.join(map(str, check['step_refs']))} ({check['claim_id']}): {check['expected']}"
+            for check in c["checks"]) + f"\n\n{labels['continue_after_failure']}: "
+            f"{labels['yes'] if c['continue_after_failure'] else labels['no']} — {c['failure_note']}")
     return sections
 
 
@@ -838,12 +877,21 @@ def _execution_context_html(case: dict[str, Any], labels: dict[str, str]) -> str
             f"<dt>{esc(name)}</dt><dd>{esc(value)}</dd>" for name, value in _contract_rows(case, labels)) + "</dl></section>")
     if case.get("execution_variants"):
         parts.append(f"<section><h3>{esc(labels['execution_variants'])}</h3><ul>" + "".join(
-            f"<li><strong>{esc(v['kind'])}:</strong> {esc(v['description'])}</li>" for v in case["execution_variants"])
+            f"<li><strong>{esc(v['kind'])}:</strong> {esc(v['description'])}"
+            + (f"<br>{esc(variant_oracle_text(v, labels.get('_language')))}" if v.get("oracle") else "")
+            + "</li>" for v in case["execution_variants"])
             + "</ul></section>")
     if case.get("state_contract"):
         parts.append(f"<p class=\"muted\"><strong>{esc(labels['state_contract'])}:</strong> "
                      f"{esc(case.get('restoration') or case['state_contract'])} — "
                      f"{esc(labels[case.get('restoration') or case['state_contract']])}</p>")
+    if case.get("consolidation"):
+        c = case["consolidation"]
+        parts.append(f"<section><h3>{esc(labels['consolidation'])}</h3><ul>" + "".join(
+            f"<li><strong>{esc(labels['check_step'])} {esc(', '.join(map(str, check['step_refs'])))}</strong> "
+            f"({esc(check['claim_id'])}): {esc(check['expected'])}</li>" for check in c["checks"])
+            + f"</ul><p class=\"muted\">{esc(labels['continue_after_failure'])}: "
+            f"{esc(labels['yes'] if c['continue_after_failure'] else labels['no'])} — {esc(c['failure_note'])}</p></section>")
     return "".join(parts)
 
 
@@ -915,10 +963,13 @@ def render_post_suite_template(case: dict[str, Any], labels: dict[str, str]) -> 
     Its content comes from its own finalized run; the canonical suite is not touched."""
     def listing(items: list[str]) -> str:
         return "<ul>" + "".join(f"<li>{esc(item)}</li>" for item in items) + "</ul>" if items else ""
-    data = "".join(f"<tr><th>{esc(row.get('name'))}</th><td>{esc(row.get('description'))}</td></tr>"
-                   for row in case.get("test_data", []))
-    steps = "".join(f"<li><strong>{esc(step.get('action'))}</strong><br>{esc(step.get('expected_result') or '')}</li>"
-                    for step in case.get("steps", []))
+    data = "".join(f"<tr><th>{esc(row.get('name'))}</th><td>{esc(row.get('description'))}"
+                   + "".join(f"<br>{esc(label)}: {esc(text)}" for label, text in fixture_details(row, labels.get("_language")))
+                   + "</td></tr>" for row in case.get("test_data", []))
+    steps = "".join(f"<li><strong>{esc(step.get('action'))}</strong><br>{esc(step.get('expected_result') or '')}"
+                    + "".join(f"<br><small>{esc(name)} \u2014 {esc(text)}</small>"
+                              for name, text in _step_data(step, case.get("test_data"), labels.get("_language")))
+                    + "</li>" for step in case.get("steps", []))
     unknowns = [f"{u.get('kind')}: {u.get('detail')}" for u in case.get("unknowns", [])]
     sections = [
         (labels["post_suite_rationale"], f"<p>{esc(case.get('rationale', ''))}</p>"),
@@ -943,19 +994,91 @@ def render_post_suite_template(case: dict[str, Any], labels: dict[str, str]) -> 
     )
 
 
-def render_execution_plan(organization: dict[str, Any], index: dict[str, Any]) -> str:
+REGISTER_TITLES = {"pt": ("Registro de perguntas e findings", "Perguntas bloqueantes", "Perguntas informativas"),
+                   "en": ("Register of questions and findings", "Blocking questions", "Informational questions")}
+
+
+def render_register(index: dict[str, Any], questions: list[dict[str, Any]]) -> str:
+    """PM-36 (opt-in REGISTER): one place to triage every Question and Finding of the suite, with its
+    full wording, the cases it affects and its evidence, instead of opening each case. Only fields
+    canonical state stores; the per-case views stay the same and this file adds nothing to them."""
+    labels = labels_for(index)
+    title, blocking_title, open_title = REGISTER_TITLES.get(labels["_language"], REGISTER_TITLES["en"])
+    none = labels["none"]
+
+    def refs(item: dict[str, Any]) -> list[str]:
+        evidence = "; ".join(f"{r['source']} ({r['reference']})" for r in item.get("source_refs", []) or [])
+        return [f"- {labels['impacted']}: {', '.join(item.get('related_test_cases', []) or []) or none}",
+                f"- {labels['evidence']}: {evidence or none}"]
+
+    lines = [f"# {title}", ""]
+    for heading, blocking in ((blocking_title, True), (open_title, False)):
+        group = [q for q in questions if bool(q.get("blocking")) == blocking]
+        lines += [f"## {heading} ({len(group)})", ""]
+        for question in sorted(group, key=lambda q: q["id"]):
+            lines += [f"### {question['id']}: {question['question']}", "",
+                      f"- {labels['reason']}: {question.get('reason') or none}", *refs(question), ""]
+    findings = sorted(index.get("findings", []), key=lambda f: f["id"])
+    lines += [f"## {labels['findings']} ({len(findings)})", ""]
+    for finding in findings:
+        lines += [f"### {finding['id']} · {finding['type']}", "", finding["statement"], "",
+                  f"- {labels['requirements']}: {', '.join(finding.get('requirement_refs', []) or []) or none}",
+                  *([f"- {labels['questions']}: {', '.join(finding['question_refs'])}"]
+                    if finding.get("question_refs") else []), *refs(finding), ""]
+    return "\n".join(lines)
+
+
+def render_execution_plan(organization: dict[str, Any], index: dict[str, Any],
+                          cases: list[dict[str, Any]] | None = None) -> str:
     """Markdown view of the organization: every group with its cases in execution order.
     Cases are referenced, never repeated in full."""
     labels = labels_for(index)
     titles = {entry["id"]: entry.get("title", "") for entry in index.get("test_cases", [])}
     post = {case["key"]: case for case in organization.get("post_suite_cases", [])}
     lines = [f"# {labels['execution_plan']}", ""]
+    plan = index.get("execution_plan")
+    position: dict[str, int] = {}
+    if plan:
+        phases, parallel, dependencies, ordered = {
+            "en": ("Execution phases", "Parallel execution", "State and data dependencies", "semantic phase order"),
+            "pt": ("Fases de execução", "Execução em paralelo", "Dependências de estado e dados", "ordem semântica das fases"),
+            "es": ("Fases de ejecución", "Ejecución en paralelo", "Dependencias de estado y datos", "orden semántico de las fases"),
+        }.get(str(index.get("output_locale", "en")).split("-")[0], (
+            "Execution phases", "Parallel execution", "State and data dependencies", "semantic phase order"))
+        by_id = {case["id"]: case for case in cases or []}
+        lines += [f"## {phases}", ""]
+        for phase in plan["phases"]:
+            lines += [f"### {phase['name']}", ""]
+            if phase["parallel"]:
+                lines += [f"_{parallel}_", ""]
+            for case_id in phase["cases"]:
+                position[case_id] = len(position)
+                case = by_id.get(case_id, {})
+                status = case.get("status", "")
+                restoration = case.get("restoration") or case.get("state_contract")
+                marker = " " + " · ".join(part for part in (status, labels.get(restoration, restoration)) if part)
+                lines.append(f"- [{case_id}](test-cases-md/{case_id}.md) — {titles.get(case_id, '')}{marker.rstrip()}")
+            lines.append("")
+        if plan["dependencies"]:
+            lines += [f"### {dependencies}", ""]
+            for dependency in plan["dependencies"]:
+                evidence = dependency["evidence"]
+                lines.append(f"- {dependency['before']} → {dependency['after']} — {dependency['reason']} "
+                             f"({evidence['source']}, {evidence['reference']})")
+            lines.append("")
     for group in organization["groups"]:
         lines += [f"## {group['label']}", ""]
         order = labels.get(f"order_{group['order_source'].lower()}", group["order_source"])
         reference = f" ({group['flow_reference']})" if group.get("flow_reference") else ""
+        members = group["members"]
+        if plan:
+            order = ordered
+            reference = ""
+            members = [{**member, "order": number} for number, member in enumerate(sorted(
+                members, key=lambda member: position.get(member["case"], len(position))
+                if member["origin"] == "CANONICAL" else len(position)), 1)]
         lines += [f"_{labels['plan_order']}: {order}{reference}_", ""]
-        for member in group["members"]:
+        for member in members:
             if member["origin"] == "CANONICAL":
                 lines.append(f"{member['order']}. [{member['case']}](test-cases-md/{member['case']}.md) — {titles.get(member['case'], '')}")
             else:
@@ -963,7 +1086,25 @@ def render_execution_plan(organization: dict[str, Any], index: dict[str, Any]) -
                 lines.append(f"{member['order']}. {member['case']} ({labels['plan_post_suite']} {member['chaos_run_id']})"
                              f" — {post.get(key, {}).get('title', '')}")
         lines.append("")
+    for matrix in index.get("variant_matrices", []):
+        lines.extend(_render_variant_matrix(matrix, labels))
     return "\n".join(lines)
+
+
+def _render_variant_matrix(matrix: dict[str, Any], labels: dict[str, str]) -> list[str]:
+    def cell(value: str) -> str:
+        return html.escape(" ".join(value.split()), quote=False).replace("|", "\\|")
+
+    headers = [*[cell(axis) for axis in matrix["axes"]], labels["test_cases"], labels["sources"]]
+    lines = [f"## {cell(matrix['name'])}", "", f"| {' | '.join(headers)} |",
+             f"| {' | '.join('---' for _ in headers)} |"]
+    for row in matrix["rows"]:
+        links = ", ".join(f"[{case}](test-cases-md/{case}.md)" for case in row["cases"])
+        evidence = row["evidence"]
+        values = [*[cell(value) for value in row["values"]], links,
+                  cell(f"{evidence['source']} ({evidence['reference']})")]
+        lines.append(f"| {' | '.join(values)} |")
+    return [*lines, ""]
 
 
 def _organization_views(organization: dict[str, Any], cases: list[dict[str, Any]], labels: dict[str, str],
@@ -1343,8 +1484,13 @@ def render_report(output_dir: Path, destination: Path | None = None, artifact_fo
         f'<dt>{esc(code)} &mdash; {esc(label)}</dt><dd>{esc(description)}</dd>'
         for code, (label, description) in EXPANSION_DIMENSION_INFO.get(language, EXPANSION_DIMENSION_INFO["en"]).items()
     )
+    scope_items = "".join("<li>" + esc(f"{i['dimension']} / {i['key']}: {i['description']} — {i['reason']}") + "</li>"
+                          for i in index.get("scope_exclusions", []))
+    scope_html = (
+        f'<div class="scope-banner" role="note"><p>{esc(labels["scope_banner"].format(n=len(index["scope_exclusions"])))}</p>'
+        f'<ul>{scope_items}</ul></div>' if "scope_exclusions" in index else "")
     expansion_html = (
-        expansion_help +
+        scope_html + expansion_help +
         (f'<div class="table-wrap"><table><thead><tr><th>{esc(labels["dimension"])}</th><th>{esc(labels["candidates"])}</th>'
         f'<th>{esc(labels["materialized"])}</th><th>{esc(labels["covered"])}</th><th>{esc(labels["question_required"])}</th>'
         f'<th>{esc(labels["not_applicable"])}</th></tr></thead><tbody>{expansion_rows}</tbody></table></div>'

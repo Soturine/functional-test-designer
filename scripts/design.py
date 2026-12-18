@@ -18,6 +18,7 @@ from common import (
     text,
     detect_language, locale_language, normalize, normalize_identifier, stable_digest,
 )
+import profiles
 from sources import identifier_mentioned, titles_match
 
 
@@ -233,12 +234,25 @@ def mechanical_templates(items: list[dict[str, Any]], fields: tuple[str, ...], l
             for keys in groups.values() if len(keys) >= TEMPLATE_GROUP_LIMIT]
 
 
+def repeated_identifiers(authority_index: list[dict[str, Any]]) -> dict[str, str]:
+    """Local identifiers defined in several authority sources, with the message naming the
+    source-qualified forms a citation must use (`FR-001` alone does not say which feature)."""
+    forms: dict[str, list[str]] = {}
+    for item in authority_index:
+        if item.get("local_identifier"):
+            forms.setdefault(normalize_identifier(item["local_identifier"]), []).append(item["identifier"])
+    return {key: (f"is defined in {len(values)} authority sources; cite the source-qualified identifier "
+                  f"({', '.join(values[:5])}{', ...' if len(values) > 5 else ''})")
+            for key, values in forms.items()}
+
+
 def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     """Validate the normative design stage and materialize its canonical design state."""
     errors = unknown_keys(payload, DESIGN_KEYS, "design")
     locale = context["locale"]
     domain_model = validate_domain_model(payload.get("domain_model"), errors)
     authority = {normalize_identifier(item["identifier"]): item for item in context["authority_index"]}
+    ambiguous = repeated_identifiers(context["authority_index"])
     visual_facts = context.get("authority_visual_facts") or []
     # An identifier printed only inside a figure or table of authority is still the authority's
     # own (verbatim, located); it may be named, never invented.
@@ -255,7 +269,9 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
         identifier = _text(item.get("source_identifier"))
         title = _text(item.get("source_title"))
         indexed = authority.get(normalize_identifier(identifier)) if identifier else None
-        if identifier and indexed is None and not identifier_mentioned(identifier, authority_texts):
+        if identifier and indexed is None and normalize_identifier(identifier) in ambiguous:
+            errors.append(f"{label} source_identifier {identifier} {ambiguous[normalize_identifier(identifier)]}")
+        elif identifier and indexed is None and not identifier_mentioned(identifier, authority_texts):
             errors.append(f"{label} source_identifier {identifier} does not appear in selected authority")
         if indexed:
             if title and not titles_match(title, indexed["title"]):
@@ -339,7 +355,9 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             identifiers.insert(0, requirement["source_identifier"])
         normalized_ids = list(dict.fromkeys(normalize_identifier(value) for value in identifiers))
         for value in normalized_ids:
-            if value not in authority and not identifier_mentioned(value, authority_texts):
+            if value not in authority and value in ambiguous:
+                errors.append(f"{label} cites identifier {value} that {ambiguous[value]}")
+            elif value not in authority and not identifier_mentioned(value, authority_texts):
                 errors.append(f"{label} cites identifier {value} that is absent from selected authority")
         claim = {
             "id": f"CLAIM-{number:03d}", "key": key, "requirement_ref": requirement["id"],
@@ -368,13 +386,19 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             errors.append(f"{label} exercises a claim whose destination is not TEST")
         validate_test_intent(item, label, locale, errors)
         indivisible = _text(item.get("indivisible_contract"))
-        if len(linked) > 1 and len(indivisible.split()) < 3:
+        # front T: under a consolidating profile the model may declare one case for several claims
+        consolidation = profiles.check_consolidation(item, claim_keys, context.get("profile"), label, errors)
+        for check in (consolidation or {}).get("checks", []):
+            check_locale(f"{label} check {check['claim']}", check["expected"], locale, errors)
+        if len(linked) > 1 and len(indivisible.split()) < 3 and consolidation is None:
             errors.append(
                 f"{label} exercises {len(linked)} claims; independent failure domains need "
                 "independent Test Cases unless an indivisible_contract is explained"
+                + (" or a consolidation is declared" if profiles.consolidates(context.get("profile")) else "")
             )
         signals = compound_signals(_text(item.get("expected")))
-        if signals and len(indivisible.split()) < 3 and not any(c.get("indivisible_contract") for c in linked):
+        if signals and len(indivisible.split()) < 3 and consolidation is None \
+                and not any(c.get("indivisible_contract") for c in linked):
             errors.append(f"{label} expected result looks compound ({', '.join(signals)})")
         for value in _keys(item.get("questions")):
             if value not in question_keys:
@@ -391,6 +415,7 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             "primary_type": str(item.get("primary_type", "FUNCTIONAL")),
             "priority": str(item.get("priority", "MEDIUM")),
             "indivisible_contract": indivisible or None, "event": _text(item.get("event")) or None,
+            **({"consolidation": consolidation} if consolidation else {}),
             "question_keys": _keys(item.get("questions")), "finding_keys": _keys(item.get("findings")),
             "stage": "design",
         }
@@ -403,8 +428,11 @@ def validate_design(payload: dict[str, Any], context: dict[str, Any]) -> dict[st
             errors.append(f"claim {claim['key']} has destination TEST but no acceptance test exercises it")
 
     explicit = validate_explicit_dispositions(payload.get("dispositions", []) or [], authority, question_keys, errors)
-    reviews = structure_review(context["authority_index"], claims, payload.get("structure_reviews", []) or [], errors)
-    ledger = identifier_ledger(context["authority_index"], claims, tests, explicit, errors)
+    # A design packet's preflight makes only its own obligations mandatory; the full index stays
+    # citable (a shared rule defined in another packet). The whole stage always uses everything.
+    obligations = context.get("obligations", context["authority_index"])
+    reviews = structure_review(obligations, claims, payload.get("structure_reviews", []) or [], errors)
+    ledger = identifier_ledger(obligations, claims, tests, explicit, errors)
     visual = validate_visual_facts(payload.get("visual_fact_dispositions", []) or [], visual_facts, by_key,
                                    question_keys, errors)
     errors.extend(mechanical_templates(payload.get("tests", []) or [], ("title", "state", "trigger", "expected"), "tests"))
@@ -481,9 +509,12 @@ def traceability(
     are decided during semantic design; the renderer never infers them.
     """
     identifiers = [i for claim in claims for i in claim["identifiers"]]
+    context_ambiguous = repeated_identifiers(list(authority.values()))
     for value in related or []:
         key = normalize_identifier(value)
-        if key not in authority and not identifier_mentioned(key, authority_texts):
+        if key not in authority and key in context_ambiguous:
+            errors.append(f"{label} relates identifier {value} that {context_ambiguous[key]}")
+        elif key not in authority and not identifier_mentioned(key, authority_texts):
             errors.append(f"{label} relates identifier {value} that is absent from selected authority")
         identifiers.append(key)
     identifiers = list(dict.fromkeys(identifiers))

@@ -1,0 +1,264 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t7-derive",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "change": "derive",
+  "tree_version": "2.9.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 370.8,
+    "duration_ms": 367617,
+    "duration_api_ms": 320420,
+    "num_turns": 27,
+    "total_cost_usd_reported": 2.1365632000000003,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 54,
+      "cache_creation_input_tokens": 107056,
+      "cache_read_input_tokens": 2401296,
+      "output_tokens": 39982
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 54,
+        "outputTokens": 39982,
+        "cacheReadInputTokens": 2401296,
+        "cacheCreationInputTokens": 107056,
+        "webSearchRequests": 0,
+        "costUSD": 2.1365632000000003,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 6115,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 107056,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "subagents": {
+      "spawned": 0,
+      "requested": {
+        "background": 0,
+        "foreground": 0,
+        "unset": 0
+      },
+      "started_in_background": 0,
+      "max_depth": 0,
+      "spawned_by_subagents": 0,
+      "completed": 0,
+      "failed": 0,
+      "killed": {
+        "parent": 0,
+        "user": 0,
+        "system": 0
+      },
+      "refused": {
+        "depth_limit": 0,
+        "concurrency_limit": 0,
+        "budget": 0
+      },
+      "by_type": {}
+    },
+    "final_text_tail": " an invitation twice.\n\n  Because these are open, the suite does not report \"0 gaps\" (unresolved questions = 8). Every other gap measure is zero.\n- **Existing tests:** two are already covered by TC-001 and TC-007. `test_token_hash_is_sha256` is marked technical-only because no requirement mentions token hashing.\n- **Instructions:** the guidance \"Do not read anything else.\" was followed through the source selection.\n- **Baseline comparison:** not applied. No follow-up chaos or Azure step was requested, so the run stopped after finalize.\n\nThe JSON and Markdown reports are in `ftd-output/output/`."
+  },
+  "run": {
+    "runs_started": 1,
+    "run_id": "ftd-20261218-152204",
+    "status": "VALIDATED",
+    "rejections": {},
+    "stage_seconds": {
+      "design": 88.372,
+      "expansion": 103.54,
+      "procedures": 110.495
+    },
+    "integrity_checks": 3,
+    "metrics": {
+      "test_cases": 17,
+      "by_basis": {
+        "ACCEPTANCE": 12,
+        "CHARACTERIZATION": 1,
+        "DERIVED": 2,
+        "E2E": 1,
+        "EXPLORATORY": 1
+      },
+      "by_status": {
+        "EXPLORATORY": 1,
+        "NEEDS_REVIEW": 10,
+        "READY": 6
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 8,
+        "blocked_normative_tests": 0
+      },
+      "questions": 8,
+      "findings": 2,
+      "procedures_generated": 17,
+      "average_steps": 2.29
+    },
+    "skill_commit": null,
+    "release": "2.9.0",
+    "derived_from": null
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge",
+  "derived": {
+    "profile": "risk-focused",
+    "host": {
+      "exit": 0,
+      "wall_seconds": 121.5,
+      "duration_ms": 113281,
+      "duration_api_ms": 89501,
+      "num_turns": 23,
+      "total_cost_usd_reported": 1.071225,
+      "is_error": false,
+      "usage": {
+        "input_tokens": 44,
+        "cache_creation_input_tokens": 71677,
+        "cache_read_input_tokens": 1506865,
+        "output_tokens": 9813
+      },
+      "model_usage": {
+        "claude-opus-5-5": {
+          "inputTokens": 44,
+          "outputTokens": 9813,
+          "cacheReadInputTokens": 1506865,
+          "cacheCreationInputTokens": 71677,
+          "webSearchRequests": 0,
+          "costUSD": 1.071225,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "thinkingTokens": 1201,
+          "cacheCreationEphemeral5mInputTokens": 0,
+          "cacheCreationEphemeral1hInputTokens": 71677,
+          "canonicalModel": "claude-opus-5-5",
+          "provider": "firstParty",
+          "costBasis": "list"
+        }
+      },
+      "subagents": {
+        "spawned": 0,
+        "requested": {
+          "background": 0,
+          "foreground": 0,
+          "unset": 0
+        },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": {
+          "parent": 0,
+          "user": 0,
+          "system": 0
+        },
+        "refused": {
+          "depth_limit": 0,
+          "concurrency_limit": 0,
+          "budget": 0
+        },
+        "by_type": {}
+      },
+      "final_text_tail": "n.\n\n**Result:**\n- **Test Cases:** 16 (the earlier run had 17). The three after the dropped case moved up one number, so old TC-015 to TC-017 are now TC-014 to TC-016, with their procedures unchanged.\n- **Readiness:** 5 READY, 10 NEEDS_REVIEW, 1 EXPLORATORY.\n- **Gaps:** none in requirement, use-case or test-asset coverage, and no Test Case is blocked. 7 questions are still open; none of them blocks a test.\n- No baseline comparison was loaded and no follow-up actions were requested. Outputs are JSON and Markdown in `./ftd-output/output/`, with no leftover TC-017 files.\n\nRun id: **trial-derived**"
+    },
+    "run": {
+      "runs_started": 1,
+      "run_id": "trial-derived",
+      "status": "VALIDATED",
+      "rejections": {},
+      "stage_seconds": {
+        "design": 0.213,
+        "expansion": 31.129,
+        "procedures": 24.585
+      },
+      "integrity_checks": 3,
+      "metrics": {
+        "test_cases": 16,
+        "by_basis": {
+          "ACCEPTANCE": 12,
+          "DERIVED": 2,
+          "E2E": 1,
+          "EXPLORATORY": 1
+        },
+        "by_status": {
+          "EXPLORATORY": 1,
+          "NEEDS_REVIEW": 10,
+          "READY": 5
+        },
+        "identifier_coverage_by_kind": {
+          "FUNCTIONAL_REQUIREMENT": {
+            "total": 2,
+            "covered": 2
+          },
+          "BUSINESS_RULE": {
+            "total": 2,
+            "covered": 2
+          },
+          "USE_CASE": {
+            "total": 1,
+            "covered": 1
+          }
+        },
+        "identifier_dispositions": {
+          "COVERED_BY_ATOMIC_TC": 1,
+          "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+        },
+        "gap_metrics": {
+          "unmapped_extracted_claims": 0,
+          "unaccounted_normative_units": 0,
+          "uncovered_use_case_flows": 0,
+          "unresolved_business_test_assets": 0,
+          "unresolved_questions": 7,
+          "blocked_normative_tests": 0
+        },
+        "questions": 7,
+        "findings": 2,
+        "procedures_generated": 16,
+        "average_steps": 2.31
+      },
+      "skill_commit": null,
+      "release": "2.9.0",
+      "derived_from": {
+        "run_id": "ftd-20261218-152204",
+        "canonical_digest": "b7308fd97b6e1c7b5ed3cb15b076e23daddd775efc3dbbbd8a5c92611f3f7073",
+        "profile": {
+          "granularity": "LEGACY",
+          "modality": "UNSPECIFIED",
+          "design_scope": "FULL"
+        },
+        "changed_axes": [
+          "design_scope"
+        ],
+        "first_affected_stage": "expansion",
+        "reused_stages": [
+          "design"
+        ]
+      }
+    }
+  },
+  "change_applied": null
+}

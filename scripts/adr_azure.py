@@ -23,7 +23,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, read_json, stable_digest, write_json
+from common import (artifact_root_of, file_digest, normalize_identifier, read_json, stable_digest,
+                    variant_rows_by_case, write_json)
 import azure_export
 import pipeline
 from integrations import azure_devops as ado
@@ -59,6 +60,17 @@ def effective_canonical(run_dir: Path, document: dict[str, Any]) -> dict[str, An
                  coverage_points=document["coverage_points"], scenarios=document["scenarios"])
     active = [c for c in document["cases"] if document["case_states"][c["id"]]["state"] == "ACTIVE"]
     return {**canonical, "index": index, "cases": active, "questions": {"questions": document["questions"]}}
+
+
+def attach_variant_rows(run_dir: Path, records: list[dict[str, Any]]) -> None:
+    """T04: the declared matrix rows of the canonical run reach every ADR record of a case they
+    name, as the canonical export and the FTE handoff show them. Without this a round would drop
+    the matrix section from a case's Azure description. Rows are never re-declared or expanded."""
+    canonical = pipeline.read_canonical(Path(run_dir) / "canonical-suite.json")
+    rows = variant_rows_by_case(canonical["index"].get("variant_matrices"))
+    for record in records:
+        if rows.get(record["local_id"]):
+            record["variant_rows"] = rows[record["local_id"]]
 
 
 def effective_suites(run_dir: Path, document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -98,6 +110,7 @@ def build_delta_package(run_dir: Path, document: dict[str, Any], analysis: dict[
                             for d in analysis["decisions"] if d["id"] in entry["decisions"] for p in d["provenance"]],
         }
         records.append(record)
+    attach_variant_rows(run_dir, records)
     keys = {r["export_key"] for r in records}
     suites = [{**s, "test_case_refs": [k for k in s["test_case_refs"] if k in keys]} for s in effective_suites(run_dir, document)]
     suites = [s for s in suites if s["test_case_refs"]]
@@ -155,6 +168,7 @@ def build_effective_package(run_dir: Path, document: dict[str, Any]) -> dict[str
                                 for d in last["decisions"] if d in decisions for p in decisions[d].get("provenance", [])],
             }
         records.append(record)
+    attach_variant_rows(run_dir, records)
     retired = [{"export_key": state["export_key"], "local_id": cid, "state": state["state"],
                 "remote_action": "NONE_KEEP_HISTORY"} for cid, state in states.items() if state["state"] != "ACTIVE"]
     return {
@@ -220,7 +234,7 @@ def adr_fields(record: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any
     if record["adr"].get("maintenance"):
         payload = {**payload, "maintenance": record["adr"]["maintenance"]}
     fields = ado.work_item_fields(payload, record["export_key"])
-    block = json.dumps(adr_metadata(record), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    block = ado.metadata_text(adr_metadata(record), payload)
     fields["System.Description"] += f"<h3>FTD ADR metadata</h3><pre>{ADR_METADATA_VERSION} {html.escape(block)}</pre>"
     return fields
 
@@ -250,8 +264,48 @@ def _package(run_dir: Path, adr_id: str) -> tuple[Path, dict[str, Any], dict[str
     return path, package, document
 
 
+def attach_requirement_links(run_dir: Path, package: dict[str, Any]) -> dict[str, Any]:
+    """Opt-in `--link-requirements` for an ADR selection (PM-06). Each selected case's own,
+    effective `requirement_refs` are mapped through the requirement Work Items the user mapped in
+    `/ftd-azure --requirement-mapping`; that mapping is accepted only from the package built from
+    this run's current canonical suite. An identifier nobody mapped stays unlinked and is reported:
+    a requirement Work Item is never guessed. The result travels inside the package, so the plan
+    digest binds it and apply recomputes it."""
+    import azure_publish
+    path = azure_publish._package_path(run_dir)
+    if not path.is_file():
+        raise ado.PublicationError("REQUIREMENT_MAPPING_MISSING", "--link-requirements needs the requirement "
+                                  "Work Items mapped by /ftd-azure (--requirement-mapping); run it first")
+    canonical = read_json(path)
+    if canonical.get("source_run", {}).get("run_id") != package["source_run"]["run_id"] or \
+            canonical["source_run"].get("canonical_digest") != package["source_run"]["canonical_digest"]:
+        raise ado.PublicationError("REQUIREMENT_MAPPING_STALE", "the /ftd-azure package holding the requirement "
+                                  "mapping was not built from this run's canonical suite; run /ftd-azure again")
+    mapped = {normalize_identifier(r["identifier"]): str(r["external_id"])
+              for r in canonical.get("requirements", []) if r.get("identifier") and r.get("external_id")}
+    if not mapped:
+        raise ado.PublicationError("REQUIREMENT_MAPPING_MISSING", "no requirement Work Item is mapped in the "
+                                  "/ftd-azure package; pass --requirement-mapping to /ftd-azure first")
+    linked: dict[str, list[str]] = {}
+    unmapped: set[str] = set()
+    for record in package["test_cases"]:
+        for ref in record.get("requirement_refs", []):
+            identifier = normalize_identifier(ref)
+            if identifier in mapped:
+                linked.setdefault(identifier, []).append(record["export_key"])
+            elif identifier:
+                unmapped.add(str(ref))
+    package["requirements"] = [{"identifier": identifier, "external_id": mapped[identifier],
+                                "test_case_refs": sorted(set(keys))} for identifier, keys in sorted(linked.items())]
+    package["diagnostics"]["unmapped_requirement_refs"] = sorted(unmapped)
+    package.setdefault("options", {})["link_requirements"] = True
+    return package
+
+
 def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool = False,
-              question_details: bool = False) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
+              question_details: bool = False, link_requirements: bool = False,
+              procedure_notes: bool = False, localized_context: bool = False
+              ) -> tuple[Path, dict[str, Any], dict[str, Any], str]:
     """The verified package of a selection and its digest: the finalized delta file, or the
     effective package rebuilt from the verified effective state (never read from a file)."""
     path, package, document = _package(run_dir, adr_id)
@@ -267,6 +321,12 @@ def _selected(run_dir: Path, adr_id: str, selection: str, *, case_context: bool 
                           if not dispositions.get(q["id"])
                           or dispositions[q["id"]][-1]["disposition"] != "RESOLVED_BY_ADR"]
         azure_export.attach_question_details(package, open_questions, include_case_links=True)
+    if procedure_notes:
+        azure_export.attach_procedure_notes(package, document["cases"])
+    if localized_context:
+        azure_export.attach_context_locale(package, document.get("output_locale", "en"))
+    if link_requirements:
+        attach_requirement_links(run_dir, package)
     digest = stable_digest(package) if selection == "effective" or package.get("options") else file_digest(path)
     return path, package, document, digest
 
@@ -288,13 +348,20 @@ def _check_published_lineage(package: dict[str, Any], mapping: dict[str, Any], p
 
 def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any, *,
                 review_decisions: dict[str, str] | None = None, selection: str = "delta",
-                layout: str = "grouped", case_context: bool = False, question_details: bool = False) -> dict[str, Any]:
+                layout: str = "grouped", case_context: bool = False, question_details: bool = False,
+                link_requirements: bool = False, rename_suites: bool = False,
+                rebase_unmanaged: bool = False, setup_step: bool = False, title_reason: bool = False,
+                wrapped_metadata: bool = False,
+                procedure_notes: bool = False, localized_context: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
-    Zero remote writes."""
+    Zero remote writes. The v2.7.0 opt-ins of the canonical publisher (`link_requirements`,
+    `rename_suites`, `rebase_unmanaged`) apply to an ADR selection too (PM-06): none is ignored."""
     import azure_publish
     run_dir = Path(run_dir).resolve()
     path, package, document, digest = _selected(run_dir, adr_id, selection, case_context=case_context,
-                                                question_details=question_details)
+                                                question_details=question_details,
+                                                link_requirements=link_requirements, procedure_notes=procedure_notes,
+                                                localized_context=localized_context)
     review_decisions = review_decisions or {}
     mapping = azure_export.migrate_integration_state(ado.load_integration_state(run_dir))
     by_key = {r["export_key"]: r for r in package["test_cases"]}
@@ -302,14 +369,18 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
               "package_path": str(path) if selection == "delta" else None,
               "package_digest": digest, "canonical_digest": package["source_run"]["canonical_digest"],
               "effective_digest": document["effective_digest"]}
-    if case_context or question_details:
+    if package.get("options"):
         source["options"] = package["options"]
 
     def emit(case: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
         record = by_key[case["export_key"]]
         return adr_fields(record, payload) if "adr" in record else None
     plan = ado.build_publication_plan(package, mapping, remote, target, source, emit=emit, layout=layout,
-                                      uncertain_keys=azure_publish.uncertain_creates(run_dir))
+                                      uncertain_keys=azure_publish.uncertain_creates(run_dir),
+                                      link_requirements=link_requirements, rename_suites=rename_suites,
+                                      rebase_unmanaged=rebase_unmanaged, setup_step=setup_step,
+                                      title_reason=title_reason, wrapped_metadata=wrapped_metadata,
+                                      output_locale=document.get("output_locale", "en"))
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]
     _check_published_lineage(package, mapping, project_id)
@@ -345,6 +416,11 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                                "create a successor Test Case in a new ADR round and keep this one as historical"])
     publishable = {op["export_key"] for op in plan["operations"]["test_cases"] if op["action"] in {"CREATE", "UPDATE", "UNCHANGED"}}
     plan["operations"]["placements"] = [p for p in plan["operations"]["placements"] if p["export_key"] in publishable]
+    # a case held for review or in conflict is not written, so neither is its link
+    plan["operations"]["links"] = [link for link in plan["operations"]["links"] if link["export_key"] in publishable]
+    plan["reconciliation"]["links"] = len(plan["operations"]["links"])
+    if link_requirements:
+        plan["reconciliation"]["unmapped_requirement_refs"] = package["diagnostics"]["unmapped_requirement_refs"]
     plan["operations"]["supersede_proposals"] = package["supersede_proposals"]
     actions = [op["action"] for op in plan["operations"]["test_cases"]]
     plan["summary"].update(
@@ -357,7 +433,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
         execution_evidence_writes=0, execution_evidence_deletes=0)
     plan["operation"] = "ADR_PUBLICATION_PLAN"
     destination = path.parent / "publication-plan.json"
-    write_json(destination, plan)
+    write_json(destination, ado.seal_plan(plan))
     return {"plan": str(destination), "summary": plan["summary"], "preview": preview(plan),
             "approval_phrase": ado.approval_phrase(plan), "remote_writes": 0}
 
@@ -374,7 +450,42 @@ def preview(plan: dict[str, Any]) -> str:
         *([f"RETIRED (kept remotely)   {s['retired_not_published']}"] if s.get("retired_not_published") else []), "",
         f"Execution evidence writes {s['execution_evidence_writes']}",
         f"Execution evidence deletes {s['execution_evidence_deletes']}"]
+    # the same opt-in writes the canonical preview shows (links, renames, rebases, adoption...)
+    lines += ado.reconciliation_lines(plan)
+    unmapped = (plan.get("reconciliation") or {}).get("unmapped_requirement_refs")
+    if unmapped:
+        lines.append(f"Requirements not mapped (no link): {', '.join(unmapped)}")
     return "\n".join(lines)
+
+
+def _annotator(package: dict[str, Any], plan: dict[str, Any]) -> Any:
+    """Mark the mapping entries this ADR plan wrote with their lineage (one owner, used by apply
+    and by journal recovery, PM-39)."""
+    source = plan["source"]
+    definitions = {r["export_key"]: r["adr"] for r in package["test_cases"] if "adr" in r}
+    written = {op["export_key"]: op["content_hash"] for op in plan["operations"]["test_cases"]
+               if op["action"] in {"CREATE", "UPDATE"}}
+
+    def annotate(state: dict[str, Any]) -> None:
+        for key, entry in state["test_cases"].items():
+            if key in definitions and key in written and entry.get("content_hash") == written[key]:
+                definition = definitions[key]
+                entry.update(adr_run_id=definition["adr_run_id"], effective_digest=source["effective_digest"],
+                             effective_definition_digest=definition["effective_definition_digest"])
+    return annotate
+
+
+def lineage_annotator(plan_path: Path) -> Any:
+    """The ADR lineage annotator of a plan whose package is still the one it was prepared from."""
+    import azure_publish
+    plan = read_json(Path(plan_path))
+    source = plan["source"]
+    run_dir = azure_publish.run_of_plan(plan_path, source["run_id"])
+    _, package, _, digest = _selected(run_dir, source["adr_run_id"], source.get("selection", "delta"),
+                                      **source.get("options", {}))
+    if digest != source["package_digest"]:
+        raise ado.PublicationError("PACKAGE_CHANGED", "the ADR delta changed since prepare; recovery cannot prove lineage")
+    return _annotator(package, plan)
 
 
 def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, approved: bool = False) -> dict[str, Any]:
@@ -401,20 +512,17 @@ def apply_adr(plan_path: Path, remote: Any, *, confirmation: str | None = None, 
            for op in operations):
         raise ado.PublicationError("REPREPARE_REQUIRED", "this ADR plan has a CREATE that was already attempted; "
                                   "prepare again to reconcile it by export key")
-    definitions = {r["export_key"]: r["adr"] for r in package["test_cases"] if "adr" in r}
-    written = {op["export_key"]: op["content_hash"] for op in operations if op["action"] in {"CREATE", "UPDATE"}}
+    annotate = _annotator(package, plan)
 
-    def checkpoint(state: dict[str, Any]) -> None:
-        for key, entry in state["test_cases"].items():
-            if key in definitions and key in written and entry.get("content_hash") == written[key]:
-                definition = definitions[key]
-                entry.update(adr_run_id=definition["adr_run_id"], effective_digest=source["effective_digest"],
-                             effective_definition_digest=definition["effective_definition_digest"])
+    def save(state: dict[str, Any]) -> None:
+        annotate(state)
         ado.persist_integration_state(run_dir, state)
+    checkpoint = azure_publish.persisting(run_dir, save)
 
     result = ado.apply_publication_plan(
         plan, remote, mapping, confirmation=confirmation, approved=approved,
-        journal=azure_publish.journal_for(run_dir, file_digest(plan_path)), checkpoint=checkpoint)
+        journal=azure_publish.journal_for(run_dir, file_digest(plan_path)), checkpoint=checkpoint,
+        snapshot=azure_publish.snapshot_for(Path(plan_path)))
     if result["status"] == "APPLIED":
         ado.persist_integration_state(run_dir, result.pop("mapping"))
     record = {k: v for k, v in result.items() if k != "mapping"}

@@ -1,0 +1,101 @@
+{
+  "schema": "ftd-host-trial/1",
+  "name": "t3-baseline280-seq",
+  "pack": "saas-accounts",
+  "variant": "sequential",
+  "tree_version": "2.8.0",
+  "requested_model": "host default",
+  "host": {
+    "exit": 0,
+    "wall_seconds": 469.0,
+    "duration_ms": 466034,
+    "duration_api_ms": 436705,
+    "num_turns": 29,
+    "total_cost_usd_reported": 2.7274274000000003,
+    "is_error": false,
+    "usage": {
+      "input_tokens": 58,
+      "cache_creation_input_tokens": 134703,
+      "cache_read_input_tokens": 2781557,
+      "output_tokens": 54663
+    },
+    "model_usage": {
+      "claude-opus-5-5": {
+        "inputTokens": 58,
+        "outputTokens": 54663,
+        "cacheReadInputTokens": 2781557,
+        "cacheCreationInputTokens": 134703,
+        "webSearchRequests": 0,
+        "costUSD": 2.7274274000000003,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 12894,
+        "cacheCreationEphemeral5mInputTokens": 0,
+        "cacheCreationEphemeral1hInputTokens": 134703,
+        "canonicalModel": "claude-opus-5-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    },
+    "final_text_tail": "used;\n- where members are removed;\n- whether an invitation is still valid at exactly 7 days;\n- email validation;\n- duplicate invitations;\n- whether the person accepting must use the invited email;\n- cancelling an invitation;\n- whether an accepted invitation can be reused;\n- what happens when the invitation email isn't delivered;\n- whether the Owner permission is limited to the Owner's own account.\n\nOutputs are in `ftd-output/output/`: `test-cases.json`, `questions.json`, `organization.json`, `execution-plan.md`, and one JSON and one Markdown file per test case.\n\n**Run id: ftd-invitations-001**"
+  },
+  "run": {
+    "runs_started": 1,
+    "status": "VALIDATED",
+    "rejections": {},
+    "stage_seconds": {
+      "design": 84.936,
+      "expansion": 137.312,
+      "procedures": 187.931
+    },
+    "integrity_checks": 3,
+    "metrics": {
+      "test_cases": 22,
+      "by_basis": {
+        "ACCEPTANCE": 12,
+        "CHARACTERIZATION": 1,
+        "DERIVED": 5,
+        "E2E": 1,
+        "EXPLORATORY": 3
+      },
+      "by_status": {
+        "EXPLORATORY": 3,
+        "NEEDS_REVIEW": 14,
+        "READY": 5
+      },
+      "identifier_coverage_by_kind": {
+        "FUNCTIONAL_REQUIREMENT": {
+          "total": 2,
+          "covered": 2
+        },
+        "BUSINESS_RULE": {
+          "total": 2,
+          "covered": 2
+        },
+        "USE_CASE": {
+          "total": 1,
+          "covered": 1
+        }
+      },
+      "identifier_dispositions": {
+        "COVERED_BY_ATOMIC_TC": 1,
+        "COVERED_BY_MULTIPLE_ATOMIC_TCS": 4
+      },
+      "gap_metrics": {
+        "unmapped_extracted_claims": 0,
+        "unaccounted_normative_units": 0,
+        "uncovered_use_case_flows": 0,
+        "unresolved_business_test_assets": 0,
+        "unresolved_questions": 12,
+        "blocked_normative_tests": 0
+      },
+      "questions": 12,
+      "findings": 3,
+      "procedures_generated": 22,
+      "average_steps": 2.5
+    },
+    "skill_commit": null,
+    "release": "2.8.0"
+  },
+  "notes": "usage, cost and duration are what the host reported for this one session; cost is the host's API-price estimate, not a subscription charge"
+}
