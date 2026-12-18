@@ -710,19 +710,22 @@ def submit_procedures(run_dir: Path, adr_id: str, payload: dict[str, Any], *, ch
     result = adr_cases.build_cases(payload, analysis, base, {"adr_texts": texts, "parent_texts": _parent_texts(run_dir),
                                                              "previous": previous_definitions(run_dir, base)})
     errors = result.pop("errors")
+    patches = result.pop("patch_report", {})  # PM-21: what each typed patch adds, removes and changes
     if errors:
         raise StageError("adr-procedures", errors)
     if check:
         entries = read_json(round_dir / "inventory.json")["sources"]
         _checked_effective(run_dir, adr_id, lineage, base, analysis, result, entries)
         return {"adr_run_id": adr_id, "stage": "procedures", "valid": True, "recorded": False,
-                "warnings": dropped_claims(result)}
+                "warnings": dropped_claims(result), **({"patch_report": patches} if patches else {})}
     write_json(round_dir / "procedures.payload.json", payload)
+    if patches:
+        write_json(round_dir / "procedures.patch-report.json", patches)
     write_json(round_dir / "procedures.result.json", result)
     _set_status(round_dir, lineage, "PROCEDURES_READY", procedures_at=now())
     return {"adr_run_id": adr_id, "status": "PROCEDURES_READY", "cases": sorted(result["cases"]),
             "statuses": {cid: case["status"] for cid, case in result["cases"].items()}, "next": "finalize",
-            "warnings": dropped_claims(result)}
+            "warnings": dropped_claims(result), **({"patch_report": patches} if patches else {})}
 
 
 def dropped_claims(built: dict[str, Any]) -> list[str]:

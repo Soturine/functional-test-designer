@@ -1202,3 +1202,38 @@ Python 3.11: `test_fixtures` 9 OK; 129 OK across render, ADR and profiles; 328 O
 T07 with an unfamiliar reviewer, and T13, stay NOT_RUN (BLOCKED: they need a person).
 
 **Next concrete step:** record the result of the `5b8e5ab` full matrix (running), then continue S.17's list: PM-21, PM-15/16, PM-37, PM-38, then T09 (profile-change recomputation) and T04 (Azure/FTE matrix projection).
+
+### S.19 Full matrix on `5b8e5ab`; PM-21 typed ADR patches
+
+**Full matrix.** Run on `5b8e5ab` (the S.17 checkpoint, including every S.12–S.16 commit), from a pristine `git archive` of that commit:
+
+| Python | Unit tests | Time | Packs |
+| --- | --- | --- | --- |
+| 3.12.10 | 954 OK | 885 s | 6/6 PASS |
+| 3.11.18 | 954 OK | 791 s | 6/6 PASS |
+
+`5b8e5ab` is the new last fully qualified commit and replaces `28a77c3` in that role. `fe7d6eb` (S.18) and this checkpoint have targeted runs only.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-21: typed patch with preview, removal intent and preservation invariants | IMPLEMENTED (local) | `adr_cases`:<br>• `patch` replaces fields, `append` adds items, `remove` drops them on purpose.<br>• Guarded arrays (preconditions, test_data, postconditions, cleanup, notes, unknowns, evidence_refs, execution_variants) refuse an earlier item that disappears without a `remove`, and name it.<br>• Each array item has an identity: a name, `kind: detail`, `kind: description`, `source:start-end`, or its words.<br>• `submit-procedures --check` returns `patch_report` per case: replaced fields, added, removed and changed items, stale mappings dropped, oracle step move, step counts and `composed_by` E2E cases. The recorded round keeps it in `procedures.patch-report.json`.<br>• A complete procedure keeps full replacement. |
+
+**PM-21 tests.** `test_adr_patch` (5 tests):
+- a silent drop is refused and nothing is recorded;
+- `append` adds without replacing;
+- a `remove` naming an absent item is refused;
+- `append` and `remove` reach only the guarded arrays;
+- the preview equals the recorded report.
+
+**Contract change.** The existing variant-evidence test patched a whole round-2 procedure and silently dropped round 1's precondition, unknown and evidence: the exact loss PM-21 describes. It now states those removals.
+
+**Targeted run, Python 3.11.** 154 OK across `test_adr_patch`, `test_adr`, `test_adr_hardening`, `test_adr_maintenance`, `test_azure_effective`, `test_docs`, `test_workflow` and `test_instructions`.
+
+**Documented in** `references/workflow.md`, the CHANGELOG and the migration guide.
+
+**Next concrete step** (S.17's list):
+- PM-15/16 (supersession and audited question re-association);
+- PM-37 (wrapped metadata rendering);
+- PM-38 (variant-specific conditional oracles);
+- then T09 (profile-change recomputation) and T04 (Azure/FTE matrix projection);
+- a full matrix again at the next significant milestone.

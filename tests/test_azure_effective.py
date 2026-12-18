@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import adr  # noqa: E402
 import adr_azure  # noqa: E402
+import adr_cases  # noqa: E402
 import adr_support as fx  # noqa: E402
 import azure_export as az  # noqa: E402
 import azure_publish as pub  # noqa: E402
@@ -62,7 +63,17 @@ class VariantEvidencePublicationTests(unittest.TestCase):
         (fixture.corpus / fx.ROUND2_FILE).write_text(fx.ROUND2_TEXT, encoding="utf-8")
         updated = fx.round2_procedures()
         fields = updated["procedures"][0]
-        updated["procedures"][0] = {"test": fields["test"], "patch": {
+        # PM-21: the patch replaces round 1's preconditions, unknowns and evidence; it says so on purpose
+        prior = procedures["procedures"][1]
+        remove = {}
+        for field in adr_cases.GUARDED:
+            if field in fields:
+                kept = {adr_cases.item_identity(field, v) for v in fields[field]}
+                dropped = [v for v in prior.get(field, []) if adr_cases.item_identity(field, v) not in kept]
+                if dropped:
+                    remove[field] = dropped
+        self.assertEqual({"preconditions", "unknowns", "evidence_refs"}, set(remove))
+        updated["procedures"][0] = {"test": fields["test"], "remove": remove, "patch": {
             **{key: value for key, value in fields.items() if key != "test"}, "oracle_step": 2,
         }}
         second = fixture.round(fx.round2_analysis(), updated)["adr_run_id"]
