@@ -32,7 +32,10 @@ class PolicyContractTests(unittest.TestCase):
 
     def test_an_execution_report_names_a_real_model(self) -> None:
         self.assertEqual({"model": "haiku", "agents": 3}, policy.check_execution({"model": "haiku", "agents": 3}))
-        for bad in ({"model": "inherit"}, {"model": ""}, {"model": "opus", "agents": 0}, {"model": "opus", "agents": True}):
+        self.assertEqual({"model": "opus", "usage": {"input_tokens": 1200, "output_tokens": 0, "source": "HOST_REPORTED"}},
+                         policy.check_execution({"model": "opus", "input_tokens": 1200, "output_tokens": 0}))
+        for bad in ({"model": "inherit"}, {"model": ""}, {"model": "opus", "agents": 0}, {"model": "opus", "agents": True},
+                    {"model": "opus", "input_tokens": -1}, {"model": "opus", "output_tokens": "many"}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 policy.check_execution(bad)
 

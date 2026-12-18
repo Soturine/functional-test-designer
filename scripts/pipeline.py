@@ -1918,6 +1918,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="stage payload; repeat to merge batch files (e.g. one per Scenario Family)")
     submit.add_argument("--executed-by", metavar="MODEL", help="the model that actually ran this stage (recorded)")
     submit.add_argument("--agents", type=int, help="with --executed-by: how many agents ran it")
+    submit.add_argument("--input-tokens", type=int, help="with --executed-by: input tokens the host reported (never estimate)")
+    submit.add_argument("--output-tokens", type=int, help="with --executed-by: output tokens the host reported")
     final = commands.add_parser("finalize", help="validate, persist canonical state and publish")
     final.add_argument("--run", required=True, type=Path)
     final.add_argument("--formats", help="defaults to the formats requested at start")
@@ -1947,11 +1949,13 @@ def main(argv: list[str] | None = None) -> int:
                 stage_models=execution_policy.parse_pairs(args.stage_model),
             )
         elif args.command == "submit":
-            if args.agents is not None and not args.executed_by:
-                parser.error("--agents needs --executed-by")
+            if (args.agents, args.input_tokens, args.output_tokens) != (None, None, None) and not args.executed_by:
+                parser.error("--agents and token counts need --executed-by")
             result = submit_stage(args.run, args.stage, merge_payloads([read_json(path) for path in args.file]),
                                   check=args.check,
-                                  execution={"model": args.executed_by, "agents": args.agents} if args.executed_by else None)
+                                  execution={"model": args.executed_by, "agents": args.agents,
+                                             "input_tokens": args.input_tokens, "output_tokens": args.output_tokens}
+                                  if args.executed_by else None)
         elif args.command == "finalize":
             result = finalize_run(args.run, args.formats, read_json(args.baseline) if args.baseline else None)
             result.pop("metrics", None)

@@ -58,8 +58,13 @@ def guidance(policy: dict[str, str] | None, stage: str) -> dict[str, str] | None
     return {"requested_model": model, "rule": RULE} if model else None
 
 
+USAGE_FIELDS = ("input_tokens", "output_tokens")
+
+
 def check_execution(execution: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The host's report of what ran a stage: {"model", "agents"?}. Raises ValueError."""
+    """The host's report of what ran a stage: {"model", "agents"?, "input_tokens"?, "output_tokens"?}.
+    Token counts are what the host observed and reports (section Q: instrument first); FTD never
+    estimates them, and records them as host-reported. Raises ValueError."""
     if execution is None:
         return None
     model = execution.get("model")
@@ -68,4 +73,13 @@ def check_execution(execution: dict[str, Any] | None) -> dict[str, Any] | None:
     agents = execution.get("agents")
     if agents is not None and (not isinstance(agents, int) or isinstance(agents, bool) or agents < 1):
         raise ValueError("--agents must be a positive integer")
-    return {"model": model, **({"agents": agents} if agents is not None else {})}
+    usage = {}
+    for field in USAGE_FIELDS:
+        value = execution.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"--{field.replace('_', '-')} must be a non-negative integer the host reported")
+        usage[field] = value
+    return {"model": model, **({"agents": agents} if agents is not None else {}),
+            **({"usage": {**usage, "source": "HOST_REPORTED"}} if usage else {})}
