@@ -40,6 +40,18 @@ py -3.11 -m venv .venv-ftd
 
 O `scripts/doctor.py` é somente leitura. Ele mostra o interpretador que realmente roda, a versão, se os pacotes estão isolados, um alias da Store, pacotes ausentes, particularidades do caminho e se os wrappers `/ftd-*` do projeto estão ausentes ou desatualizados. Ele nunca instala nem copia nada.
 
+Duas formas opcionais e menores de instalar a mesma skill (o repositório completo acima continua suportado):
+
+- **Arquivo só com o runtime:** a skill, os scripts, os contratos, os wrappers e os seis pacotes de domínio de exemplo, sem screenshots, histórico, exemplos ou testes unitários (cerca de 0,5 MB compactado, em vez de cerca de 3 MB). Descompacte onde você clonaria o repositório; os passos acima são os mesmos.
+- **Plugin `ftd` do Claude Code:** a mesma skill, byte a byte, empacotada como plugin. Os comandos ganham namespace: `/ftd:gen`, `/ftd:check`, `/ftd:adr` e assim por diante, em vez de `/ftd-gen`. Instale a partir da pasta do marketplace local gerado:
+
+~~~bash
+claude plugin marketplace add ./ftd-local
+claude plugin install ftd@ftd-local
+~~~
+
+Como gerar os dois está em Avançado.
+
 ## Início rápido
 
 1. Copie [`docs/instructions.md`](docs/instructions.md) para o seu projeto e edite as fontes.
@@ -271,6 +283,7 @@ python scripts/pipeline.py finalize --run <run>
 python scripts/pipeline.py verify --run <run>
 ```
 
+- Gerar as distribuições opcionais (só arquivos locais; reproduzíveis, com manifesto SHA-256): `python scripts/build_dist.py runtime --output <pasta>` gera `functional-test-designer-runtime-<versão>.zip`; `python scripts/build_dist.py plugin --output <pasta>` gera a pasta do marketplace `ftd-local` com o plugin `ftd` e a mesma árvore em zip.
 - Painel de configuração offline opcional (um arquivo HTML, sem rede) para escolher um perfil e copiar o comando: `python scripts/panel.py --output ftd-output/ftd-panel.html`.
 - Rodadas de ADR: `python scripts/adr.py reopen --adr-id <adr-id> --to <fase> --reason "<motivo>"`, `python scripts/adr.py abandon --adr-id <adr-id> --reason "<motivo>"` e `python scripts/adr_compare.py --local <adr-id> --remote <adr-id>` (comparação só leitura de duas rodadas paralelas).
 - Handoff para o executor: além de identidade e linhagem, leva as linhas declaradas das matrizes de variantes e o plano de execução (fases recomendadas, predecessores obrigatórios), veja [`references/execution-handoff.md`](references/execution-handoff.md).

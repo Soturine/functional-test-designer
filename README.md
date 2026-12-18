@@ -40,6 +40,18 @@ py -3.11 -m venv .venv-ftd
 
 `scripts/doctor.py` is read-only. It reports the interpreter that actually runs, its version, whether packages are isolated, a Store alias, missing packages, path quirks, and whether the project's `/ftd-*` wrappers are missing or outdated. It never installs or copies anything.
 
+Two optional, smaller ways to install the same skill (the full repository above stays supported):
+
+- **Runtime-only archive:** the skill, scripts, contracts, wrappers and the six worked domain packs, without screenshots, history, examples or unit tests (about 0.5 MB zipped instead of about 3 MB). Unzip it where you would clone the repository; the steps above are the same.
+- **Claude Code plugin `ftd`:** the same skill, byte for byte, packaged as a plugin. Its commands are namespaced: `/ftd:gen`, `/ftd:check`, `/ftd:adr` and so on, instead of `/ftd-gen`. Install it from the generated local marketplace folder:
+
+~~~bash
+claude plugin marketplace add ./ftd-local
+claude plugin install ftd@ftd-local
+~~~
+
+How to build both is under Advanced.
+
 ## Quick start
 
 1. Copy [`docs/instructions.md`](docs/instructions.md) into your project and edit the sources.
@@ -271,6 +283,7 @@ python scripts/pipeline.py finalize --run <run>
 python scripts/pipeline.py verify --run <run>
 ~~~
 
+- Build the optional distributions (local files only; reproducible, with a SHA-256 manifest): `python scripts/build_dist.py runtime --output <folder>` writes `functional-test-designer-runtime-<version>.zip`; `python scripts/build_dist.py plugin --output <folder>` writes the `ftd-local` marketplace folder with the `ftd` plugin and the same tree as a zip.
 - Optional offline configuration panel (one HTML file, no network) to choose a profile and copy the command: `python scripts/panel.py --output ftd-output/ftd-panel.html`.
 - ADR rounds: `python scripts/adr.py reopen --adr-id <adr-id> --to <phase> --reason "<why>"`, `python scripts/adr.py abandon --adr-id <adr-id> --reason "<why>"`, and `python scripts/adr_compare.py --local <adr-id> --remote <adr-id>` (read-only comparison of two parallel rounds).
 - Executor handoff: besides identity and lineage, it carries declared variant-matrix rows and the execution plan (recommended phases, mandatory predecessors), see [`references/execution-handoff.md`](references/execution-handoff.md).

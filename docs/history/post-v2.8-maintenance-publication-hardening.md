@@ -1523,3 +1523,54 @@ Python 3.11: 105 OK across the handoff, T04 projection, procedures, docs, offlin
 **Next concrete step:**
 1. The remaining mechanical parts of PM-04, PM-12, PM-17, PM-28, PM-31 and PM-32.
 2. The final full matrix and the RC.
+
+### S.33 DGF-05 runtime-only archive and DGF-09 optional Claude Code plugin (owner authorization)
+
+**Authorization.** The owner authorized studying and implementing an optional runtime-only distribution and an optional native Claude Code plugin, provided both are grounded and qualified and preserve portability, the traditional install and the agent-led, provider-neutral architecture. The full distribution stays available.
+
+**Grounding.** The plugin layout follows the current Claude Code plugin documentation (manifest reference, create, install, marketplace pages):
+- only `.claude-plugin/plugin.json` goes inside `.claude-plugin/`; `skills/` and `commands/` sit at the plugin root;
+- `name` is the only required key, in kebab-case and off the reserved prefixes;
+- components are namespaced `/<plugin>:<name>`;
+- `${CLAUDE_PLUGIN_ROOT}` is substituted in the body of skills and commands;
+- a local marketplace is `.claude-plugin/marketplace.json` with `name`, `owner` and `plugins[{name, source}]`;
+- `claude plugin validate` checks both.
+
+**Design.** `scripts/build_dist.py` writes local files only. It never downloads, installs or publishes, and spawns nothing, so the offline guard holds unchanged. Nothing was added to the repository root.
+
+| Output | What it holds |
+| --- | --- |
+| `runtime` | Skill, scripts, references, entrypoints, schemas, `benchmarks/domains` (the worked payloads `references/stage-contracts.md` points to, which also let the installed copy test itself), `docs/instructions.md`, both wrapper folders, requirements, VERSION, LICENSE, ATTRIBUTION. Written as a zip with `DISTRIBUTION.json`: per-file SHA-256, version, and what was left out. |
+| `plugin` | A marketplace folder `ftd-local` holding the plugin `ftd`, and the same tree as a zip. The skill sits under `skills/functional-test-designer/`, byte-identical. Each of the eight `/ftd-*` wrappers becomes `commands/<intent>.md` (`/ftd:gen` …), generated from the wrapper with the same frontmatter; only the entry-point path is rewritten to `${CLAUDE_PLUGIN_ROOT}/skills/...`. The plugin also has a README and author metadata. |
+
+Archives are reproducible: entries are sorted, timestamps fixed, permissions normalized. The shared core is untouched, so the plugin is packaging only and adds no provider dependency.
+
+**Footprint (DGF-05):**
+
+| Artifact | Files | Size |
+| --- | --- | --- |
+| Full tracked tree (S.26) | 229 | 5,436 KiB; `git archive` tar.gz 2.9 MB |
+| Runtime-only | 84 | 1.68 MB uncompressed; zip 0.50 MB |
+| Plugin with marketplace | 78 | zip 0.50 MB |
+
+**Qualification:**
+
+| Control | Result |
+| --- | --- |
+| `tests/test_build_dist.py` (9 tests) | OK on Python 3.11.18 and 3.12.10. Covers: reproducible builds; only tracked files, checked with `git ls-files` (it caught `build_dist.py` before it was added); no tests, examples or history; manifest hashes; every relative link in SKILL.md, entrypoints and references resolves inside the archive; the extracted archive alone runs `benchmark.py packs` (6/6 PASS) and `doctor.py` (no missing or differing wrappers); plugin manifest name rules; the marketplace source resolves to the plugin; every wrapper becomes a namespaced command whose `${CLAUDE_PLUGIN_ROOT}` path exists; the skill is byte-identical; a used output folder is refused. |
+| `claude plugin validate` (Claude Code 2.1.317) | Plugin and marketplace: Validation passed. `--strict` leaves one warning, ICON_MISSING, a listing icon that only matters for submission to the public directory. A first run had found README_MISSING and a missing author, both fixed. |
+| Real host, `claude -p --plugin-dir`, empty temporary folder, read-only tools | (1) The session listed `ftd:adr`, `ftd:azure-publish`, `ftd:azure`, `ftd:chaos`, `ftd:check`, `ftd:clarify`, `ftd:gen`, `ftd:render` and the skill `ftd:functional-test-designer`, next to the user's existing `/ftd-*` copies, with no clash. (2) Invoking `/ftd:check` showed the entry-point path substituted to the plugin's install path; the file existed, and its first line was `# ftd-check`. |
+| Guards | `test_offline`, `test_docs` and `test_regression_firewall`: 34 OK together with the distribution tests. |
+
+**Update and rollback.** The runtime archive installs by unzipping into the skill folder; keeping the previous folder is the rollback. `doctor.py --project` reports wrappers that are missing or differ after an update. The plugin updates through `claude plugin update`, or by rebuilding the marketplace folder.
+
+**Not done:**
+- publishing to a public marketplace or the plugin directory, and a listing icon: owner decision;
+- an end-to-end `/ftd:gen` generation in a real host session: that is the same real-host run as T10/EFF, still open;
+- installing the plugin into the user's own Claude settings (`claude plugin install`): not done, to avoid changing the owner's environment. `--plugin-dir` loads it for one session only.
+
+**Status:**
+- DGF-05: IMPLEMENTED (local, qualified).
+- DGF-09: IMPLEMENTED as optional packaging, QUALIFIED locally plus a host listing and substitution check. ADK stays a research alternative, not implemented.
+
+**Next concrete step:** reconcile sections O, P, Q, R and T against the code, and run every feasible synthetic EFF, LOCAL, SCALE and DGF control (S.34).
