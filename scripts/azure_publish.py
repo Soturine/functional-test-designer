@@ -124,8 +124,10 @@ def recover(plan_path: Path, remote: Any, *, approved: bool = False) -> dict[str
         recoverable = [c for c in preview["cases"] if c["outcome"] == "RECOVERABLE"]
         status = "NOTHING_TO_RECOVER" if not recoverable else "PREVIEW"
         if recoverable and approved:
-            annotate = (__import__("adr_azure").lineage_annotator(plan_path)
-                        if plan.get("operation") == "ADR_PUBLICATION_PLAN" else (lambda state: None))
+            annotate = lambda state: None  # noqa: E731
+            if plan.get("operation") == "ADR_PUBLICATION_PLAN":
+                import adr_azure
+                annotate = adr_azure.lineage_annotator(plan_path)
             record = journal_for(run_dir, digest)
             for case in recoverable:
                 mapping.setdefault("test_cases", {})[case["export_key"]] = dict(case["entry"])
