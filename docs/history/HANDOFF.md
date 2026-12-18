@@ -3,7 +3,7 @@
 Implementation is **paused** by the owner. This file states exactly where the work stopped and how to continue on another machine. It does not replace the sources of truth:
 
 - Directive (operating instructions, verbatim): [directive-post-v2.8-evolution.md](directive-post-v2.8-evolution.md)
-- Addendum (front T: generation profiles, granularity, self-explanatory cases; controls T01–T11, all NOT_RUN; continuity rules): [directive-post-v2.8-addendum-profiles.md](directive-post-v2.8-addendum-profiles.md). Its §1 asks for an adversarial review of the PM-29 structural comparison before PM-29 closes, and its §5 asks that front T shape Q/R and PM-26/32/33 before those contracts freeze.
+- Addendum (front T: generation profiles, granularity, self-explanatory cases; controls T01–T13, all NOT_RUN; continuity rules): [directive-post-v2.8-addendum-profiles.md](directive-post-v2.8-addendum-profiles.md). Its §1 asks for an adversarial review of the PM-29 structural comparison before PM-29 closes, and its §5 asks that front T shape Q/R and PM-26/32/33 before those contracts freeze.
 - Ledger (acceptance criteria A–R, item status, evidence): [post-v2.8-maintenance-publication-hardening.md](post-v2.8-maintenance-publication-hardening.md), especially [section S](post-v2.8-maintenance-publication-hardening.md#s-implementation-record-and-handoff--session-1-2026-12-17)
 - PR: https://github.com/Soturine/functional-test-designer/pull/8 (draft, `docs/post-v2.8-maintenance-publication-hardening` → `develop`)
 
