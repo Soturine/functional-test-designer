@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol
 
-from common import stable_digest, write_text_atomic
+from common import fixture_details, stable_digest, write_text_atomic
 
 
 class AzureTransport(Protocol):
@@ -476,7 +476,9 @@ def setup_step_of(payload: dict[str, Any]) -> dict[str, str] | None:
     if not payload.get("setup_step"):
         return None
     preconditions = [str(p) for p in payload.get("preconditions") or []]
-    data = [f"{row.get('name')}: {row.get('description')}" for row in payload.get("test_data") or []]
+    data = [f"{row.get('name')}: {row.get('description')}"
+            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, "en"))
+            for row in payload.get("test_data") or []]
     if not preconditions and not data:
         return None
     parts = (["Before running: " + "; ".join(preconditions)] if preconditions else []) + \
@@ -512,7 +514,9 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
     def section(title: str, items: list[str]) -> str:
         return f"<h3>{_html.escape(title)}</h3><ul>" + "".join(f"<li>{_html.escape(str(i))}</li>" for i in items) + "</ul>" if items else ""
 
-    data = [f"{row.get('name')}: {row.get('description')}" for row in payload.get("test_data", [])]
+    data = [f"{row.get('name')}: {row.get('description')}"
+            + "".join(f" ({label}: {text})" for label, text in fixture_details(row, "en"))
+            for row in payload.get("test_data", [])]
     execution = payload.get("execution", {})
     contract = execution.get("request_contract") or {}
     description = "".join([

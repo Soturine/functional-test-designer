@@ -335,6 +335,82 @@ INDEPENDENT_VARIANTS = re.compile(
 
 _text = text  # one shared helper (common.text)
 
+# T07: people need more than a fixture's name. Who runs the suite comes from the profile's modality.
+from profiles import HUMAN_MODALITIES  # noqa: E402
+
+
+def check_fixture_details(row: dict[str, Any], label: str, locale: str, errors: list[str]) -> dict[str, Any]:
+    """The optional details of one test_data row, checked for structure only: what the fixture is,
+    what it must satisfy, how a person finds or prepares one, and how it differs from the case's
+    other fixtures. Their meaning is the agent's, from the sources; absent fields stay absent."""
+    details: dict[str, Any] = {}
+    for field in ("entity", "how_to_obtain"):
+        if row.get(field) in (None, ""):
+            continue
+        value = _text(row[field])
+        if not isinstance(row[field], str) or not value:
+            errors.append(f"{label} {field} must be text")
+            continue
+        if PLACEHOLDER.search(value):
+            errors.append(f"{label} {field} is a placeholder; state it from the sources or declare MISSING_FIXTURE")
+        check_locale(f"{label}.{field}", value, locale, errors)
+        details[field] = value
+    if row.get("eligibility") not in (None, []):
+        items = row["eligibility"]
+        if not isinstance(items, list) or not all(isinstance(i, str) and _text(i) for i in items):
+            errors.append(f"{label} eligibility must be a list of conditions")
+        else:
+            details["eligibility"] = [_text(i) for i in items]
+            for condition in details["eligibility"]:
+                check_locale(f"{label}.eligibility", condition, locale, errors)
+    if row.get("differs_from") not in (None, []):
+        items = row["differs_from"]
+        if not isinstance(items, list) or not all(isinstance(i, dict) and _text(i.get("name"))
+                                                  and _text(i.get("difference")) for i in items):
+            errors.append(f"{label} differs_from rows require name and difference")
+        else:
+            details["differs_from"] = [{"name": _text(i["name"]), "difference": _text(i["difference"])}
+                                       for i in items]
+            for other in details["differs_from"]:
+                check_locale(f"{label}.differs_from", other["difference"], locale, errors)
+    return details
+
+
+def check_fixture_coverage(rows: list[dict[str, Any]], unknowns: list[dict[str, Any]],
+                           profile: dict[str, Any] | None, label: str, errors: list[str]) -> None:
+    """A difference names another fixture of the same case. When people run the suite, every fixture
+    says how to find or prepare it, an entity says what it must satisfy, and fixtures of the same
+    entity say how they differ; a fixture no source lets the agent describe is declared as a
+    MISSING_FIXTURE unknown naming it, never invented."""
+    names = {row["name"] for row in rows}
+    for row in rows:
+        for other in row.get("differs_from", []):
+            if other["name"] == row["name"] or other["name"] not in names:
+                errors.append(f"{label} test data {row['name']!r} differs_from names {other['name']!r}, "
+                              "which is not another fixture of this case")
+    modality = (profile or {}).get("modality")
+    if modality not in HUMAN_MODALITIES:
+        return
+    pending = " ".join(u["detail"] for u in unknowns if u["kind"] == "MISSING_FIXTURE")
+    by_entity: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(row['name'])}(?![A-Za-z0-9_])", pending):
+            continue
+        if not row.get("how_to_obtain"):
+            errors.append(f"{label} test data {row['name']!r}: people run this suite ({modality}); say how to find or "
+                          "prepare it (how_to_obtain), or declare a MISSING_FIXTURE unknown naming it")
+        if row.get("entity"):
+            if not row.get("eligibility"):
+                errors.append(f"{label} test data {row['name']!r} is an existing {row['entity']!r}; state what it must "
+                              "satisfy to be usable (eligibility)")
+            by_entity.setdefault(" ".join(row["entity"].lower().split()), []).append(row)
+    for group in by_entity.values():
+        if len(group) > 1:
+            for row in group:
+                if not row.get("differs_from"):
+                    errors.append(f"{label} test data {row['name']!r} shares its entity with "
+                                  f"{[r['name'] for r in group if r is not row]}; say how they differ (differs_from)")
+
 
 # Literal technical content in a step (paths, query strings, inline JSON, code identifiers
 # such as reader_name) is data, not actions: it must not be counted as verbs or separators.
@@ -423,7 +499,8 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
             if PLACEHOLDER.search(f"{name} {description}"):
                 errors.append(f"{label} test data {name!r} is a placeholder; use a semantic fixture with clear properties")
             check_locale(f"{label}.test_data.{name}", description, locale, errors)
-            normalized_data.append({"name": name, "description": description})
+            normalized_data.append({"name": name, "description": description,
+                                    **check_fixture_details(row, f"{label} test data {name!r}", locale, errors)})
         unknowns = []
         for unknown in item.get("unknowns", []) or []:
             kind = str(unknown.get("kind", ""))
@@ -516,6 +593,7 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
                                             {row["name"] for row in normalized_data}, case_text, locale, errors)
         contract = check_request_contract(item.get("request_contract"), label, designed_numbers, errors)
         defined = {row["name"] for row in normalized_data}
+        check_fixture_coverage(normalized_data, unknowns, context.get("profile"), label, errors)
         used_text = " ".join([*preconditions, *(s["action"] + " " + (s["expected_result"] or "") for s in normalized_steps),
                               *[variant["description"] for variant in variants],
                               *([str(contract.get("body") or ""), str(contract.get("fixture_pool") or "")] if contract else []),

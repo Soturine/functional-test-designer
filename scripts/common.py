@@ -364,3 +364,33 @@ def normalize_post_generation(actions: Any) -> list[str]:
     if POST_GENERATION_ACTIONS[0] in chosen:
         chosen.add(POST_GENERATION_ACTIONS[1])
     return [action for action in POST_GENERATION_ACTIONS if action in chosen]
+
+
+# T07: what a person needs to run a case with a semantic fixture (ACTOR_A, ITEM_ELIGIBLE_B): the
+# agent writes these from the sources; the runtime only checks structure and shows them.
+FIXTURE_DETAIL_FIELDS = ("entity", "eligibility", "how_to_obtain", "differs_from")
+FIXTURE_DETAIL_LABELS = {
+    "en": {"entity": "What it is", "eligibility": "Must satisfy", "how_to_obtain": "How to find or prepare it",
+           "differs_from": "Differs from"},
+    "pt": {"entity": "O que é", "eligibility": "Deve atender", "how_to_obtain": "Como localizar ou preparar",
+           "differs_from": "Diferença para"},
+    "es": {"entity": "Qué es", "eligibility": "Debe cumplir", "how_to_obtain": "Cómo encontrarlo o prepararlo",
+           "differs_from": "Diferencia con"},
+}
+
+
+def fixture_details(row: dict[str, Any], locale: str | None = "en") -> list[tuple[str, str]]:
+    """The optional details of a test_data row as (label, text) pairs, in field order; empty for a
+    row with only name and description, so such rows render exactly as before."""
+    labels = FIXTURE_DETAIL_LABELS.get(str(locale or "en").split("-")[0].lower(), FIXTURE_DETAIL_LABELS["en"])
+    out = []
+    for field in FIXTURE_DETAIL_FIELDS:
+        value = row.get(field)
+        if not value:
+            continue
+        if field == "eligibility":
+            value = "; ".join(str(item) for item in value)
+        elif field == "differs_from":
+            value = "; ".join(f"{item['name']}: {item['difference']}" for item in value)
+        out.append((labels[field], str(value)))
+    return out

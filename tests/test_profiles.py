@@ -15,6 +15,9 @@ import profiles
 def consolidate_transfer(pack, granularity="BALANCED", kind="SAME_ACTION_OBSERVATIONS", claim_steps=None):
     """One transfer, two observations (pallet at destination, origin free): T2 + T3 as one case."""
     pack["profile"] = {"granularity": granularity, "modality": "MANUAL", "design_scope": "FULL"}
+    for procedure in pack["stages"]["procedures"]["procedures"]:  # T07: people run it, so say how to get each fixture
+        for row in procedure["test_data"]:
+            row.setdefault("how_to_obtain", "No cadastro do armazém, filtrar pelo estado descrito e escolher um registro")
     design = pack["stages"]["design"]
     t2, t3 = by_key(design["tests"], "T2"), by_key(design["tests"], "T3")
     t2["claims"] = ["C2", "C3"]

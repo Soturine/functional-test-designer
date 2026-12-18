@@ -46,6 +46,8 @@ PRESETS = {
 }
 PRESETS_NOT_YET: dict[str, str] = {}
 AXES = tuple(DEFAULT)
+# modalities where people execute cases: their fixtures must say how to find or prepare them (T07)
+HUMAN_MODALITIES = ("MANUAL", "ASSISTED", "MIXED")
 
 
 class ProfileError(ValueError):
@@ -168,6 +170,15 @@ def guidance(profile: dict[str, Any] | None) -> dict[str, Any] | None:
     if profile["modality"] != "UNSPECIFIED":
         rules.append(f"Modality {profile['modality']}: write steps and data so that executor can run them; it changes "
                      "ergonomics, never the oracle.")
+    if profile["modality"] in HUMAN_MODALITIES:
+        rules.append("People run these cases, often without knowing the system. In procedures, each test_data row keeps "
+                     "its fixture name (automation and the FTE rely on it) and adds, from the sources: entity (what kind "
+                     "of existing record, actor or device it is, when it must be found rather than typed), eligibility "
+                     "(the conditions it must satisfy to be usable), how_to_obtain (where and how a tester finds or "
+                     "prepares one: screen, filter, query or setup action; never a credential or personal data) and "
+                     "differs_from (how it differs from the case's other fixtures of the same entity). When no source "
+                     "says how to obtain it, declare a MISSING_FIXTURE unknown naming it instead of inventing a path. "
+                     "Say each thing once: do not repeat these details in steps.")
     return {"profile": dict(profile), "rules": rules}
 
 

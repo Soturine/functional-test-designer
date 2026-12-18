@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from common import artifact_root_of, file_digest, read_json, write_json
+from common import artifact_root_of, file_digest, fixture_details, read_json, write_json
 
 LABELS = {
     "en": {
@@ -76,7 +76,8 @@ LABELS = {
 
 
 def labels_for(locale: str) -> dict[str, str]:
-    return LABELS.get(str(locale or "en").split("-")[0].lower(), LABELS["en"])
+    language = str(locale or "en").split("-")[0].lower()
+    return {**LABELS.get(language, LABELS["en"]), "_language": language if language in LABELS else "en"}
 
 
 def _e(value: Any) -> str:
@@ -246,7 +247,9 @@ def _case_html(case: dict[str, Any], l: dict[str, str]) -> str:
                    for s in case.get("steps", []))
     lists = "".join(f"<p><b>{_e(l[field])}</b></p><ul>{''.join(f'<li>{_e(v)}</li>' for v in case.get(field, []))}</ul>"
                     for field in ("preconditions", "cleanup") if case.get(field))
-    data = "".join(f"<li><code>{_e(r['name'])}</code>: {_e(r['description'])}</li>" for r in case.get("test_data", []))
+    data = "".join(f"<li><code>{_e(r['name'])}</code>: {_e(r['description'])}"
+                   + "".join(f"<br>{_e(label)}: {_e(text)}" for label, text in fixture_details(r, l.get("_language")))
+                   + "</li>" for r in case.get("test_data", []))
     return (f"<p>{_e(case.get('objective'))}</p>{lists}"
             + (f"<p><b>{_e(l['test_data'])}</b></p><ul>{data}</ul>" if data else "")
             + f"<div class='scroll'><table><tr><th>{_e(l['step'])}</th><th>{_e(l['procedure'])}</th>"

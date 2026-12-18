@@ -19,7 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common import write_text_atomic  # noqa: E402
+from common import fixture_details, write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
 
@@ -341,7 +341,9 @@ def render_case_markdown(
     requirements: dict[str, dict[str, Any]], family: str | None,
 ) -> str:
     none = labels["none"]
-    data = [f"- **{item['name']}:** {item['description']}" for item in case["test_data"]]
+    data = [f"- **{item['name']}:** {item['description']}"
+            + "".join(f"\n  - {label}: {detail}" for label, detail in fixture_details(item, labels.get("_language")))
+            for item in case["test_data"]]
     steps = [
         f"| # | {labels['action']} | {labels['expected']} | {labels['clarification']} |",
         "|---:|---|---|:---:|",
@@ -471,11 +473,15 @@ def _list(values: list[str], empty: str) -> str:
     return "<ul>" + "".join(f"<li>{esc(value)}</li>" for value in values) + "</ul>"
 
 
-def _data(rows: list[dict[str, Any]], empty: str) -> str:
+def _data(rows: list[dict[str, Any]], empty: str, language: str | None = None) -> str:
     if not rows:
         return f'<p class="empty">{esc(empty)}</p>'
+
+    def details(row: dict[str, Any]) -> str:
+        pairs = fixture_details(row, language)
+        return ("<ul>" + "".join(f"<li>{esc(label)}: {esc(text)}</li>" for label, text in pairs) + "</ul>") if pairs else ""
     return "<ul>" + "".join(
-        f'<li><strong>{esc(row["name"])}</strong>: {esc(row["description"])}</li>' for row in rows
+        f'<li><strong>{esc(row["name"])}</strong>: {esc(row["description"])}{details(row)}</li>' for row in rows
     ) + "</ul>"
 
 
@@ -779,7 +785,7 @@ def render_case_body(
     <p class="related-requirements"><strong>{esc(labels['requirements'])}:</strong> {esc('; '.join(requirement_names))}</p>
     <div class="two-column">
       <section><h3>{esc(labels['preconditions'])}</h3>{_list(case.get('preconditions', []), none)}</section>
-      <section><h3>{esc(labels['test_data'])}</h3>{_data(case.get('test_data', []), none)}</section>
+      <section><h3>{esc(labels['test_data'])}</h3>{_data(case.get('test_data', []), none, labels.get('_language'))}</section>
     </div>
     <section><h3>{esc(labels['steps'])}</h3>{_steps(case['steps'], labels)}</section>
     <div class="two-column">
@@ -939,8 +945,9 @@ def render_post_suite_template(case: dict[str, Any], labels: dict[str, str]) -> 
     Its content comes from its own finalized run; the canonical suite is not touched."""
     def listing(items: list[str]) -> str:
         return "<ul>" + "".join(f"<li>{esc(item)}</li>" for item in items) + "</ul>" if items else ""
-    data = "".join(f"<tr><th>{esc(row.get('name'))}</th><td>{esc(row.get('description'))}</td></tr>"
-                   for row in case.get("test_data", []))
+    data = "".join(f"<tr><th>{esc(row.get('name'))}</th><td>{esc(row.get('description'))}"
+                   + "".join(f"<br>{esc(label)}: {esc(text)}" for label, text in fixture_details(row, labels.get("_language")))
+                   + "</td></tr>" for row in case.get("test_data", []))
     steps = "".join(f"<li><strong>{esc(step.get('action'))}</strong><br>{esc(step.get('expected_result') or '')}</li>"
                     for step in case.get("steps", []))
     unknowns = [f"{u.get('kind')}: {u.get('detail')}" for u in case.get("unknowns", [])]
@@ -965,6 +972,40 @@ def render_post_suite_template(case: dict[str, Any], labels: dict[str, str]) -> 
         f'data-family="post-suite" data-features="post-suite" data-search="{esc(search)}">'
         f'<article class="tc-content post-suite-case"><h3>{esc(case["id"])} · {esc(case["title"])}</h3>{body}</article></template>'
     )
+
+
+REGISTER_TITLES = {"pt": ("Registro de perguntas e findings", "Perguntas bloqueantes", "Perguntas informativas"),
+                   "en": ("Register of questions and findings", "Blocking questions", "Informational questions")}
+
+
+def render_register(index: dict[str, Any], questions: list[dict[str, Any]]) -> str:
+    """PM-36 (opt-in REGISTER): one place to triage every Question and Finding of the suite, with its
+    full wording, the cases it affects and its evidence, instead of opening each case. Only fields
+    canonical state stores; the per-case views stay the same and this file adds nothing to them."""
+    labels = labels_for(index)
+    title, blocking_title, open_title = REGISTER_TITLES.get(labels["_language"], REGISTER_TITLES["en"])
+    none = labels["none"]
+
+    def refs(item: dict[str, Any]) -> list[str]:
+        evidence = "; ".join(f"{r['source']} ({r['reference']})" for r in item.get("source_refs", []) or [])
+        return [f"- {labels['impacted']}: {', '.join(item.get('related_test_cases', []) or []) or none}",
+                f"- {labels['evidence']}: {evidence or none}"]
+
+    lines = [f"# {title}", ""]
+    for heading, blocking in ((blocking_title, True), (open_title, False)):
+        group = [q for q in questions if bool(q.get("blocking")) == blocking]
+        lines += [f"## {heading} ({len(group)})", ""]
+        for question in sorted(group, key=lambda q: q["id"]):
+            lines += [f"### {question['id']}: {question['question']}", "",
+                      f"- {labels['reason']}: {question.get('reason') or none}", *refs(question), ""]
+    findings = sorted(index.get("findings", []), key=lambda f: f["id"])
+    lines += [f"## {labels['findings']} ({len(findings)})", ""]
+    for finding in findings:
+        lines += [f"### {finding['id']} · {finding['type']}", "", finding["statement"], "",
+                  f"- {labels['requirements']}: {', '.join(finding.get('requirement_refs', []) or []) or none}",
+                  *([f"- {labels['questions']}: {', '.join(finding['question_refs'])}"]
+                    if finding.get("question_refs") else []), *refs(finding), ""]
+    return "\n".join(lines)
 
 
 def render_execution_plan(organization: dict[str, Any], index: dict[str, Any]) -> str:
