@@ -611,6 +611,11 @@ def build_publication_plan(
                 # another Work Item holds this ftd-key: rewriting ours cannot resolve it
                 operations.append({**entry, "action": "CONFLICT", "reason": "VERIFIED_DUPLICATE_KEY",
                                    "work_item_id": work_item_id, "verification": prior["verification"]})
+            elif unresolved_verification(prior, current) == "UNVERIFIABLE":
+                # the read-back could not tell whether the remote matches; a rewrite is not
+                # authorized by not knowing (it may also never converge): a person decides
+                operations.append({**entry, "action": "CONFLICT", "reason": "VERIFY_UNVERIFIABLE",
+                                   "work_item_id": work_item_id, "verification": prior["verification"]})
             elif unresolved_verification(prior, current):
                 # PM-31: the last read-back of this very revision did not match what FTD wrote, so
                 # an equal local hash does not prove convergence. Propose the approved repair.
@@ -710,10 +715,15 @@ VERIFY_FAILURES = ("MISMATCH", "UNVERIFIABLE", "DUPLICATED")
 
 # PM-29: fields compared by structure and rendered text instead of raw string equality. A provider
 # may re-serialize them (re-escaped quotes, padding before closing tags, <P> wrappers) without any
-# change a runner would show. Everything else stays exact.
+# change a runner would show. Equivalence is claimed only when the canonical structure matches:
+# every tag, every attribute (link targets, styles, sources), <pre> whitespace and every XML child.
+# Same visible text with a different structure is UNVERIFIABLE, never verified. Everything else
+# stays exact.
 STRUCTURED_FIELDS = ("Microsoft.VSTS.TCM.Steps", "System.Description")
 MAX_STRUCTURED_FIELD = 1_000_000
 _BLOCK_TAGS = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "tr", "table"}
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+_WRAPPERS = {"p", "div"}
 
 
 class _RenderedText(HTMLParser):
@@ -735,7 +745,9 @@ class _RenderedText(HTMLParser):
 
 def rendered_text(fragment: str) -> str:
     """What a reader sees of an HTML fragment: exactly one decoding layer, block tags as line
-    breaks. Whitespace at a line boundary is representation; whitespace inside a line is kept."""
+    breaks. Whitespace at a line boundary is representation; whitespace inside a line is kept.
+    Lossy on purpose (no attributes, no structure): use it to say *that* text differs, never to
+    certify that two fragments are equivalent - that is html_structure's job."""
     parser = _RenderedText()
     parser.feed(fragment)
     parser.close()
@@ -743,45 +755,151 @@ def rendered_text(fragment: str) -> str:
     return "\n".join(line.strip() for line in lines if line.strip())
 
 
-def parse_steps(value: Any) -> list[tuple[Any, ...]] | None:
-    """The order, type and action/expected pair of every step, as rendered; None when the value
-    is not the steps document FTD writes (malformed, a DOCTYPE or entity declaration, oversized)."""
+class _Structure(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tokens: list[tuple[Any, ...]] = []
+        self.pre = 0
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        self.tokens.append(("<", tag, tuple(sorted((k, v or "") for k, v in attrs))))
+        self.pre += tag == "pre" and tag not in _VOID_TAGS
+
+    def handle_startendtag(self, tag: str, attrs: Any) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _VOID_TAGS:  # </br> and <br/> are the same element as <br>
+            return
+        self.tokens.append((">", tag))
+        self.pre -= tag == "pre" and self.pre > 0
+
+    def handle_data(self, data: str) -> None:
+        self.tokens.append(("#", data, bool(self.pre)))
+
+
+def html_structure(fragment: str) -> tuple[tuple[Any, ...], ...]:
+    """The canonical form of an HTML fragment: tags with all their attributes, and text with
+    one decoding layer. Representation only: tag case, attribute order and quoting, character
+    references, the void-tag spelling, whitespace that touches a block boundary (never inside
+    <pre>) and one attribute-free <p>/<div> around the whole fragment. Comments are dropped;
+    unfinished markup at the end is kept verbatim, so text a parser would lose still counts."""
+    parser = _Structure()
+    parser.feed(fragment)
+    leftover = parser.rawdata  # markup the parser could not finish (an unterminated "<word ...")
+    parser.close()  # ...which close() would silently drop: keep it as evidence instead
+    tokens = parser.tokens + ([("!", leftover)] if "<" in leftover else [])
+    merged: list[Any] = []
+    for token in tokens:  # adjacent text (split by a dropped comment) is one text
+        if token[0] == "#" and merged and merged[-1][0] == "#" and merged[-1][2] == token[2]:
+            merged[-1] = ("#", merged[-1][1] + token[1], token[2])
+        else:
+            merged.append(token)
+    out: list[tuple[Any, ...]] = []
+    for i, token in enumerate(merged):
+        if token[0] != "#":
+            out.append(token)
+            continue
+        text, in_pre = token[1].replace("\r\n", "\n"), token[2]
+        if not in_pre:
+            before = merged[i - 1] if i else None
+            after = merged[i + 1] if i + 1 < len(merged) else None
+            if before is None or before[1] in _BLOCK_TAGS:
+                text = text.lstrip()
+            if after is None or after[1] in _BLOCK_TAGS:
+                text = text.rstrip()
+        if text:
+            out.append(("#", text, in_pre))
+    while len(out) >= 2 and out[0][0] == "<" and out[0][1] in _WRAPPERS and not out[0][2] \
+            and out[-1] == (">", out[0][1]) and _closes_at_end(out):
+        out = out[1:-1]
+    return tuple(out)
+
+
+def _closes_at_end(tokens: list[tuple[Any, ...]]) -> bool:
+    """True when the first tag's matching end tag is the last token (it wraps everything)."""
+    depth, tag = 0, tokens[0][1]
+    for index, token in enumerate(tokens):
+        if token[1] == tag and token[0] in "<>":
+            depth += 1 if token[0] == "<" else -1
+            if depth == 0:
+                return index == len(tokens) - 1
+    return False
+
+
+def _unsafe_xml(text: str) -> bool:
+    return len(text) > MAX_STRUCTURED_FIELD or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper()
+
+
+def parse_steps(value: Any) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]] | None:
+    """(rendered, structure) of the steps document FTD writes, or None when it is not one
+    (malformed, a DOCTYPE or entity declaration, oversized, a child element inside a step text).
+    rendered: the order, type and action/expected pair of every step as a reader sees it.
+    structure: the same with every step attribute but its number, every child, the isformatted
+    flag and the canonical HTML of each formatted text. Step numbering is representation."""
     text = str(value or "")
-    if len(text) > MAX_STRUCTURED_FIELD or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+    if _unsafe_xml(text):
         return None
     try:
         root = ElementTree.fromstring(text)
     except ElementTree.ParseError:
         return None
-    if root.tag != "steps":
+    if root.tag != "steps" or (root.text or "").strip():
         return None
-    steps = []
+    rendered, structure = [], []
     for step in root:
         strings = [s for s in step if s.tag == "parameterizedString"]
         if step.tag != "step" or len(strings) != 2:
             return None
-        steps.append((step.get("type"), *(rendered_text(s.text or "") if s.get("isformatted") == "true"
-                                           else (s.text or "") for s in strings)))
-    return steps
+        if any(len(s) for s in strings):  # FTD writes escaped text, never elements inside a string
+            return None
+        texts = [s.text or "" for s in strings]
+        formatted = [s.get("isformatted") == "true" for s in strings]
+        rendered.append((step.get("type"), *(rendered_text(t) if f else t for t, f in zip(texts, formatted))))
+        structure.append((
+            tuple(sorted((k, v) for k, v in step.attrib.items() if k != "id")),
+            tuple((tuple(sorted(s.attrib.items())), html_structure(t) if f else t)
+                  for s, t, f in zip(strings, texts, formatted)),
+            tuple(ElementTree.tostring(c, encoding="unicode") for c in step if c.tag != "parameterizedString"),
+            (step.tail or "").strip()))
+    return rendered, structure
 
 
 def compare_field(name: str, expected: Any, actual: Any) -> str:
     """EQUAL, REPRESENTATION_ONLY, MATERIAL_MISMATCH or UNVERIFIABLE (PM-29). Steps compare by
-    structure (count, order, type, action/expected pairing) and rendered text; Description by
-    rendered text. Inner whitespace, numbers, wording and order are material."""
-    if expected == actual:
-        return "EQUAL"
-    if name == "Microsoft.VSTS.TCM.Steps":
-        wanted, found = parse_steps(expected), parse_steps(actual)
+    structure (count, order, type, action/expected pairing, attributes, children) and rendered
+    text; Description by canonical HTML structure and rendered text. Inner whitespace, numbers,
+    wording, order, link targets and any other attribute are material. When the visible text is
+    the same but the structure is not, equivalence cannot be claimed: UNVERIFIABLE."""
+    if name == "Microsoft.VSTS.TCM.Steps":  # equal bytes prove nothing if a runner cannot read them
+        wanted = parse_steps(expected)
+        if expected == actual:
+            return "EQUAL" if wanted is not None else "UNVERIFIABLE"
+        found = parse_steps(actual)
         if wanted is None or found is None:
             return "UNVERIFIABLE"
-        return "REPRESENTATION_ONLY" if wanted == found else "MATERIAL_MISMATCH"
+        if wanted[1] == found[1]:
+            return "REPRESENTATION_ONLY"
+        return "MATERIAL_MISMATCH" if wanted[0] != found[0] else "UNVERIFIABLE"
+    if expected == actual:
+        return "EQUAL"
     if name == "System.Description":
         if any(len(str(v or "")) > MAX_STRUCTURED_FIELD for v in (expected, actual)):
             return "UNVERIFIABLE"
-        same = rendered_text(str(expected or "")) == rendered_text(str(actual or ""))
-        return "REPRESENTATION_ONLY" if same else "MATERIAL_MISMATCH"
+        wanted_text, found_text = (str(v or "") for v in (expected, actual))
+        if html_structure(wanted_text) == html_structure(found_text):
+            return "REPRESENTATION_ONLY"
+        return "MATERIAL_MISMATCH" if rendered_text(wanted_text) != rendered_text(found_text) else "UNVERIFIABLE"
     return "MATERIAL_MISMATCH"
+
+
+def field_evidence(expected: Any, actual: Any) -> dict[str, str]:
+    """Hashes of the raw values a structured verdict was drawn from, so the evidence can be
+    matched later without copying the field into the report."""
+    digest = lambda v: hashlib.sha256(str(v or "").encode("utf-8")).hexdigest()  # noqa: E731
+    return {"expected_sha256": digest(expected), "actual_sha256": digest(actual)}
 
 
 def unresolved_verification(prior: dict[str, Any], current: dict[str, Any]) -> str | None:
@@ -855,7 +973,8 @@ def verify_publication(plan: dict[str, Any], remote: Any, mapping: dict[str, Any
                 if verdict == "REPRESENTATION_ONLY":
                     representation.append(name)
                 elif verdict != "EQUAL":
-                    differences.append({"field": name, "class": verdict})
+                    differences.append({"field": name, "class": verdict,
+                                        "evidence": field_evidence(value, actual.get(name))})
             elif actual.get(name) != value:
                 differences.append({"field": name})
         mismatched += bool(differences)

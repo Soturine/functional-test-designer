@@ -356,6 +356,49 @@ class RepresentationAwareComparisonTests(unittest.TestCase):
         self.assertEqual("MATERIAL_MISMATCH", compare("System.Description", description, description.replace("500", "50")))
         self.assertEqual("MATERIAL_MISMATCH", compare("System.Tags", "a", "b"))  # other fields stay exact
 
+    def test_same_text_with_another_structure_is_never_equivalent(self) -> None:
+        """Addendum section 1: a visible-text comparison loses link targets, attributes, table and
+        list structure, <pre> whitespace and unaccounted XML; none of that may verify."""
+        compare = ado.compare_field
+        for name, expected, actual in (
+                ("link target", '<p>See <a href="https://a.example/spec">spec</a></p>',
+                 '<p>See <a href="https://b.example/other">spec</a></p>'),
+                ("image added", "<p>Open the form</p>", '<p>Open the form<img src="https://x.example/i.png"></p>'),
+                ("text hidden", "<p>Do X</p><p>Then Y</p>", '<p>Do X</p><p style="display:none">Then Y</p>'),
+                ("cells merged", "<table><tr><td>a</td><td>b</td></tr></table>", "<table><tr><td>ab</td></tr></table>"),
+                ("list flattened", "<ul><li>one</li><li>two</li></ul>", "<p>one</p><p>two</p>"),
+                ("pre indentation", "<pre>a\n    b</pre>", "<pre>a\nb</pre>")):
+            self.assertEqual("UNVERIFIABLE", compare("System.Description", expected, actual), name)
+        flag = self.base.replace('isformatted="true"', 'isformatted="false"', 1)
+        child = self.base.replace("</step>", "<description>x</description></step>", 1)
+        for name, actual in (("isformatted flipped", flag), ("extra step child", child)):
+            self.assertEqual("UNVERIFIABLE", self.verdict(actual), name)
+
+    def test_text_a_parser_would_drop_still_counts(self) -> None:
+        """Steps text is rendered as HTML (ledger S.4), and an unterminated "<word" is dropped by
+        the parser on both sides: a change inside it must not read as representation."""
+        before, after = _steps(("if n<limit go", "ok")), _steps(("if n<lomit go", "ok"))
+        self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", before, after))
+        tagged = _steps(("type <b> key", "ok")), _steps(("type <i> key", "ok"))
+        self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", *tagged))
+
+    def test_equal_bytes_do_not_certify_an_unreadable_steps_document(self) -> None:
+        self.assertEqual("UNVERIFIABLE", ado.compare_field("Microsoft.VSTS.TCM.Steps", "<steps><step", "<steps><step"))
+        inner = self.base.replace('isformatted="true">', 'isformatted="true"><b>x</b>', 1)
+        self.assertEqual("UNVERIFIABLE", self.verdict(inner))  # an element inside a step text
+
+    def test_benign_reserialization_stays_representation(self) -> None:
+        compare = ado.compare_field
+        for name, expected, actual in (
+                ("wrapper", "Hello", "<P>Hello </P>"),
+                ("attribute order, quoting and case", '<p><a href="u" title="t">x</a></p>', "<P><A title='t' HREF=\"u\">x</A></P>"),
+                ("void tag and comment", "a<br>b", "a<br/><!-- c -->b")):
+            self.assertEqual("REPRESENTATION_ONLY", compare("System.Description", expected, actual), name)
+        renumbered = self.base.replace('<step id="2"', '<step id="9"')
+        self.assertNotEqual(self.base, renumbered)
+        self.assertEqual("REPRESENTATION_ONLY", self.verdict(renumbered))  # step numbering is representation
+        self.assertEqual("MATERIAL_MISMATCH", compare("System.Description", "<p>a b</p>", "<p>a  b</p>"))
+
 
 class RepresentationAwareVerifyTests(Base):
     def setUp(self) -> None:
@@ -386,6 +429,13 @@ class RepresentationAwareVerifyTests(Base):
         case = next(c for c in report["test_cases"] if c["export_key"] == self.key)
         self.assertEqual("UNVERIFIABLE", case["status"])
         self.assertEqual(("MISMATCH", 1), (report["status"], report["summary"]["unverifiable"]))
+        self.assertEqual(64, len(case["differences"][0]["evidence"]["actual_sha256"]))  # raw evidence kept
+
+    def test_an_unverifiable_read_back_never_authorizes_a_rewrite(self) -> None:
+        self.fields["Microsoft.VSTS.TCM.Steps"] = "<steps><step"
+        pub.verify(self.plan_path, self.azure)
+        operation = self.ops(self.prepare())[self.key]
+        self.assertEqual(("CONFLICT", "VERIFY_UNVERIFIABLE"), (operation["action"], operation["reason"]))
 
 
 class StrictExitCodeTests(unittest.TestCase):
