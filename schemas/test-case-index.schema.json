@@ -112,6 +112,33 @@
         }
       }
     },
+    "variant_matrices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "axes", "rows"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "axes": {"type": "array", "minItems": 1, "uniqueItems": true,
+                   "items": {"type": "string", "minLength": 1}},
+          "rows": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["values", "cases", "evidence"],
+              "properties": {
+                "values": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+                "cases": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+                "evidence": {"$ref": "#/$defs/sourceRef"}
+              }
+            }
+          }
+        }
+      }
+    },
     "scope_exclusions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["dimension", "key", "description", "reason"], "properties": {"dimension": {"type": "string"}, "key": {"type": "string"}, "description": {"type": "string"}, "reason": {"type": "string"}}}},
     "generation_profile": {"type": "object", "additionalProperties": false, "required": ["granularity", "modality", "design_scope"], "properties": {"granularity": {"enum": ["LEGACY", "ATOMIC", "BALANCED", "CONSOLIDATED"]}, "modality": {"enum": ["UNSPECIFIED", "MANUAL", "ASSISTED", "AUTOMATED", "MIXED"]}, "design_scope": {"enum": ["FULL", "RISK_FOCUSED"]}}},
     "quality_gates": {

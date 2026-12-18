@@ -1066,7 +1066,25 @@ def render_execution_plan(organization: dict[str, Any], index: dict[str, Any],
                 lines.append(f"{member['order']}. {member['case']} ({labels['plan_post_suite']} {member['chaos_run_id']})"
                              f" — {post.get(key, {}).get('title', '')}")
         lines.append("")
+    for matrix in index.get("variant_matrices", []):
+        lines.extend(_render_variant_matrix(matrix, labels))
     return "\n".join(lines)
+
+
+def _render_variant_matrix(matrix: dict[str, Any], labels: dict[str, str]) -> list[str]:
+    def cell(value: str) -> str:
+        return html.escape(" ".join(value.split()), quote=False).replace("|", "\\|")
+
+    headers = [*[cell(axis) for axis in matrix["axes"]], labels["test_cases"], labels["sources"]]
+    lines = [f"## {cell(matrix['name'])}", "", f"| {' | '.join(headers)} |",
+             f"| {' | '.join('---' for _ in headers)} |"]
+    for row in matrix["rows"]:
+        links = ", ".join(f"[{case}](test-cases-md/{case}.md)" for case in row["cases"])
+        evidence = row["evidence"]
+        values = [*[cell(value) for value in row["values"]], links,
+                  cell(f"{evidence['source']} ({evidence['reference']})")]
+        lines.append(f"| {' | '.join(values)} |")
+    return [*lines, ""]
 
 
 def _organization_views(organization: dict[str, Any], cases: list[dict[str, Any]], labels: dict[str, str],

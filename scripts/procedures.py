@@ -38,7 +38,7 @@ READINESS_ORDER = (
     "BLOCKED_EXTERNAL_DEPENDENCY", "NEEDS_POLICY", "NEEDS_ENVIRONMENT", "NEEDS_FIXTURE",
     "NEEDS_SELECTOR",
 )
-PROCEDURE_KEYS = {"procedures", "execution_plan"}
+PROCEDURE_KEYS = {"procedures", "execution_plan", "variant_matrices"}
 PROCEDURE_FIELDS = {
     "test", "preconditions", "test_data", "steps", "postconditions", "cleanup", "oracle_step",
     "single_step_reason", "unknowns", "automation", "notes", "evidence_refs", "execution_variants",
@@ -697,10 +697,12 @@ def validate_procedures(payload: dict[str, Any], context: dict[str, Any]) -> dic
     if missing:
         errors.append(f"{len(missing)} Test Case(s) have no procedure: " + ", ".join(missing[:20]))
     plan = validate_execution_plan(payload.get("execution_plan"), by_ref, locale, errors)
+    matrices = validate_variant_matrices(payload.get("variant_matrices"), by_ref, errors)
     if errors:
         raise StageError("procedures", errors)
     return {"procedures": procedures, "warnings": procedure_warnings(procedures), "metrics": procedure_metrics(procedures),
-            **({"execution_plan": plan} if plan else {})}
+            **({"execution_plan": plan} if plan else {}),
+            **({"variant_matrices": matrices} if matrices else {})}
 
 
 def validate_execution_plan(raw: Any, by_ref: dict[str, dict[str, Any]], locale: str,
@@ -763,6 +765,56 @@ def validate_execution_plan(raw: Any, by_ref: dict[str, dict[str, Any]], locale:
         dependencies.append({"before": before, "after": after, "reason": reason,
                              "evidence": {key: _text(evidence[key]) for key in ("source", "reference")}})
     return {"phases": phases, "dependencies": dependencies}
+
+
+def validate_variant_matrices(raw: Any, by_ref: dict[str, dict[str, Any]],
+                              errors: list[str]) -> list[dict[str, Any]]:
+    """Preserve the declared rows. The runtime never generates combinations or new cases."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        errors.append("variant_matrices must be a list")
+        return []
+    matrices = []
+    for matrix in raw:
+        if not isinstance(matrix, dict) or set(matrix) != {"name", "axes", "rows"}:
+            errors.append("each variant matrix requires name, axes and rows")
+            continue
+        name, axes, rows = matrix["name"], matrix["axes"], matrix["rows"]
+        if (not isinstance(name, str) or not name.strip() or not isinstance(axes, list) or not axes
+                or any(not isinstance(axis, str) or not axis.strip() for axis in axes)
+                or len({axis.strip().casefold() for axis in axes}) != len(axes)
+                or not isinstance(rows, list) or not rows):
+            errors.append("variant matrix requires a name, distinct axis labels and at least one row")
+            continue
+        label = f"variant matrix {name!r}"
+        normalized = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {"values", "cases", "evidence"}:
+                errors.append(f"{label} row requires values, cases and evidence")
+                continue
+            values, cases, evidence = row["values"], row["cases"], row["evidence"]
+            if (not isinstance(values, list) or len(values) != len(axes)
+                    or any(not isinstance(value, str) or not value.strip() for value in values)):
+                errors.append(f"{label} row needs one value per axis")
+                continue
+            if not isinstance(cases, list) or not cases or any(_text(ref) not in by_ref for ref in cases):
+                errors.append(f"{label} row must name existing Test Cases")
+                continue
+            if not isinstance(evidence, dict) or not _text(evidence.get("source")) or not _text(evidence.get("reference")):
+                errors.append(f"{label} row requires a selected source locator")
+                continue
+            ordered_values = tuple(value.strip() for value in values)
+            ids = [by_ref[_text(ref)]["id"] for ref in cases]
+            if ordered_values in seen or len(set(ids)) != len(ids):
+                errors.append(f"{label} repeats a combination or a case within the row")
+                continue
+            seen.add(ordered_values)
+            normalized.append({"values": list(ordered_values), "cases": ids,
+                               "evidence": {key: _text(evidence[key]) for key in ("source", "reference")}})
+        matrices.append({"name": name.strip(), "axes": [axis.strip() for axis in axes], "rows": normalized})
+    return matrices
 
 
 def check_execution_variants(raw: Any, label: str, fixtures: set[str], case_text: str, locale: str,

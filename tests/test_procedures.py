@@ -162,6 +162,53 @@ class ProcedureStageTests(unittest.TestCase):
         self.assertIn("Parallel execution", report)
         self.assertIn("semantic phase order", report)
 
+    def test_variant_matrix_projects_declared_channels_and_keeps_each_case_oracle(self) -> None:
+        source = "docs/matrix.md"
+
+        def add_matrix_authority(pack):
+            pack["sources"][source] = {"role": "TECHNICAL_CONTEXT", "text": (
+                "# Entry point and dropdown selection\n"
+                "- On the member page, New starts an invitation by email.\n"
+                "- An invitation link supports Existing and Expired. An expired link is refused.\n"
+                "- The member-page dropdown has no Expired option.\n"
+            )}
+
+        run = self.reach_procedures("saas-accounts", add_matrix_authority)
+        payload = deepcopy(run.pack["stages"]["procedures"])
+        payload["variant_matrices"] = [{
+            "name": "Invitation configurations",
+            "axes": ["Input channel", "Dropdown selection"],
+            "rows": [
+                {"values": ["Member page", "New"], "cases": ["T1"],
+                 "evidence": {"source": source, "reference": "member page"}},
+                {"values": ["Invitation link", "Existing"], "cases": ["T3"],
+                 "evidence": {"source": source, "reference": "invitation link"}},
+                {"values": ["Invitation link", "Expired"], "cases": ["TC-004"],
+                 "evidence": {"source": source, "reference": "expired link"}},
+            ],
+        }]
+        invalid = deepcopy(payload)
+        invalid["variant_matrices"][0]["rows"][0]["cases"] = ["TC-999"]
+        with self.assertRaisesRegex(StageError, "must name existing Test Cases"):
+            pipeline.submit_stage(run.run_dir, "procedures", invalid, check=True)
+        invalid = deepcopy(payload)
+        invalid["variant_matrices"][0]["rows"].append(invalid["variant_matrices"][0]["rows"][0])
+        with self.assertRaisesRegex(StageError, "repeats a combination"):
+            pipeline.submit_stage(run.run_dir, "procedures", invalid, check=True)
+        pipeline.submit_stage(run.run_dir, "procedures", payload)
+        pipeline.finalize_run(run.run_dir, ["JSON", "MARKDOWN"])
+
+        matrix = run.output("test-cases.json")["variant_matrices"][0]
+        self.assertEqual([["Member page", "New"], ["Invitation link", "Existing"], ["Invitation link", "Expired"]],
+                         [row["values"] for row in matrix["rows"]])
+        self.assertEqual([["TC-001"], ["TC-003"], ["TC-004"]], [row["cases"] for row in matrix["rows"]])
+        existing = run.output("test-cases/TC-003.json")
+        expired = run.output("test-cases/TC-004.json")
+        self.assertNotEqual(existing["steps"][-1]["expected_result"], expired["steps"][-1]["expected_result"])
+        report = (run.artifacts / "output" / "execution-plan.md").read_text(encoding="utf-8")
+        self.assertIn("| Invitation link | Expired | [TC-004]", report)
+        self.assertNotIn("| Member page | Expired |", report)
+
     def test_interval_and_inch_notation_are_not_unbalanced_prose(self) -> None:
         from procedures import malformed_prose
         self.assertFalse(malformed_prose("Values in the range [1, 10) are accepted."))

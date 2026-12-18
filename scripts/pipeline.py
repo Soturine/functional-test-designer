@@ -1016,6 +1016,7 @@ def build_canonical(run_dir: Path, baseline_comparison: dict[str, Any] | None = 
         "requirements": public_requirements, "normative_clauses": clauses, "findings": findings,
         "coverage_points": points, "scenarios": families,
         **({"execution_plan": procedure_result["execution_plan"]} if procedure_result.get("execution_plan") else {}),
+        **({"variant_matrices": procedure_result["variant_matrices"]} if procedure_result.get("variant_matrices") else {}),
         "test_cases": [{
             "id": case["id"], "title": case["title"], "status": case["status"],
             "requirement_refs": case["requirement_refs"], "scenario_refs": case["scenario_refs"],
@@ -1832,6 +1833,7 @@ STAGE_GUIDE = {
         "Record only material unknowns (MISSING_ORACLE, AMBIGUOUS_POLICY, UNRESOLVED_PERMISSION, MISSING_EXECUTION_SURFACE, UNKNOWN_SETUP_PATH, EXTERNAL_DEPENDENCY_UNAVAILABLE) or automation-only unknowns (MISSING_FIXTURE, MISSING_SELECTOR, MISSING_ENVIRONMENT). Status and automation readiness are derived from them. The test is who could run it: an automation-only kind means a person can still prepare and run the case with what the sources describe and only a harness lacks the fixture, selector or environment. When nobody could reach the starting state that way (no documented path, or the implementation itself prevents it), the unknown is UNKNOWN_SETUP_PATH (or MISSING_EXECUTION_SURFACE) and the case is not READY.",
         "Classify automation.suitability (HIGH, MEDIUM, LOW, MANUAL_ONLY) and automation.layer independently of readiness.",
         "When the request calls for a semantic execution sequence, submit an optional execution_plan using references/stage-contracts.md. Use evidence for state or data dependencies. A preceding test's PASS is never a setup method.",
+        "When the request calls for a variant matrix, submit variant_matrices using references/stage-contracts.md. Include only evidenced configurations and link each row to the Test Cases that judge it.",
     ],
 }
 
