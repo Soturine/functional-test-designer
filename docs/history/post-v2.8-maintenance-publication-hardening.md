@@ -1036,4 +1036,29 @@ Evidence (3.11):
 - the 6 domain packs PASS (`benchmark.py packs`).
 - 69 OK across `test_instructions`, `test_docs`, `test_profiles` and `test_panel`.
 
-**Next concrete step:** (5) full matrix on 3.11 and 3.12 at the integration boundary, then a refreshed RC (CHANGELOG, migration notes, release notes) for the owner. S.9's pending decisions are unchanged.
+**Step (5) — integration boundary and refreshed RC.** Full matrix on `28a77c3`, from a pristine `git archive` (no untracked files), Windows 11, exit codes captured:
+
+| Python | Unit tests | Domain packs |
+| --- | --- | --- |
+| 3.12.10 | 915 OK (684 s) | 6/6 PASS |
+| 3.11.18 | 915 OK (726 s) | 6/6 PASS |
+
+CI passes on `51df5ee` and `28a77c3` (Ubuntu and Windows, 3.12).
+
+The RC documents are refreshed for the owner:
+- the CHANGELOG adds the post-RC entries it was missing: interrupted v2.8.0 publications, source preflight and the resource diagnostic;
+- the migration guide lists the new options and the two changes that need no option (read-once reading; profile completion for programmatic callers);
+- the release notes, in English and Portuguese, add hybrid and risk-focused, the panel, the setup step, read-once reading and the local-model tools labelled as a preview, with the qualification above and the limits corrected (no real local inference; IMPACTED, Azure selection publication, per-area routing and strategy export not implemented).
+
+This is the **refreshed release candidate `28a77c3` (v2.9.0, untagged)**. It is NOT approved; it waits for the owner. It is a qualification of what is implemented, not a declaration that the directive is complete. Still open:
+- T10 and EFF/SCALE real-host measurement (BLOCKED: real-host baseline);
+- real local inference (BLOCKED: no runtime or model authorized);
+- live Azure (BLOCKED: no disposable organization);
+- the strategy projection, T04 variant matrices, the T07 alias resolver, an unfamiliar-reviewer pass and the IMPACTED scope (NOT_IMPLEMENTED or NOT_RUN).
+
+**Next concrete step:** the owner reviews the refreshed RC. Without owner decisions, the next autonomous candidates are, in order:
+1. T07 alias resolution (UPPER_SNAKE fixtures resolved in the setup step);
+2. EFF-C04 targeted repair of rejected items;
+3. the strategy projection, only if evidence appears.
+
+S.9's pending decisions are unchanged.
