@@ -1277,3 +1277,19 @@ The fixture reproduced the defect. Before this change, CP-009 kept ADR-007's "ke
 Python 3.11: 138 OK across the ADR, Azure-effective, workflow and docs modules.
 
 **Next concrete step:** PM-37 (wrapped metadata rendering), PM-38 (variant-specific conditional oracles), then T09 and T04.
+
+### S.22 PM-37 wrapped metadata (opt-in)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| PM-37: readable metadata without loss | IMPLEMENTED (local, fake provider) · PARTIAL overall | `ado.metadata_text` writes compact JSON by default, so the bytes, hashes and read-back of every published case are unchanged and nothing is rewritten in bulk. With `--prepare --wrapped-metadata` (canonical and `--adr`) it writes one key per line (`indent=1`, sorted keys) inside the same `FTD_METADATA_V1` / ADR blocks. HTML escaping and the version marker are unchanged, and `read_ftd_metadata` returns identical data. No `style` attribute is added: a provider that strips it would make read-back report a difference. A long single value can still scroll. A separate, versioned storage for metadata (moving it out of the description) needs a migration and FTE reader agreement: NOT_IMPLEMENTED, deliberately. |
+
+`test_wrapped_metadata` (3 tests):
+- the default stays one line;
+- wrapped output is multi-line, has shorter lines, parses to identical data, keeps escaping and leaves everything outside the block identical;
+- prepare stays off by default, and with the option applies and VERIFIES on the fake provider;
+- the CLI refuses the flag outside `--prepare`.
+
+Python 3.11: 175 OK across the Azure modules and docs. A narrow-viewport check in a real Azure page is NOT_RUN (live Azure BLOCKED).
+
+**Next concrete step:** PM-38 (variant-specific conditional oracles), then T09 and T04.

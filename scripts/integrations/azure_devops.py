@@ -494,6 +494,15 @@ FTD_METADATA_VERSION = "FTD_METADATA_V1"
 METADATA_BLOCK = re.compile(re.escape(FTD_METADATA_VERSION) + r"(.*?)</pre>", re.S)
 
 
+def metadata_text(data: dict[str, Any], payload: dict[str, Any]) -> str:
+    """The JSON of a metadata block: compact by default (published bytes unchanged), or one key per
+    line when the plan opted into `--wrapped-metadata` (PM-37). Any JSON reader parses both; a single
+    very long value can still need scrolling."""
+    if payload.get("wrapped_metadata"):
+        return json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False)
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 def ftd_metadata(payload: dict[str, Any], export_key: str) -> dict[str, Any]:
     """Values the payload has, as they are: an absent value stays null or empty, never invented.
 
@@ -651,8 +660,8 @@ def work_item_fields(payload: dict[str, Any], export_key: str, *, step_text: str
                 f" — {payload['consolidation']['failure_note']}"] if payload.get("consolidation") else [])),
         section("Required resources", execution.get("required_resources", [])),
         section("Environment", execution.get("environment_requirements", [])),
-        "<h3>FTD metadata</h3><pre>" + FTD_METADATA_VERSION + " " + _html.escape(json.dumps(
-            ftd_metadata(payload, export_key), sort_keys=True, separators=(",", ":"), ensure_ascii=False)) + "</pre>",
+        "<h3>FTD metadata</h3><pre>" + FTD_METADATA_VERSION + " "
+        + _html.escape(metadata_text(ftd_metadata(payload, export_key), payload)) + "</pre>",
     ])
     runner_steps = ([setup_step_of(payload)] if setup_step_of(payload) else []) + list(payload.get("steps", []))
     steps = "".join(
@@ -672,7 +681,7 @@ def build_publication_plan(
     *, include_needs_review: bool = True, include_blocked: bool = True, emit: Any = None,
     rebase_unmanaged: bool = False, link_requirements: bool = False, rename_suites: bool = False,
     uncertain_keys: tuple[str, ...] | list[str] = (), layout: str = "grouped", setup_step: bool = False,
-    title_reason: bool = False, output_locale: str = "en",
+    title_reason: bool = False, output_locale: str = "en", wrapped_metadata: bool = False,
 ) -> dict[str, Any]:
     """PREPARE: read the explicit target and decide every operation. Performs only reads.
 
@@ -724,6 +733,8 @@ def build_publication_plan(
         payload = map_test_case({**case, "id": key, "tags": case.get("execution_tags", [])})
         if setup_step:
             payload["setup_step"] = True
+        if wrapped_metadata:  # PM-37 opt-in; absent otherwise, so existing payloads and hashes are unchanged
+            payload["wrapped_metadata"] = True
         if title_reason:  # PM-35 opt-in; absent otherwise, so existing payloads and hashes are unchanged
             payload["title_reason"] = True
             if language in TITLE_GAP_LABELS:

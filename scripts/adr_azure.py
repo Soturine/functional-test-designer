@@ -220,7 +220,7 @@ def adr_fields(record: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any
     if record["adr"].get("maintenance"):
         payload = {**payload, "maintenance": record["adr"]["maintenance"]}
     fields = ado.work_item_fields(payload, record["export_key"])
-    block = json.dumps(adr_metadata(record), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    block = ado.metadata_text(adr_metadata(record), payload)
     fields["System.Description"] += f"<h3>FTD ADR metadata</h3><pre>{ADR_METADATA_VERSION} {html.escape(block)}</pre>"
     return fields
 
@@ -337,6 +337,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                 layout: str = "grouped", case_context: bool = False, question_details: bool = False,
                 link_requirements: bool = False, rename_suites: bool = False,
                 rebase_unmanaged: bool = False, setup_step: bool = False, title_reason: bool = False,
+                wrapped_metadata: bool = False,
                 procedure_notes: bool = False, localized_context: bool = False) -> dict[str, Any]:
     """Read-only: plan the ADR delta, or the complete effective suite, against the explicit target.
     Zero remote writes. The v2.7.0 opt-ins of the canonical publisher (`link_requirements`,
@@ -364,7 +365,7 @@ def prepare_adr(run_dir: Path, adr_id: str, target: dict[str, Any], remote: Any,
                                       uncertain_keys=azure_publish.uncertain_creates(run_dir),
                                       link_requirements=link_requirements, rename_suites=rename_suites,
                                       rebase_unmanaged=rebase_unmanaged, setup_step=setup_step,
-                                      title_reason=title_reason,
+                                      title_reason=title_reason, wrapped_metadata=wrapped_metadata,
                                       output_locale=document.get("output_locale", "en"))
     reader = ado.ReadOnlyRemote(remote)
     project_id, plan_id = plan["target"]["project"]["id"], plan["target"]["plan"]["id"]

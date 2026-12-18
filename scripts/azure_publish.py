@@ -404,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title-reason", action="store_true",
                         help="with --prepare: a REVIEW/BLOCKED/EXPLORATORY title ends with why, from its blocking "
                              "questions or declared gaps (PM-35)")
+    parser.add_argument("--wrapped-metadata", action="store_true",
+                        help="with --prepare: write the FTD metadata JSON one key per line instead of one long line (PM-37)")
     parser.add_argument("--publish-consolidated", action="store_true",
                         help="with --prepare: publish consolidated Test Cases (front T), one result per step in the runner")
     parser.add_argument("--strict", action="store_true",
@@ -419,7 +421,8 @@ def main(argv: list[str] | None = None) -> int:
             ("--adr", args.adr), ("--review", args.review), ("--create-plan", args.create_plan),
             ("--link-requirements", args.link_requirements), ("--rename-suites", args.rename_suites),
             ("--rebase-unmanaged", args.rebase_unmanaged), ("--publish-consolidated", args.publish_consolidated),
-            ("--setup-step", args.setup_step), ("--title-reason", args.title_reason)) if value]
+            ("--setup-step", args.setup_step), ("--title-reason", args.title_reason),
+            ("--wrapped-metadata", args.wrapped_metadata)) if value]
         if prepare_only and not args.prepare:  # the plan already fixed these; never silently ignored (PM-06)
             raise PublicationError("OPTIONS_REQUIRE_PREPARE", f"{', '.join(prepare_only)} only take effect with "
                                    "--prepare; prepare again with them, then apply the new plan")
@@ -447,7 +450,8 @@ def main(argv: list[str] | None = None) -> int:
                              publish_consolidated=args.publish_consolidated, procedure_notes=args.procedure_notes,
                              localized_context=args.localized_context,
                              **({"setup_step": True} if args.setup_step else {}),
-                             **({"title_reason": True} if args.title_reason else {}))
+                             **({"title_reason": True} if args.title_reason else {}),
+                             **({"wrapped_metadata": True} if args.wrapped_metadata else {}))
             print(result["preview"])
         elif args.recover:
             plan = read_json(args.recover)
