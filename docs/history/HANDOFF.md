@@ -18,6 +18,7 @@ It lives in `docs/history/` because the repository root is reserved for entry-po
 | Last commit fully qualified locally on 3.11 **and** green in CI | `9c71382`/`e083f59` (812 OK, 6/6 packs on 3.11; CI pass) and `362ea15` on 3.11 (817 OK, 6/6), whose CI Windows run failed (fixed in `2a5d39e`, see S.6) |
 | Latest implementation commit, qualified | `e86b026` (PM-01): 825 OK and 6/6 packs on 3.11 (Windows 10); CI pass on Ubuntu and Windows (3.12) |
 | Session 3 qualification | `ad62179` (front T slice 1): full suite on 3.11 = 851 run, 1 error (a test stub missing the new `step_text` keyword, fixed in `2623820`); packs 6/6 PASS. Later commits: targeted modules only (firewall, Azure modules, handoff, profiles, docs), all OK |
+| Release candidate | `4252592` (v2.9.0, untagged): 875 OK on 3.11.18 and on 3.12.6, packs 6/6 on both, CI pass (Ubuntu, Windows). Awaiting the owner's approval |
 | HEAD | the commit that updates this file (documentation only) |
 
 Session 2 commits (oldest first): `7084a89` addendum rev. 1 · `e6a1c00` addendum rev. 2 · `362ea15` PM-29 structure-aware comparison and UNVERIFIABLE never rewrites · `03abf3d` PM-29 in three-way · `2a5d39e` HTML canonical form independent of the CPython patch · `e86b026` PM-01 adoption compares before it writes · then the ledger S.7 audit and this update.
@@ -75,7 +76,9 @@ Never run: live Azure DevOps (not authorized), Linux locally, Python 3.10, real-
 
 ## 4. Next exact point of implementation
 
-Session 3 status: items 1–5 below are done except the Q/R measured baseline (needs a real host). Next: (a) a full 3.11 matrix on the current HEAD and CI; (b) directive sections O/P (modes, local models) and the remaining front T items (ADR path carrying `consolidation`, the `risk-focused`/`hybrid` presets, T01–T13 status); (c) release preparation for the owner's approval.
+Session 3 status: the v2.9.0 release candidate is qualified (section 1). Nothing is tagged, released or merged. After the owner approves: (1) set the CHANGELOG date and the README/README.pt-BR "Published version" and `--branch v2.9.0` lines; (2) merge PR #8 into `develop`, then follow the repository's usual develop→main flow; (3) tag `v2.9.0` on the merged commit and publish the GitHub release from `docs/v2.9.0/release-notes.md`. Open items that need a real host, a live organization or owner decisions: the Q/R measured baseline, PM-30 provider semantics, T04/T07/T10, DGF-04 licensing, an opt-in single primary placement, and a 3.11 CI job.
+
+Earlier session 3 status: items 1–5 below are done except the Q/R measured baseline (needs a real host). Next: (a) a full 3.11 matrix on the current HEAD and CI; (b) directive sections O/P (modes, local models) and the remaining front T items (ADR path carrying `consolidation`, the `risk-focused`/`hybrid` presets, T01–T13 status); (c) release preparation for the owner's approval.
 
 Session 2 list (kept for reference):
 

@@ -24,10 +24,11 @@ These are unchanged: the eight gates, the 17 expansion dimensions, the public sc
 
 ### Qualification
 
-To be completed on the release candidate commit before approval. Evidence so far (Windows 10, Python 3.11.18, exit codes captured):
+Release candidate `4252592`, an isolated worktree, Windows 10, exit codes captured from each command:
 
-- `unittest discover -s tests` on `2ef6420`: **862 OK**. Six domain packs: **6/6 PASS**.
-- CI on Ubuntu and Windows (Python 3.12) for each pushed commit: see PR #8.
+- `unittest discover -s tests`: **875 OK** on Python 3.11.18 and **875 OK** on Python 3.12.6.
+- Six domain packs: **6/6 PASS** on both. The v2.4.2 firewall and the v2.6.0 baseline pass.
+- CI on Ubuntu and Windows (Python 3.12): pass for `4252592` and for every commit since `2623820`.
 
 ### Upgrade
 
