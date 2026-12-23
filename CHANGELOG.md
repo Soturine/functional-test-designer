@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Upstream maintenance policy:** `references/upstream-maintenance.md`, linked from `SKILL.md`, says how a defect of FTD found during real use is reproduced, fixed and integrated, and that it grants no authority by itself. Documentation only.
+
 ## 2.9.0 - 2026-12-18
 
 Post-v2.8.0 maintenance and publication hardening (PR #8). Release notes: [docs/v2.9.0/release-notes.md](docs/v2.9.0/release-notes.md); migration: [docs/migrations/v2.9.0.md](docs/migrations/v2.9.0.md). Tracked item by item in [docs/history/post-v2.8-maintenance-publication-hardening.md](docs/history/post-v2.8-maintenance-publication-hardening.md).
