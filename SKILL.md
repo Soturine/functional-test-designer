@@ -150,3 +150,7 @@ Generate the suite once with `/ftd-gen`; when ADRs, approved decisions, QA revie
 Finalize produces `output/` (HTML report, JSON, Markdown per Test Case) and a verified manifest. Report honestly: identifier dispositions, gap metrics (`0 gaps` only when every gap dimension is zero), open Questions, Findings, readiness, and `baseline: NOT_APPLIED` unless a benchmark baseline was loaded. Output contract: [output-contract.md](references/output-contract.md). An executor may take the optional local handoff (`python scripts/handoff.py --run <run>`): [execution-handoff.md](references/execution-handoff.md). Gates and metrics: [validation.md](references/validation.md).
 
 For selected legacy or reused test assets, apply the [migration review lenses](references/method.md#existing-plan-and-migration-review-lenses-qe-lessons) within the existing stage and publication contracts.
+
+## Defects of this skill
+
+If FTD itself misbehaves during real use, follow [references/upstream-maintenance.md](references/upstream-maintenance.md). It never authorizes a change upstream by itself: without the user's own authorization, report the finding and offer an issue or pull request.
