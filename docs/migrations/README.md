@@ -12,5 +12,6 @@ Historical compatibility and migration notes, one per release. They describe how
 | [v2.7.0](v2.7.0.md) | Migrating from v2.6.0 to v2.7.0 (maintenance, reconciliation, handoff) |
 | [v2.8.0](v2.8.0.md) | Migrating from v2.7.0 to v2.8.0 (root isolation, coverage integrity, effective publication) |
 | [v2.9.0](v2.9.0.md) | Migrating from v2.8.0 to v2.9.0 (sealed publication plans, structure-aware read-back, recovery, generation profiles) |
+| [v2.10.0](v2.10.0.md) | Migrating from v2.9.0 to v2.10.0 (more identifiers indexed, large portfolios by packet, new report page) |
 
 Background on earlier design decisions is kept in [docs/history/](../history/v2.3-simplification-report.md).
