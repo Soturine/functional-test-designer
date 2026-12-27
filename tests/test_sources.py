@@ -132,13 +132,13 @@ Descrição: notas podem ser canceladas em até 24 horas.
         matrix = "| BR-01 | TC-02 |\n| BR-02 | **TC-03**, TC-04 |\n| BR-03 | |\n| BR-04, BR-05 | Both apply |\n| Login | BR-06 |\n"
         self.assertEqual(sources.extract_identifiers(matrix, "trace.md"), [])
 
-    def test_a_definition_outside_a_table_wins_in_its_own_and_in_other_sources(self):
+    def test_a_definition_outside_a_table_wins_in_its_own_source_and_never_erases_another(self):
         prose = "BR-01 - Dispatch\nAn order is never changed.\n\nSummary\n\n| BR-01 | Orders after dispatch |\n"
         self.assertEqual([item["title"] for item in sources.extract_identifiers(prose, "a.md")], ["Dispatch"])
         records = [{"role": "FUNCTIONAL_AUTHORITY", "path": path} for path in ("a.md", "z.md")]
         index = sources.index_authority(records, {"a.md": prose, "z.md": "| BR-01 | Screen of orders |\n| BR-07 | Only here |\n"})
         self.assertEqual([(item["identifier"], item["source"], item["title"]) for item in index],
-                         [("BR-01", "a.md", "Dispatch"), ("BR-07", "z.md", "Only here")])
+                         [("BR-01", "a.md", "Dispatch"), ("z/BR-01", "z.md", "Screen of orders"), ("BR-07", "z.md", "Only here")])
         self.assertTrue(all(not key.startswith("_") for item in index for key in item))
 
     def test_locale_precedence(self) -> None:
