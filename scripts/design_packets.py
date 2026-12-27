@@ -39,7 +39,7 @@ from common import normalize_identifier, stable_digest
 # A conservative default, not a measured limit: about the obligations one Design session covered
 # in the real-host trials, with room. Override per run (`--packet-obligations`) for the host.
 MAX_PACKET_OBLIGATIONS = 120
-_MENTION = re.compile(r"[A-Za-z]{2,5}[-_ ]?\d{1,4}(?:\.\d+)*")
+_MENTION = re.compile(r"[A-Za-z]{1,5}[-_ ]?\d{1,4}(?:\.\d+)*")
 
 
 def plan(authority_index: list[dict[str, Any]], max_obligations: int = MAX_PACKET_OBLIGATIONS) -> list[dict[str, Any]]:

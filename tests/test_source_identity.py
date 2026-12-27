@@ -75,6 +75,25 @@ class SourceIdentity(unittest.TestCase):
             self.assertEqual([e["identifier"] for e in index(a=text)], ["BR-01"], text)
 
 
+    def test_a_full_stop_closes_the_identifier(self):
+        for text in ("- RF-01. O membro reserva\n", "**RF-01.** O membro reserva\n", "RF-01.** O membro reserva\n"):
+            self.assertEqual([(e["identifier"], e["title"]) for e in index(a=text)], [("RF-01", "O membro reserva")], text)
+        self.assertEqual([e["identifier"] for e in index(a="RF-01.1 Subitem da regra\n")], ["RF-01.1"])
+        self.assertEqual(index(a="Veja a regra RF-01. O membro reserva.\n"), [])
+
+
+    def test_a_requirement_ends_with_its_section(self):
+        text = ("# Doc\n\n## Cancel\n\n- FR-001: The member cancels.\n  - before the pickup\n\n### Detail\n\nIt is freed.\n\n"
+                "```\n# not a heading\n```\nStill the rule.\n\n## Deposit\n\n"
+                "The value of the deposit is not defined yet.\n")
+        entry = index(a=text)[0]
+        self.assertIn("Still the rule.", entry["excerpt"])
+        self.assertNotIn("deposit", entry["excerpt"])
+        heading = index(a="## FR-001 Cancel\n\n### Rules\n\n- one\n- two\n\n## Other\n\n- three\n")[0]
+        self.assertEqual(heading["structural_items"], 2)
+        self.assertNotIn("three", heading["excerpt"])
+
+
 class Diagnostics(unittest.TestCase):
     def diagnose(self, **texts):
         paths = {name.replace("__", "/") + ".md": text for name, text in texts.items()}
@@ -90,6 +109,17 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(state, {"a.md": "NO_IDENTIFIERS", "b.md": "IDENTIFIERS_NOT_RECOGNIZED"})
         self.assertEqual(found["indexed"], 0)
         self.assertIn("zero", found["note"].lower())
+
+    def test_short_codes_are_suggested_and_the_suggestion_works(self):
+        text = "- R1. O membro reserva\n- R2. O membro cancela\n- R3. O zelador cancela\n"
+        found = self.diagnose(a=text)
+        hint = found["sources"][0]["possible_identifiers"]
+        self.assertEqual(hint["examples"], ["R1", "R2", "R3"])
+        self.assertIn("id_pattern", found["note"])
+        self.assertEqual(len(sources.extract_identifiers(text, "a.md", hint["id_pattern"])), 3)
+        self.assertTrue(sources.identifier_mentioned("R1", ["cobre a regra R1"]))
+        two = self.diagnose(a="- A4. folha\n- B5. folha\n")
+        self.assertNotIn("possible_identifiers", two["sources"][0])
 
     def test_identifiers_cited_but_never_defined_are_named_with_their_line(self):
         found = self.diagnose(a__spec=BULLET + "\nApplies BR-09 and UTF-8.\n")

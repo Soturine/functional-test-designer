@@ -210,6 +210,16 @@ class GenerationFlowTests(unittest.TestCase):
             self.generate(bad, output_dir=str(self.run.artifacts))
 
 
+    def test_an_unusual_identifier_pattern_reaches_the_index(self) -> None:
+        (self.run.workspace / "short.md").write_text("- R1. The owner invites\n- R2. The guest joins\n", encoding="utf-8")
+        request = self.normalized(sources=[{"path": "short.md", "role": "FUNCTIONAL_AUTHORITY"}], id_pattern=r"R\d+")
+        result = self.generate(request, reading_strategy="SEQUENTIAL", output_dir=str(self.run.artifacts))
+        order = json.loads(Path(result["work_order"]).read_text(encoding="utf-8"))
+        self.assertEqual({"R1", "R2"}, {item["identifier"] for item in order["authority_identifiers"]})
+        with self.assertRaisesRegex(instructions.InstructionsError, "not a valid regular expression"):
+            self.generate(self.normalized(id_pattern="R("), output_dir=str(self.run.artifacts))
+
+
 class ChaosSeedTests(unittest.TestCase):
     def setUp(self) -> None:
         self.run = PackRun("saas-accounts")

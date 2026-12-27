@@ -130,7 +130,11 @@ IDENTIFIER_KINDS = (
 )
 DEFAULT_IDENTIFIER = r"[A-Z]{2,5}[-_]?\d{1,4}(?:\.\d+)*"
 _DEFINITION_PREFIX = r"^\s*(?:[#>*\-•●▪◦·]+\s*)?(?:\d+(?:\.\d+)*\.?\s+)?"
-_TITLE_SEPARATOR = r"\s*(?:[-–—:|)]\s*|\s+)"
+# A full stop closes the identifier only before a space or closing emphasis (`RF-01. Title`,
+# `**RF-01.** Title`), so `RF-01.1` stays one identifier.
+_TITLE_SEPARATOR = r"\s*(?:[-–—:|)]\s*|\.(?=\s|\*\*)\s*|\s+)"
+# One capital letter and a number (`R1`, `F12`): too common to index by default, enough to suggest.
+_SHORT_IDENTIFIER = r"[A-Z]\d{1,3}(?:\.\d+)*"
 _STRUCTURAL_ITEM = re.compile(r"^\s*(?:[•●▪◦·*\-]\s+|\d{1,2}[.)]\s+\S)")
 
 
@@ -473,6 +477,23 @@ def extract_identifiers(text: str, path: str, pattern: str | None = None) -> lis
             for entry in _definitions(text, path, pattern)]
 
 
+def _heading_levels(lines: list[str]) -> list[int]:
+    """The Markdown heading level of each line (0: not a heading); fenced code has none."""
+    levels, fenced = [], False
+    for line in lines:
+        if re.match(r"\s*(```|~~~)", line):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"(#{1,6})\s", line)
+        levels.append(len(heading[1]) if heading else 0)
+    return levels
+
+
+def _section_end(levels: list[int], number: int, limit: int) -> int:
+    """Where the section holding line `number` ends: the next heading of its level or above."""
+    level = next((levels[index] for index in range(number, -1, -1) if levels[index]), 0)
+    return next((index for index in range(number + 1, limit) if 0 < levels[index] <= level), limit)
+
+
 def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, Any]]:
     """The definitions of one source; `_table` marks those found only in a table row.
 
@@ -494,8 +515,10 @@ def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, An
         if match and not re.match(r"^[,;]", match.group("title")):
             starts.append((number, match.group("id"), _clean_title(match.group("title"))))
     by_key: dict[str, list[dict[str, Any]]] = {}
+    levels = _heading_levels(lines)
     for position, (number, raw_id, title) in enumerate(starts):
         end = starts[position + 1][0] if position + 1 < len(starts) else min(len(lines), number + 40)
+        end = _section_end(levels, number, end)  # the next section's text is not this requirement's
         body = " ".join(value.strip() for value in lines[number:end] if value.strip())
         # A definition packed between other definitions (a table of contents) names the
         # title; the occurrence that stands alone carries the content.
@@ -623,7 +646,12 @@ def authority_diagnostics(
             state = "INDEXED"
         else:
             state = "IDENTIFIERS_NOT_RECOGNIZED" if named else "NO_IDENTIFIERS"
-        states.append({"source": path, "state": state, "indexed": counts.get(path, 0)})
+        entry = {"source": path, "state": state, "indexed": counts.get(path, 0)}
+        if state == "NO_IDENTIFIERS" and not pattern:
+            short = [e["identifier"] for e in extract_identifiers(texts[path], path, _SHORT_IDENTIFIER)]
+            if len(short) >= 3:
+                entry["possible_identifiers"] = {"examples": short[:5], "id_pattern": _SHORT_IDENTIFIER}
+        states.append(entry)
     doubts = [{"identifier": e["identifier"], "source": e["source"], "line": e["line"],
                "also_defined_as": [v for v in defined[normalize_identifier(e["local_identifier"])] if v != e["identifier"]]}
               for e in index if e.get("identity")]
@@ -634,6 +662,9 @@ def authority_diagnostics(
             "obligations a requirement with source_refs, or a Question.")
     if not index:
         note = "Zero identifiers were indexed: identifier coverage proves nothing in this run. " + note
+    if any("possible_identifiers" in entry for entry in pending):
+        note += (" Where possible_identifiers are requirement codes, start again with that id_pattern "
+                 "(normalized request, or --id-pattern) before designing.")
     return {"indexed": len(index), "sources": pending, "cited_not_defined": cited,
             "identity_to_confirm": doubts, "note": note}
 
@@ -834,7 +865,7 @@ def check_source_refs(
 
 def identifier_mentioned(identifier: str, texts: Iterable[str]) -> bool:
     key = normalize_identifier(identifier)
-    pattern = re.compile(r"[A-Za-z]{2,5}[-_ ]?\d{1,4}(?:\.\d+)*")
+    pattern = re.compile(r"[A-Za-z]{1,5}[-_ ]?\d{1,4}(?:\.\d+)*")
     for text in texts:
         if any(normalize_identifier(match.group(0)) == key for match in pattern.finditer(text)):
             return True
