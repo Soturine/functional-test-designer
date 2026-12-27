@@ -2272,6 +2272,12 @@ def _work_order(run_dir: Path) -> Path:
                 ]}
         else:
             order["authority_identifiers"] = source_state["authority_index"]
+        texts = {r["path"]: path.read_text(encoding="utf-8") for r in source_state["records"]
+                 if (path := run_dir / "authority-text" / (reading_stage.source_key(r["path"]) + ".txt")).is_file()}
+        diagnosis = sources.authority_diagnostics(source_state["records"], texts, source_state["authority_index"],
+                                                  run.get("id_pattern"))
+        if diagnosis:
+            order["authority_diagnostics"] = diagnosis
         order["domain_dimensions"] = list(design_stage.DOMAIN_DIMENSIONS)
     elif stage == "expansion":
         design = _result(run_dir, "design")

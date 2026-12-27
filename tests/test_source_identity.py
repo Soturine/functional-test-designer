@@ -1,0 +1,134 @@
+"""FTD-DF-01: an obligation may not disappear because another source uses the same identifier.
+
+Every case here is about the denominator of coverage: what is indexed, what is left as an
+ambiguity for the agent, and what the run says when it could not recognize anything.
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import pipeline  # noqa: E402
+import sources  # noqa: E402
+
+BULLET = "# Checkout\n\n- **FR-001**: Checkout must succeed.\n"
+TABLE = "# Refunds\n\n| ID | Rule |\n| --- | --- |\n| FR-001 | Refund must preserve audit. |\n"
+
+
+def index(**texts):
+    paths = {name.replace("__", "/") + ".md": text for name, text in texts.items()}
+    records = [{"role": "FUNCTIONAL_AUTHORITY", "path": path} for path in paths]
+    return sources.index_authority(records, paths)
+
+
+def seen(entries):
+    return {(e["identifier"], e["source"], e["title"]) for e in entries}
+
+
+class SourceIdentity(unittest.TestCase):
+    def test_a_table_rule_survives_another_source_with_the_same_identifier(self):
+        found = index(specs__a__spec=BULLET, specs__b__spec=TABLE)
+        self.assertEqual(seen(found), {("FR-001", "specs/a/spec.md", "Checkout must succeed"),
+                                       ("b/FR-001", "specs/b/spec.md", "Refund must preserve audit")})
+        kept = next(e for e in found if e["source"] == "specs/b/spec.md")
+        self.assertEqual(kept["local_identifier"], "FR-001")
+        self.assertEqual(kept["identity"], "TABLE_ROW_REPEATS_IDENTIFIER")
+        self.assertNotIn("identity", next(e for e in found if e["source"] == "specs/a/spec.md"))
+
+    def test_order_of_the_sources_does_not_matter(self):
+        self.assertEqual(seen(index(a__spec=TABLE, b__spec=BULLET)),
+                         {("a/FR-001", "a/spec.md", "Refund must preserve audit"),
+                          ("FR-001", "b/spec.md", "Checkout must succeed")})
+
+    def test_two_tables_and_two_bullets_are_qualified_without_a_doubt(self):
+        for left, right in ((TABLE, TABLE.replace("Refund", "Return")), (BULLET, BULLET.replace("Checkout", "Cart"))):
+            found = index(a__spec=left, b__spec=right)
+            self.assertEqual({e["identifier"] for e in found}, {"a/FR-001", "b/FR-001"})
+            self.assertTrue(all("identity" not in e for e in found))
+
+    def test_a_summary_that_names_its_source_and_repeats_the_title_is_not_a_second_rule(self):
+        summary = "Rules are defined in [checkout](a/spec.md).\n\n| FR-001 | Checkout must succeed. |\n"
+        self.assertEqual(seen(index(a__spec=BULLET, z__index=summary)),
+                         {("FR-001", "a/spec.md", "Checkout must succeed")})
+
+    def test_a_source_that_is_only_mentioned_does_not_absorb_a_different_rule(self):
+        other = "See a/spec.md for checkout.\n\n" + TABLE
+        self.assertIn("b/FR-001", {e["identifier"] for e in index(a__spec=BULLET, b__spec=other)})
+
+    def test_the_same_words_without_a_reference_are_kept(self):
+        same = "| FR-001 | Checkout must succeed. |\n"
+        self.assertEqual(len(index(a__spec=BULLET, b__spec=same)), 2)
+
+    def test_a_row_and_its_definition_in_one_file_stay_one_rule(self):
+        self.assertEqual(len(index(a__spec=BULLET + "\n| FR-001 | Checkout |\n")), 1)
+
+    def test_contradictory_rules_are_both_kept(self):
+        found = index(a__v="## BR-02 - Refund within 30 days\n\nText.\n", b__v="| BR-02 | Refund within 7 days |\n")
+        self.assertEqual({e["title"] for e in found}, {"Refund within 30 days", "Refund within 7 days"})
+
+    def test_table_forms(self):
+        for text in ("BR-01 | An order never changes\n", "| **BR-01** | An order never changes |\n",
+                     "| BR-01 | An order never changes | Must |\n", "| `BR-01` | Usa `a \\| b` sem alterar |\n"):
+            self.assertEqual([e["identifier"] for e in index(a=text)], ["BR-01"], text)
+
+
+class Diagnostics(unittest.TestCase):
+    def diagnose(self, **texts):
+        paths = {name.replace("__", "/") + ".md": text for name, text in texts.items()}
+        records = [{"role": "FUNCTIONAL_AUTHORITY", "path": path, "status": "READ"} for path in paths]
+        return sources.authority_diagnostics(records, paths, sources.index_authority(records, paths))
+
+    def test_a_fully_indexed_authority_says_nothing(self):
+        self.assertEqual(self.diagnose(a__spec=BULLET), {})
+
+    def test_a_source_without_identifiers_differs_from_one_not_recognized(self):
+        found = self.diagnose(a="Orders are kept for five years.\n", b="Order\n\nBR-07, see the policy.\n")
+        state = {e["source"]: e["state"] for e in found["sources"]}
+        self.assertEqual(state, {"a.md": "NO_IDENTIFIERS", "b.md": "IDENTIFIERS_NOT_RECOGNIZED"})
+        self.assertEqual(found["indexed"], 0)
+        self.assertIn("zero", found["note"].lower())
+
+    def test_identifiers_cited_but_never_defined_are_named_with_their_line(self):
+        found = self.diagnose(a__spec=BULLET + "\nApplies BR-09 and UTF-8.\n")
+        self.assertEqual(found["cited_not_defined"], [{"identifier": "BR-09", "source": "a/spec.md", "line": 5}])
+
+    def test_an_identifier_after_the_first_column_is_reported_not_guessed(self):
+        found = self.diagnose(a="| Priority | ID | Rule |\n|---|---|---|\n| Must | FR-003 | Export the report |\n")
+        self.assertEqual(found["cited_not_defined"][0]["identifier"], "FR-003")
+
+    def test_a_repeated_identifier_is_listed_for_a_decision(self):
+        found = self.diagnose(a__spec=BULLET, b__spec=TABLE)
+        self.assertEqual(found["identity_to_confirm"],
+                         [{"identifier": "b/FR-001", "source": "b/spec.md", "line": 5, "also_defined_as": ["FR-001"]}])
+
+    def test_unread_authority_is_named(self):
+        records = [{"role": "FUNCTIONAL_AUTHORITY", "path": "scan.pdf", "status": "PENDING_NATIVE_READING"}]
+        found = sources.authority_diagnostics(records, {}, [])
+        self.assertEqual(found["sources"][0]["state"], "NO_TEXT_YET")
+
+
+class WorkOrder(unittest.TestCase):
+    def start(self, files):
+        workspace = Path(tempfile.mkdtemp())
+        for name, text in files.items():
+            (workspace / name).parent.mkdir(parents=True, exist_ok=True)
+            (workspace / name).write_text(text, encoding="utf-8")
+        chosen = [{"path": str(workspace / name), "role": "FUNCTIONAL_AUTHORITY"} for name in files]
+        run = pipeline.start_run(workspace=workspace, sources_selected=chosen, artifact_root=workspace / "out",
+                                 run_id="identity", reading={"strategy": "SEQUENTIAL"})
+        return json.loads(Path(run["work_order"]).read_text(encoding="utf-8"))
+
+    def test_the_design_work_order_shows_the_doubt_and_both_rules(self):
+        order = self.start({"specs/a/spec.md": BULLET, "specs/b/spec.md": TABLE})
+        self.assertEqual({e["identifier"] for e in order["authority_identifiers"]}, {"FR-001", "b/FR-001"})
+        self.assertEqual(order["authority_diagnostics"]["identity_to_confirm"][0]["identifier"], "b/FR-001")
+
+    def test_a_clean_run_has_no_new_field(self):
+        self.assertNotIn("authority_diagnostics", self.start({"specs/a/spec.md": BULLET}))
+
+
+if __name__ == "__main__":
+    unittest.main()

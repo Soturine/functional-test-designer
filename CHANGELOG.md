@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **Identifiers defined in Markdown tables:** a row such as `| BR-01 | Rule |` in functional authority is now indexed as a definition. Before, a document that keeps its rules in a table indexed no identifiers, so coverage was accounted against nothing and no warning said so. A row that only cites (`| BR-01 | TC-02 |`) defines nothing, and a definition outside a table always wins, in the same file or another. Runs already started keep their index.
+- **Identifiers defined in Markdown tables:** a row such as `| BR-01 | Rule |` in functional authority is now indexed as a definition. Before, a document that keeps its rules in a table indexed no identifiers, so coverage was accounted against nothing and no warning said so. A row that only cites (`| BR-01 | TC-02 |`) defines nothing, and a definition outside a table wins in the same file. Runs already started keep their index.
+- **A rule no longer disappears when another source uses its identifier (FTD-DF-01):** with `- **FR-001**: ...` in one spec and `| FR-001 | ... |` in another, only the first was indexed, so the second rule left the coverage denominator in silence. The row is now kept with a source-qualified identifier and `identity: TABLE_ROW_REPEATS_IDENTIFIER`; the design agent covers it or disposes of it (`SUPERSEDED_BY_AUTHORITY` when it only summarizes the other). The identifier defined outside a table keeps its plain form. Only a row that repeats the title in a source that names the defining file is taken as its summary.
+- **The design work order says what the index could not settle:** `authority_diagnostics` lists authority sources with no identifier or none recognized, identifiers cited but never defined (with line), repeated identifiers to confirm, and says when zero identifiers were indexed. It appears only when there is something to report.
 - **Upstream maintenance policy:** `references/upstream-maintenance.md`, linked from `SKILL.md`, says how a defect of FTD found during real use is reproduced, fixed and integrated, and that it grants no authority by itself. Documentation only.
 
 ## 2.9.0 - 2026-12-18
