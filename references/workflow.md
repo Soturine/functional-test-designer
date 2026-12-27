@@ -101,7 +101,10 @@ Many lightweight readers read faster; one main model decides.
 
 When the authority index holds more than `MAX_PACKET_OBLIGATIONS` identifiers (default 120; `start_run(packet_obligations=N)` overrides it per run), the design work order lists `design_packets` instead of the whole identifier list. Design is still one official stage, accepted whole through every gate.
 
-- **Packets.** Whole functional-authority sources in path order; a source is never split. Runs that fit one context get no packets and behave as before.
+- **Packets.** Whole functional-authority sources; a source is never split. Runs that fit one context get no packets and behave as before.
+  - Sources that name each other (path, folder, "feature 012") or apply the same rule go together. `grouped_by` says which rules and how many dependencies relate a packet, and how many point to another packet: that is where the central agent looks first.
+  - Path order stays whenever grouping would give more packets or more references between packets. A run started before this rule keeps its path-order packets.
+- **Agents.** `agent_plan.py` lists each packet still to draft as one unit with its wave. Drafting may be parallel; the merge and Design itself stay with one agent. Few agents, or one, is normal: every worker reloads shared context.
 - **Context per packet.** `stage_packet.py --packet P` returns:
   - the packet's obligations, which name their line, because the source text travels whole;
   - the identifiers its text cites that other packets define (shared rules arrive this way, with their official excerpt);

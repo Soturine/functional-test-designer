@@ -99,8 +99,7 @@ def _design_packet(run_dir: Path, stage: str, order: dict[str, Any], name: str) 
         raise PacketError("NOT_A_PACKET_STAGE", "packets split the design stage only")
     run, source_state = pipeline._load(run_dir)
     try:
-        design_packets.find(design_packets.plan(source_state["authority_index"], int(
-            run.get("packet_obligations") or design_packets.MAX_PACKET_OBLIGATIONS)), [name])
+        design_packets.find(pipeline.run_packets(run_dir, run, source_state), [name])
         chosen = pipeline.design_packet_states(run_dir, run, source_state, only={name})[0]
     except ValueError as exc:
         raise PacketError("UNKNOWN_PACKET", str(exc)) from exc

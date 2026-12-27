@@ -447,6 +447,8 @@ def start_run(
         **({"supersedes": supersedes} if supersedes else {}),
         **({"derived_from": derivation} if derivation else {}),
         **({"packet_obligations": int(packet_obligations)} if packet_obligations else {}),
+        # a run started before this field keeps its path-order packets, so its checked fragments stay valid
+        "packet_order": design_packets.RELATIONS,
         # front T: recorded only when it is not the legacy default, so legacy runs stay byte-identical
         **({"profile": dict(profile)} if not profiles_stage.is_default(profile) else {}),
         # DGF-07: the model the user requested per stage, only when one was requested
@@ -881,6 +883,16 @@ def _fragment_path(run_dir: Path, packet: str) -> Path:
     return draft_path(run_dir, "design").parent / "design-packets" / f"{packet}.json"
 
 
+def run_packets(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any],
+                texts: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """The packets of this run, always partitioned the way the run started."""
+    bound = int(run.get("packet_obligations") or design_packets.MAX_PACKET_OBLIGATIONS)
+    index = source_state["authority_index"]
+    if run.get("packet_order") != design_packets.RELATIONS or len(index) <= bound:
+        return design_packets.plan(index, bound)
+    return design_packets.plan(index, bound, texts if texts is not None else _authority_texts(run_dir, source_state["records"]))
+
+
 def design_packet_states(run_dir: Path, run: dict[str, Any] | None = None, source_state: dict[str, Any] | None = None,
                          texts: dict[str, str] | None = None, only: set[str] | None = None) -> list[dict[str, Any]]:
     """The run's design packets, each with its scope, input digest and fragment state:
@@ -890,10 +902,10 @@ def design_packet_states(run_dir: Path, run: dict[str, Any] | None = None, sourc
     if run is None or source_state is None:
         run, source_state = _load(run_dir)
     index = source_state["authority_index"]
-    packets = design_packets.plan(index, int(run.get("packet_obligations") or design_packets.MAX_PACKET_OBLIGATIONS))
+    texts = texts if texts is not None else _authority_texts(run_dir, source_state["records"])
+    packets = run_packets(run_dir, run, source_state, texts)
     if not packets:
         return []
-    texts = texts if texts is not None else _authority_texts(run_dir, source_state["records"])
     # Only what reaches Design invalidates a fragment: granularity, and the hybrid rule (MIXED with a
     # consolidating granularity). A modality or design-scope change keeps every checked packet.
     effective = profiles_stage.effective(run.get("profile"))
@@ -918,8 +930,7 @@ def _design_packet(run_dir: Path, run: dict[str, Any], source_state: dict[str, A
     names = [str(b).strip() for b in batch if str(b).strip()]
     if len(names) != 1:
         raise ValueError("a design batch is exactly one packet of the work order's design_packets")
-    design_packets.find(design_packets.plan(source_state["authority_index"], int(run.get("packet_obligations")
-                                            or design_packets.MAX_PACKET_OBLIGATIONS)), names)  # unknown name: refused
+    design_packets.find(run_packets(run_dir, run, source_state, texts), names)  # unknown name: refused
     return design_packet_states(run_dir, run, source_state, texts, only=set(names))[0]
 
 
@@ -2255,7 +2266,7 @@ def _work_order(run_dir: Path) -> Path:
                                 or e["status"] not in {"READ", "TRANSCRIBED"}]
             order["sources_omitted"] = "context and evidence sources that were read are listed per packet"
             order["design_packets"] = {
-                "packets": [{k: p[k] for k in ("packet", "sources", "obligations", "fragment")}
+                "packets": [{k: p[k] for k in ("packet", "sources", "obligations", "grouped_by", "fragment") if k in p}
                             | {"cited_from_other_packets": len(p["scope"]["references"])} for p in packets],
                 "steps": [
                     "For each packet not VALID: python scripts/stage_packet.py --run <run> --packet <P> gives its "

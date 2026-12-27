@@ -194,6 +194,24 @@ class DesignPacketTests(unittest.TestCase):
         pipeline.submit_stage(self.run_dir, "design", payload)
         self.assertEqual("expansion", json.loads((self.run_dir / "run-state.json").read_text(encoding="utf-8"))["next_stage"])
 
+    def test_agents_draft_the_packets_and_one_agent_reconciles(self) -> None:
+        plan = agent_plan.plan(self.run_dir, host_max_agents=8, min_items_per_agent=1)
+        self.assertEqual(("PARALLEL", 2, ["P1", "P2"]), (plan["mode"], plan["agents"], [u["unit"] for u in plan["units"]]))
+        self.assertIn("design-merge", plan["reconciliation"])
+        self.assertEqual("SEQUENTIAL", agent_plan.plan(self.run_dir, allowance="limited", min_items_per_agent=1)["mode"])
+        pipeline.submit_stage(self.run_dir, "design", FRAGMENT, check=True, batch=["P2"])
+        pipeline._work_order(self.run_dir)
+        self.assertEqual(["P1"], [u["unit"] for u in agent_plan.plan(self.run_dir)["units"]])  # a checked packet is not redone
+        pipeline.submit_stage(self.run_dir, "design", self.run.pack["stages"]["design"], check=True, batch=["P1"])
+        pipeline._work_order(self.run_dir)
+        self.assertEqual("CENTRAL", agent_plan.plan(self.run_dir)["mode"])  # only the reconciliation is left
+
+    def test_a_run_started_in_path_order_keeps_its_packets(self) -> None:
+        run, state = pipeline._load(self.run_dir)
+        self.assertIn("grouped_by", pipeline.run_packets(self.run_dir, run, state)[0])
+        earlier = pipeline.run_packets(self.run_dir, {k: v for k, v in run.items() if k != "packet_order"}, state)
+        self.assertEqual(design_packets.plan(state["authority_index"], run["packet_obligations"]), earlier)
+
     def test_a_batch_names_exactly_one_known_packet(self) -> None:
         whole = self.run.pack["stages"]["design"]
         for batch in (["P9"], ["P1", "P2"]):
@@ -201,6 +219,35 @@ class DesignPacketTests(unittest.TestCase):
                 pipeline.submit_stage(self.run_dir, "design", whole, check=True, batch=batch)
         with self.assertRaises(ValueError):
             pipeline.submit_stage(self.run_dir, "design", whole, batch=["P1"])  # never recorded as the stage
+
+    def portfolio(self, bodies: dict[str, str], bound: int = 2) -> list[dict]:
+        texts = {f"specs/{name}/spec.md": f"- **FR-001**: Rule of {name}.\n{body}" for name, body in bodies.items()}
+        index = [{"identifier": f"{name}/FR-001", "local_identifier": "FR-001", "source": f"specs/{name}/spec.md"}
+                 for name in bodies]
+        return design_packets.plan(index, bound, texts)
+
+    def test_features_that_need_each_other_share_a_packet(self) -> None:
+        packets = self.portfolio({"001-cart": "", "002-stock": "", "003-pay": "- Requires feature 001.\n",
+                                  "004-lots": "- See specs/002-stock/spec.md.\n"})
+        self.assertEqual([["specs/001-cart/spec.md", "specs/003-pay/spec.md"],
+                          ["specs/002-stock/spec.md", "specs/004-lots/spec.md"]], [p["sources"] for p in packets])
+        self.assertEqual([1, 1], [p["grouped_by"]["dependencies_inside"] for p in packets])
+        self.assertEqual([0, 0], [p["grouped_by"]["dependencies_on_other_packets"] for p in packets])
+
+    def test_sources_under_the_same_rule_share_a_packet_and_every_source_is_kept_once(self) -> None:
+        texts = {"a.md": "SR-01: Limit. SR-02: Tone.", "b.md": "X-1", "c.md": "Applies SR-02. X-2", "d.md": "X-3"}
+        index = [{"identifier": i, "source": s} for s, i in
+                 (("a.md", "SR-01"), ("a.md", "SR-02"), ("b.md", "X-1"), ("c.md", "X-2"), ("d.md", "X-3"))]
+        packets = design_packets.plan(index, 3, texts)
+        self.assertEqual([["a.md", "c.md"], ["b.md", "d.md"]], [p["sources"] for p in packets])
+        self.assertEqual(1, len(packets[0]["grouped_by"]["shared_identifiers"]))
+
+    def test_a_cycle_and_a_group_larger_than_the_bound_still_partition(self) -> None:
+        ring = {f"{n:03d}-f": f"- Requires feature {(n % 5) + 1:03d}.\n" for n in range(1, 6)}
+        packets = self.portfolio(ring)
+        self.assertEqual(sorted(f"specs/{n}/spec.md" for n in ring), sorted(s for p in packets for s in p["sources"]))
+        self.assertTrue(all(p["obligations"] <= 2 for p in packets))
+        self.assertEqual(3, len(packets))
 
     def test_small_runs_have_no_packets(self) -> None:
         self.assertEqual([], design_packets.plan([{"identifier": "A-1", "source": "a.md"}] * 5, 10))

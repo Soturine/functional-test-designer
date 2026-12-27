@@ -1,0 +1,54 @@
+{
+ "schema": "ftd-scale-measure/1",
+ "python": "3.12.6",
+ "platform": "Windows",
+ "note": "runtime only; no model tokens, cost or quality are measured here",
+ "sizes": [
+  {
+   "features": 300,
+   "files": 2422,
+   "corpus_bytes": 645708,
+   "start_seconds": 19.9,
+   "files_in_scope": 1822,
+   "distinct_reads": 1197,
+   "identifiers": {
+    "expected": 1710,
+    "indexed": 1710,
+    "missing": 0,
+    "unexpected": 0,
+    "source_qualified": 1690
+   },
+   "reading_plan": {
+    "units": 9,
+    "shards": 2,
+    "agents": 4,
+    "waves": 3,
+    "largest_unit_lines": 5834
+   },
+   "design_packets": {
+    "path_order": {
+     "packets": 15,
+     "largest": 120,
+     "cited_from_other_packets": 239,
+     "dependencies": 594,
+     "dependencies_cut": 513
+    },
+    "this_run": {
+     "packets": 15,
+     "largest": 120,
+     "cited_from_other_packets": 210,
+     "dependencies": 594,
+     "dependencies_cut": 315
+    }
+   },
+   "work_order_bytes": 827477,
+   "authority_index_bytes": 638923,
+   "corpus_cases": {
+    "duplicates": 8,
+    "divergences": 5,
+    "revisions": 7,
+    "hostile": 6
+   }
+  }
+ ]
+}
