@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="[[en||pt-BR]]">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self' 'unsafe-inline';img-src 'self' data:;font-src 'self';frame-src 'self';base-uri 'none';form-action 'none'">
+<title>[[{{title_en}}||{{title_pt}}]]</title>
+<meta name="description" content="[[{{about_en}}||{{about_pt}}]]">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="{{here}}">
+<link rel="alternate" hreflang="en" href="{{url}}">
+<link rel="alternate" hreflang="pt" href="{{url}}pt/">
+<link rel="alternate" hreflang="x-default" href="{{url}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="[[{{title_en}}||{{title_pt}}]]">
+<meta property="og:description" content="[[{{about_en}}||{{about_pt}}]]">
+<meta property="og:url" content="{{here}}">
+<meta property="og:image" content="{{url}}assets/social.png">
+<meta property="og:locale" content="[[en_US||pt_BR]]">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{{root}}assets/mark.svg" type="image/svg+xml">
+<link rel="preload" href="{{root}}assets/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<script src="{{root}}assets/head.js"></script>
+<link rel="stylesheet" href="{{root}}assets/base.css">
+<link rel="stylesheet" href="{{root}}assets/theme.css">
+</head>
+<body>
+<a class="skip" href="#main">[[Skip to the content||Pular para o conteúdo]]</a>
+<header class="top">
+  <a class="brand" href="#main"><img src="{{root}}assets/mark.svg" alt="" width="30" height="30"><span>{{name}}</span></a>
+  <nav aria-label="[[Sections||Seções]]">
+    <a href="#how">[[How it works||Como funciona]]</a>
+    <a href="#modes">[[What you can ask||O que pedir]]</a>
+    <a href="#report">[[Real report||Relatório real]]</a>
+    <a href="#install">[[Install||Instalar]]</a>
+  </nav>
+  <div class="tools">
+    <a class="lang" data-lang="[[pt||en]]" hreflang="[[pt||en]]" lang="[[pt||en]]" href="[[pt/||../]]">[[Português||English]]</a>
+    <button type="button" class="theme" id="theme" aria-label="[[Switch between light and dark||Alternar entre claro e escuro]]"><span aria-hidden="true"></span></button>
+    <a class="gh" href="{{repo}}">GitHub</a>
+  </div>
+</header>
+<main id="main">
+{{>page}}
+<section class="band family" id="family">
+  <div class="wrap">
+    <h2>[[Three tools, one line from document to proof||Três ferramentas, uma linha do documento à prova]]</h2>
+    <p class="lead">[[Each one works alone. Together, the identity of a requirement survives from the document to the test result, so you can always walk back.||Cada uma funciona sozinha. Juntas, a identidade de um requisito sobrevive do documento ao resultado do teste, e sempre dá para fazer o caminho de volta.]]</p>
+    <ol class="line" data-here="{{key}}">
+      <li class="pbd"><a href="https://soturine.github.io/product-backlog-designer/[[||pt/]]"><strong>Product Backlog Designer</strong><span>[[Turns documents into a backlog where every item shows where it came from.||Transforma documentos em um backlog em que cada item mostra de onde veio.]]</span></a></li>
+      <li class="ftd"><a href="https://soturine.github.io/functional-test-designer/[[||pt/]]"><strong>Functional Test Designer</strong><span>[[Turns rules into test cases, and gaps into questions.||Transforma regras em casos de teste, e lacunas em perguntas.]]</span></a></li>
+      <li class="fte"><a href="https://soturine.github.io/functional-test-executor/[[||pt/]]"><strong>Functional Test Executor</strong><span>[[Runs the tests and only confirms what the evidence proves.||Executa os testes e só confirma o que a evidência prova.]]</span></a></li>
+    </ol>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <p><strong>{{name}}</strong> {{version}}. [[Open source, {{license}} License.||Código aberto, licença {{license}}.]]</p>
+    <p>[[Designed and built by||Projetado e desenvolvido por]] <a href="https://github.com/Soturine">Soturine</a>. [[This page is rebuilt from the repository on every change to||Esta página é refeita a partir do repositório a cada mudança na]] <code>main</code>.</p>
+    <ul>
+      <li><a href="{{repo}}">[[Source code||Código-fonte]]</a></li>
+      <li><a href="{{repo}}/blob/main/[[README.md||README.pt-BR.md]]">README</a></li>
+      <li><a href="{{repo}}/blob/main/CHANGELOG.md">[[What changed||O que mudou]]</a></li>
+      <li><a href="{{repo}}/issues">[[Report a problem||Relatar um problema]]</a></li>
+    </ul>
+  </div>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="{{root}}assets/app.js" defer></script>
+<script src="demo.js" defer></script>
+</body>
+</html>

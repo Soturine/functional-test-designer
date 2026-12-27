@@ -39,7 +39,7 @@ NAME = "functional-test-designer"
 RUNTIME_FILES = ("SKILL.md", "VERSION", "LICENSE", "ATTRIBUTION.md", "requirements.txt", "docs/instructions.md")
 RUNTIME_DIRS = ("scripts", "references", "entrypoints", "schemas", "benchmarks/domains",
                 ".claude/commands", ".cursor/commands")
-OMITTED = ("README.md", "README.pt-BR.md", "CHANGELOG.md", "docs (except docs/instructions.md)", "examples", "tests",
+OMITTED = ("README.md", "README.pt-BR.md", "CHANGELOG.md", "AGENTS.md", "site", "docs (except docs/instructions.md)", "examples", "tests",
            "benchmarks (except benchmarks/domains)")
 SKIPPED_PARTS = {"__pycache__", ".pytest_cache", ".mypy_cache"}
 SKIPPED_SUFFIXES = {".pyc", ".pyo"}

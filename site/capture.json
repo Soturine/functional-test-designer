@@ -1,0 +1,136 @@
+[
+  {
+    "to": "site/assets/social.png",
+    "size": [
+      1200,
+      630
+    ],
+    "steps": [
+      {
+        "open": "",
+        "wait": 4500
+      },
+      {
+        "script": "document.querySelector('.top').hidden = true",
+        "wait": 200
+      }
+    ]
+  },
+  {
+    "to": "docs/screenshots/site-light.png",
+    "size": [
+      1440,
+      900
+    ],
+    "steps": [
+      {
+        "open": "",
+        "wait": 6000
+      }
+    ]
+  },
+  {
+    "to": "docs/screenshots/site-dark.png",
+    "size": [
+      1440,
+      900
+    ],
+    "theme": "dark",
+    "lang": "pt-BR",
+    "steps": [
+      {
+        "open": "pt/",
+        "wait": 8000
+      }
+    ]
+  },
+  {
+    "to": "docs/screenshots/report-summary.png",
+    "size": [
+      1360,
+      900
+    ],
+    "steps": [
+      {
+        "open": "example/report.html",
+        "wait": 1500
+      }
+    ]
+  },
+  {
+    "to": "docs/screenshots/demo.gif",
+    "size": [
+      1100,
+      640
+    ],
+    "lang": "en-US",
+    "steps": [
+      {
+        "open": "",
+        "wait": 0
+      },
+      {
+        "script": "document.querySelector('.top').hidden = true; document.querySelector('.head').hidden = true",
+        "wait": 8200
+      },
+      {
+        "click": "#case button",
+        "wait": 2800
+      },
+      {
+        "open": "example/report.html",
+        "wait": 0
+      },
+      {
+        "script": "document.querySelector('.topbar, header').style.position = 'static'; scrollTo(0, 70)",
+        "wait": 2800
+      },
+      {
+        "click": ".dots i[data-case=TC-003]",
+        "wait": 3200
+      },
+      {
+        "script": "document.documentElement.dataset.theme = 'dark'",
+        "wait": 2000
+      }
+    ]
+  },
+  {
+    "to": "docs/screenshots/demo.pt.gif",
+    "size": [
+      1100,
+      640
+    ],
+    "lang": "pt-BR",
+    "steps": [
+      {
+        "open": "pt/",
+        "wait": 0
+      },
+      {
+        "script": "document.querySelector('.top').hidden = true; document.querySelector('.head').hidden = true",
+        "wait": 8200
+      },
+      {
+        "click": "#case button",
+        "wait": 2800
+      },
+      {
+        "open": "example/report.html",
+        "wait": 0
+      },
+      {
+        "script": "document.querySelector('.topbar, header').style.position = 'static'; scrollTo(0, 70)",
+        "wait": 2800
+      },
+      {
+        "click": ".dots i[data-case=TC-003]",
+        "wait": 3200
+      },
+      {
+        "script": "document.documentElement.dataset.theme = 'dark'",
+        "wait": 2000
+      }
+    ]
+  }
+]

@@ -1,0 +1,23 @@
+{
+  "values": {
+    "key": "ftd",
+    "license": "MIT",
+    "name": "Functional Test Designer",
+    "url": "https://soturine.github.io/functional-test-designer/",
+    "repo": "https://github.com/Soturine/functional-test-designer",
+    "title_en": "Functional Test Designer: from a rule to the tests that can break it",
+    "title_pt": "Functional Test Designer: da regra aos testes que podem quebrá-la",
+    "about_en": "An open source skill for AI coding agents. It reads the documents you select and designs functional test cases with steps, expected results and the rule each one proves.",
+    "about_pt": "Uma skill de código aberto para agentes de IA. Lê os documentos que você seleciona e desenha casos de teste funcionais com passos, resultados esperados e a regra que cada um comprova."
+  },
+  "facts": {
+    "version": {"files": ["VERSION"], "find": "^(\\d+\\.\\d+\\.\\d+)"},
+    "tests": {"files": ["tests/**/*.py"], "find": "^\\s*def test_", "count": true},
+    "commands": {"files": [".claude/commands/ftd-*.md"], "find": "\\A.", "count": true},
+    "domains": {"files": ["benchmarks/domains/*.json"], "find": "\\A.", "count": true}
+  },
+  "copy": {
+    "examples/expected-output/report.html": "example/report.html",
+    "examples/requirements.md": "example/requirements.md"
+  }
+}

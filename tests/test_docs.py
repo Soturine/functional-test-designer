@@ -111,7 +111,7 @@ class PostGenerationDocsTests(unittest.TestCase):
 
 
 class RepositoryLayoutTests(unittest.TestCase):
-    ROOT_FILES = {"README.md", "README.pt-BR.md", "SKILL.md", "CHANGELOG.md", "LICENSE", "ATTRIBUTION.md", "VERSION", "requirements.txt",
+    ROOT_FILES = {"AGENTS.md", "README.md", "README.pt-BR.md", "SKILL.md", "CHANGELOG.md", "LICENSE", "ATTRIBUTION.md", "VERSION", "requirements.txt",
                   ".gitignore"}
 
     @staticmethod

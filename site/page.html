@@ -1,0 +1,162 @@
+<section class="hero">
+  <div class="wrap">
+    <div class="head">
+      <h1>[[Tests stand where a rule can break||Os testes ficam onde a regra pode quebrar]]</h1>
+      <div>
+        <p class="lead">[[Select your documents. Get test cases with steps, data and expected results, each one tied to the rule it proves. What the document does not say becomes a question.||Selecione seus documentos. Receba casos de teste com passos, dados e resultados esperados, cada um ligado à regra que comprova. O que o documento não diz vira pergunta.]]</p>
+        <p class="cta"><a class="btn" href="#install">[[Install it||Instalar]]</a><a class="btn quiet" href="#report">[[See a real report||Ver um relatório real]]</a></p>
+      </div>
+    </div>
+    <div class="demo" id="demo">
+      <div class="rule"><span>[[A member may borrow up to||O sócio pode pegar até]]</span>
+        <span class="stepper"><button type="button" id="less" aria-label="[[One less||Um a menos]]">−</button><output id="limit" aria-live="polite">3</output><button type="button" id="more" aria-label="[[One more||Um a mais]]">+</button></span>
+        <span>[[books at the same time.||livros ao mesmo tempo.]]</span></div>
+      <div class="stage">
+        <div>
+          <div class="shelf" id="shelf" aria-hidden="true"></div>
+          <div class="pins" id="pins" role="group" aria-label="[[Tests for this rule||Testes desta regra]]"></div>
+        </div>
+        <div class="case" id="case" aria-live="polite"><p>[[Change the number in the rule and select a test.||Mude o número da regra e selecione um teste.]]</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="tinted" id="why">
+  <div class="wrap split">
+    <h2>[[Most tests check what already works||A maioria dos testes confere o que já funciona]]</h2>
+    <p class="lead">[[The bug is one step past the limit, in the wrong person doing the right thing, in the network that drops halfway. This tool reads the rule and goes to those places on purpose.||O defeito está um passo depois do limite, na pessoa errada fazendo a coisa certa, na rede que cai no meio. Esta ferramenta lê a regra e vai a esses lugares de propósito.]]</p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>[[From a document to a test plan||De um documento a um plano de testes]]</h2>
+    <p class="lead">[[The AI agent does the thinking of a tester. A program that does not use AI refuses incomplete work at every stage.||O agente de IA faz o raciocínio de quem testa. Um programa que não usa IA recusa trabalho incompleto em cada etapa.]]</p>
+    <ol class="steps">
+      <li><div class="say"><h3>[[Each source gets a role||Cada fonte tem um papel]]</h3><p>[[A requirement says what must happen. The code only shows what happens today. The two are never confused.||O requisito diz o que deve acontecer. O código só mostra o que acontece hoje. Os dois nunca se confundem.]]</p></div>
+        <ul class="files show"><li><code>requirements.pdf</code><span>[[what must happen||o que deve acontecer]]</span></li><li><code>src/</code><span>[[what exists today||o que existe hoje]]</span></li><li><code>tests/</code><span>[[what is already tested||o que já é testado]]</span></li></ul></li>
+      <li><div class="say"><h3>[[Rules are taken apart||As regras são desmontadas]]</h3><p>[[One sentence may hold three promises. Each promise needs its own proof.||Uma frase pode guardar três promessas. Cada promessa precisa da sua prova.]]</p></div>
+        <ul class="split-rule show"><li>[[Quantity from 1 to 10 is accepted||Quantidade de 1 a 10 é aceita]]</li><li>[[Outside this range it is refused||Fora dessa faixa é recusada]]</li><li>[[After a refusal, the old value stays||Depois da recusa, o valor antigo fica]]</li><li class="q">[[Which message appears? The document does not say||Qual mensagem aparece? O documento não diz]]</li></ul></li>
+      <li><div class="say"><h3>[[Then come the inconvenient questions||Depois vêm as perguntas incômodas]]</h3><p>[[With the promises covered, the agent goes through 17 ways a real use can go wrong.||Com as promessas cobertas, o agente percorre 17 formas de um uso real dar errado.]]</p></div>
+        <ul class="what-if show"><li>[[Wrong person||Pessoa errada]]</li><li>[[Two clicks at once||Dois cliques ao mesmo tempo]]</li><li>[[Interrupted halfway||Interrompido no meio]]</li><li>[[Service is down||Serviço fora do ar]]</li><li>[[Old data||Dado antigo]]</li><li>[[Undo and try again||Desfazer e tentar de novo]]</li></ul></li>
+      <li><div class="say"><h3>[[Each test becomes something a person can do||Cada teste vira algo que uma pessoa consegue fazer]]</h3><p>[[Steps, named data, expected results. If something is missing to run it, the test says what.||Passos, dados com nome, resultados esperados. Se falta algo para executar, o teste diz o quê.]]</p></div>
+        <ul class="wall show" aria-label="[[Eleven tests, one to review||Onze testes, um para revisar]]"><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li class="w"></li><li></li></ul></li>
+      <li><div class="say"><h3>[[Eight checks before you see it||Oito conferências antes de você ver]]</h3><p>[[Every rule needs a test or an explanation, every test needs a source. Otherwise nothing is published.||Toda regra precisa de teste ou explicação, todo teste precisa de fonte. Senão, nada é publicado.]]</p></div>
+        <ul class="split-rule show"><li>[[Report to read and discuss||Relatório para ler e discutir]]</li><li>[[Files for people and for other tools||Arquivos para pessoas e para outras ferramentas]]</li><li>[[Package for Azure DevOps||Pacote para o Azure DevOps]]</li></ul></li>
+    </ol>
+  </div>
+</section>
+
+<section class="tinted" id="modes">
+  <div class="wrap">
+    <h2>[[What you can ask||O que dá para pedir]]</h2>
+    <p class="lead">[[Say it in plain language, or use the shortcut.||Diga em linguagem comum ou use o atalho.]]</p>
+    <div class="modes">
+      <div role="tablist" aria-orientation="vertical" aria-label="[[What you can ask||O que dá para pedir]]">
+        <button role="tab" id="m1" aria-controls="p1">[[Design the tests||Desenhar os testes]]</button>
+        <button role="tab" id="m2" aria-controls="p2">[[Choose the level of detail||Escolher o nível de detalhe]]</button>
+        <button role="tab" id="m3" aria-controls="p3">[[Imagine a bad day||Imaginar um dia ruim]]</button>
+        <button role="tab" id="m4" aria-controls="p4">[[Check a finished suite||Conferir uma suíte pronta]]</button>
+        <button role="tab" id="m5" aria-controls="p5">[[Answer what is missing||Responder o que falta]]</button>
+        <button role="tab" id="m6" aria-controls="p6">[[Follow a new decision||Seguir uma decisão nova]]</button>
+        <button role="tab" id="m7" aria-controls="p7">[[Take it to Azure DevOps||Levar ao Azure DevOps]]</button>
+        <button role="tab" id="m8" aria-controls="p8">[[Hand over to execution||Entregar para execução]]</button>
+      </div>
+      <div>
+        <div role="tabpanel" id="p1" aria-labelledby="m1"><blockquote>[[Generate the test cases for this requirements document.||Gere os casos de teste deste documento de requisitos.]]</blockquote>
+          <ul class="gets"><li><strong>[[Traceable tests||Testes rastreáveis]]</strong><span>[[Each one names the rule and the passage behind it.||Cada um cita a regra e o trecho por trás dele.]]</span></li><li><strong>[[Open questions||Perguntas em aberto]]</strong><span>[[What the document left out, and which tests wait for it.||O que o documento deixou de fora e quais testes esperam por isso.]]</span></li><li><strong>[[Continues if interrupted||Continua se for interrompido]]</strong><span>[[Ask again and it resumes from the first unfinished stage.||Peça de novo e ele retoma da primeira etapa inacabada.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-gen</code></p></div>
+        <div role="tabpanel" id="p2" aria-labelledby="m2"><blockquote>[[People will run these by hand. Make fewer, longer tests.||Pessoas vão executar à mão. Faça menos testes, mais longos.]]</blockquote>
+          <ul class="gets"><li><strong>[[One check per test||Uma verificação por teste]]</strong><span>[[For automation: a failure has a single meaning.||Para automação: uma falha tem um só significado.]]</span></li><li><strong>[[Compact for people||Compacto para pessoas]]</strong><span>[[Related checks share a test, each with its own verdict.||Verificações próximas dividem um teste, cada uma com seu veredito.]]</span></li><li><strong>[[By risk||Por risco]]</strong><span>[[Every rule stays covered. Whatever is left out is listed with the reason.||Toda regra continua coberta. O que fica de fora é listado com o motivo.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-gen --profile manual-compact</code></p></div>
+        <div role="tabpanel" id="p3" aria-labelledby="m3"><blockquote>[[Now think of what goes wrong in the field.||Agora pense no que dá errado em campo.]]</blockquote>
+          <ul class="gets"><li><strong>[[Operator mistakes||Erros de operação]]</strong><span>[[Hurry, distraction, wrong order.||Pressa, distração, ordem trocada.]]</span></li><li><strong>[[The physical world||O mundo físico]]</strong><span>[[Weak battery, wet label, lost signal.||Bateria fraca, etiqueta molhada, sinal perdido.]]</span></li><li><strong>[[Kept apart||Mantido à parte]]</strong><span>[[These tests are marked and never change the main suite.||Esses testes são marcados e nunca alteram a suíte principal.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-chaos</code></p></div>
+        <div role="tabpanel" id="p4" aria-labelledby="m4"><blockquote>[[Is this suite complete? Do not change anything.||Esta suíte está completa? Não altere nada.]]</blockquote>
+          <ul class="gets"><li><strong>[[Coverage||Cobertura]]</strong><span>[[Which rules have tests and which do not.||Quais regras têm teste e quais não têm.]]</span></li><li><strong>[[Readiness||Prontidão]]</strong><span>[[What is ready to run and what is still missing.||O que está pronto para executar e o que ainda falta.]]</span></li><li><strong>[[Read only||Só leitura]]</strong><span>[[Your files stay as they are.||Seus arquivos ficam como estão.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-check</code></p></div>
+        <div role="tabpanel" id="p5" aria-labelledby="m5"><blockquote>[[Which answers would unlock the most tests?||Quais respostas liberariam mais testes?]]</blockquote>
+          <ul class="gets"><li><strong>[[One at a time||Uma de cada vez]]</strong><span>[[Starting with the question that blocks the most.||Começando pela pergunta que mais bloqueia.]]</span></li><li><strong>[[Written down||Registrada]]</strong><span>[[Your answer is kept with the suite.||Sua resposta fica guardada com a suíte.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-clarify</code></p></div>
+        <div role="tabpanel" id="p6" aria-labelledby="m6"><blockquote>[[There are new decisions in docs/adr. Update the tests.||Há decisões novas em docs/adr. Atualize os testes.]]</blockquote>
+          <ul class="gets"><li><strong>[[Only what is affected||Só o que é afetado]]</strong><span>[[The suite is updated, not written again.||A suíte é atualizada, não refeita.]]</span></li><li><strong>[[Before and after||Antes e depois]]</strong><span>[[A report shows each change and the decision behind it.||Um relatório mostra cada mudança e a decisão por trás.]]</span></li><li><strong>[[Drafts do not count||Rascunho não vale]]</strong><span>[[Only an approved decision changes what is expected.||Só uma decisão aprovada muda o que é esperado.]]</span></li></ul><p class="cmd">[[Shortcut||Atalho]]: <code>/ftd-adr</code></p></div>
+        <div role="tabpanel" id="p7" aria-labelledby="m7"><blockquote>[[Prepare the package for Azure DevOps.||Prepare o pacote para o Azure DevOps.]]</blockquote>
+          <ul class="gets"><li><strong>[[Local first||Primeiro, local]]</strong><span>[[The package is written on your computer. Nothing connects.||O pacote é escrito no seu computador. Nada se conecta.]]</span></li><li><strong>[[Publishing is a separate request||Publicar é outro pedido]]</strong><span>[[You see a preview and type an approval.||Você vê uma prévia e digita uma aprovação.]]</span></li><li><strong>[[It never deletes||Nunca apaga]]</strong><span>[[A test someone edited there is reported as a conflict.||Um teste editado lá por alguém aparece como conflito.]]</span></li></ul><p class="cmd">[[Shortcuts||Atalhos]]: <code>/ftd-azure</code> <code>/ftd-azure-publish</code></p></div>
+        <div role="tabpanel" id="p8" aria-labelledby="m8"><blockquote>[[Prepare these tests for automatic execution.||Prepare estes testes para execução automática.]]</blockquote>
+          <ul class="gets"><li><strong>[[Exact identity||Identidade exata]]</strong><span>[[The executor knows which version of each test it is running.||O executor sabe qual versão de cada teste está rodando.]]</span></li><li><strong>[[Blocks included||Bloqueios incluídos]]</strong><span>[[Tests waiting for an answer are not run by accident.||Testes que esperam uma resposta não rodam por engano.]]</span></li></ul><p class="cmd">[[Works with||Funciona com]] <a href="https://soturine.github.io/functional-test-executor/[[||pt/]]">Functional Test Executor</a></p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="report">
+  <div class="wrap">
+    <h2>[[This is the real report. Click around.||Este é o relatório de verdade. Pode clicar.]]</h2>
+    <p class="lead">[[It is the file the tool writes for a fictional ordering system. Select a mark to read a test, step by step.||É o arquivo que a ferramenta gera para um sistema de pedidos fictício, cujo documento está em inglês. Selecione uma marca para ler um teste, passo a passo.]]</p>
+    <div class="frame"><div class="bar"><code>report.html</code><a href="{{root}}example/report.html">[[Open full screen||Abrir em tela cheia]]</a></div>
+      <iframe data-src="{{root}}example/report.html" title="[[Example report of a fictional ordering system||Relatório de exemplo de um sistema de pedidos fictício]]"></iframe></div>
+  </div>
+</section>
+
+<section class="band" id="inside">
+  <div class="wrap">
+    <h2>[[How it is built||Como foi construído]]</h2>
+    <p class="lead">[[For whoever evaluates the engineering. The numbers come from the repository when this page is published.||Para quem avalia a engenharia. Os números saem do repositório quando esta página é publicada.]]</p>
+    <ul class="facts">
+      <li><strong>[[The model reasons, the runtime refuses||O modelo raciocina, o runtime recusa]]</strong><span>[[Every stage goes through a validator that returns all problems at once. The baseline of rules is frozen before new ideas are added, so expansion can never hide a gap.||Cada etapa passa por um validador que devolve todos os problemas de uma vez. A base de regras é congelada antes de entrarem ideias novas, então a expansão nunca esconde uma lacuna.]]</span></li>
+      <li><strong>[[{{tests}} test functions||{{tests}} funções de teste]]</strong><span>[[Run on Linux and Windows for every pull request.||Executadas em Linux e Windows a cada pull request.]]</span></li>
+      <li><strong>[[{{domains}} domains||{{domains}} domínios]]</strong><span>[[From aerospace inspection to refunds, so the tool does not learn the vocabulary of one business.||De inspeção aeroespacial a reembolsos, para a ferramenta não decorar o vocabulário de um negócio.]]</span></li>
+      <li><strong>[[Publishing survives a lost answer||A publicação sobrevive a uma resposta perdida]]</strong><span>[[Each write is journaled. If the network drops, the retry finds what was created instead of duplicating it.||Cada escrita é registrada. Se a rede cair, a nova tentativa encontra o que foi criado em vez de duplicar.]]</span></li>
+      <li><strong>[[Large projects are split, not sampled||Projetos grandes são divididos, não amostrados]]</strong><span>[[Hundreds of specifications are read in shards and designed in packets that are accepted together.||Centenas de especificações são lidas em partes e desenhadas em pacotes aceitos em conjunto.]]</span></li>
+    </ul>
+    <p class="cta"><a class="btn quiet" href="{{repo}}/blob/main/references/workflow.md">[[Read the workflow||Ler o fluxo]]</a><a class="btn quiet" href="{{repo}}/tree/main/docs/evidence">[[Read the evidence||Ler as evidências]]</a></p>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <h2>[[What to expect, and what not to||O que esperar, e o que não esperar]]</h2>
+    <div class="honest">
+      <div><h3>[[It does||Faz]]</h3><ul>
+        <li><strong>[[Design tests in any domain||Desenha testes em qualquer domínio]]</strong>[[Web, API, devices, physical processes.||Web, API, dispositivos, processos físicos.]]</li>
+        <li><strong>[[Read PDFs, images and code||Lê PDFs, imagens e código]]</strong>[[With the reading ability of the agent you use. What it could not read is declared.||Com a capacidade de leitura do agente que você usa. O que ele não conseguiu ler é declarado.]]</li>
+        <li><strong>[[Publish to Azure DevOps||Publica no Azure DevOps]]</strong>[[Only after a preview and your typed approval.||Só depois de uma prévia e da sua aprovação digitada.]]</li></ul></div>
+      <div><h3>[[It does not||Não faz]]</h3><ul>
+        <li><strong>[[Run the tests||Executar os testes]]</strong>[[The report is the plan, not the result. Running is the job of its sibling.||O relatório é o plano, não o resultado. Executar é trabalho da ferramenta irmã.]]</li>
+        <li><strong>[[Invent the expected result||Inventar o resultado esperado]]</strong>[[If the document is silent, the test waits for an answer.||Se o documento não diz, o teste espera uma resposta.]]</li>
+        <li><strong>[[Treat today’s code as the truth||Tratar o código de hoje como verdade]]</strong>[[Code shows what exists. The rule says what should.||O código mostra o que existe. A regra diz o que deveria.]]</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="tinted" id="install">
+  <div class="wrap install">
+    <div>
+      <h2>[[Install in a few minutes||Instale em poucos minutos]]</h2>
+      <p class="lead">[[You need Git, Python 3.11 or newer and an AI coding agent such as Claude Code.||Você precisa do Git, do Python 3.11 ou mais novo e de um agente de IA para código, como o Claude Code.]]</p>
+      <p>[[Run it in the root of your project and start a new session of the agent.||Execute na raiz do seu projeto e abra uma nova sessão do agente.]] <a href="{{repo}}#install">[[Other ways to install||Outras formas de instalar]]</a></p>
+    </div>
+    <div>
+      <div role="tablist" data-os aria-label="[[Operating system||Sistema operacional]]"><button role="tab" id="o1" aria-controls="i1">Windows</button><button role="tab" id="o2" aria-controls="i2">macOS, Linux</button></div>
+      <div role="tabpanel" id="i1" aria-labelledby="o1"><pre data-copy="[[Copy|Copied||Copiar|Copiado]]"><code>git clone --depth 1 --branch v{{version}} {{repo}}.git .claude\skills\functional-test-designer
+New-Item -ItemType Directory -Force .claude\commands
+Copy-Item .claude\skills\functional-test-designer\.claude\commands\ftd-*.md .claude\commands\
+py -3.11 -m venv .venv-ftd
+.\.venv-ftd\Scripts\python -m pip install -r .claude\skills\functional-test-designer\requirements.txt</code></pre></div>
+      <div role="tabpanel" id="i2" aria-labelledby="o2"><pre data-copy="[[Copy|Copied||Copiar|Copiado]]"><code>git clone --depth 1 --branch v{{version}} {{repo}}.git .claude/skills/functional-test-designer
+mkdir -p .claude/commands
+cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
+python3 -m pip install -r .claude/skills/functional-test-designer/requirements.txt</code></pre></div>
+      <h3>[[Then say||Depois diga]]</h3>
+      <pre data-copy="[[Copy|Copied||Copiar|Copiado]]"><code>[[Generate the test cases for docs/requirements.md and open the report.||Gere os casos de teste de docs/requirements.md e abra o relatório.]]</code></pre>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>[[Questions people ask||Perguntas frequentes]]</h2>
+    <div class="faq">
+      <details><summary>[[What is a functional test?||O que é um teste funcional?]]</summary><p>[[A check of what the product does, seen from the outside: do this, and that should happen. No knowledge of the code is needed to read one.||Uma verificação do que o produto faz, visto de fora: faça isto, e aquilo deve acontecer. Não é preciso conhecer o código para ler um.]]</p></details>
+      <details><summary>[[Does it replace a tester?||Substitui quem testa?]]</summary><p>[[No. It does the long part of the design and leaves decisions visible. A person answers the questions, reviews and decides what to run.||Não. Ela faz a parte longa do desenho e deixa as decisões à vista. Uma pessoa responde às perguntas, revisa e decide o que executar.]]</p></details>
+      <details><summary>[[Are my documents sent anywhere?||Meus documentos são enviados a algum lugar?]]</summary><p>[[The tool itself sends nothing. The AI agent you already use reads what you selected, under its own terms.||A ferramenta não envia nada. O agente de IA que você já usa lê o que você selecionou, nos termos dele.]]</p></details>
+      <details><summary>[[Do I have to use Azure DevOps?||Preciso usar o Azure DevOps?]]</summary><p>[[No. The suite comes as a report, Markdown and JSON. Azure DevOps is optional.||Não. A suíte sai em relatório, Markdown e JSON. O Azure DevOps é opcional.]]</p></details>
+    </div>
+  </div>
+</section>
