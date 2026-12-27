@@ -132,6 +132,21 @@ Descrição: notas podem ser canceladas em até 24 horas.
         matrix = "| BR-01 | TC-02 |\n| BR-02 | **TC-03**, TC-04 |\n| BR-03 | |\n| BR-04, BR-05 | Both apply |\n| Login | BR-06 |\n"
         self.assertEqual(sources.extract_identifiers(matrix, "trace.md"), [])
 
+    def test_a_column_that_classifies_the_rows_is_not_the_title(self):
+        def titles(text):
+            return [item["title"] for item in sources.extract_identifiers(text, "rules.md")]
+
+        head = "| ID | Priority | Rule |\n| --- | --- | --- |\n"
+        self.assertEqual(titles(head + "| BR-01 | P1 | Orders are never changed |\n| BR-02 | P0 | Refunds are partial |\n"),
+                         ["Orders are never changed", "Refunds are partial"])
+        self.assertEqual(titles(head + "| BR-01 | High | Dispatch | Text of the rule |\n| BR-02 | High | Refund | Other text |\n"),
+                         ["Dispatch", "Refund"])
+        # Controls: a one-word name stays the title, and a matrix still defines nothing.
+        self.assertEqual(titles("| BR-01 | Login | The user signs in |\n| BR-02 | Logout | The user leaves |\n"), ["Login", "Logout"])
+        self.assertEqual(titles("| BR-01 | Login | The user signs in |\n"), ["Login"])
+        self.assertEqual(titles("| BR-01 | P1 |\n"), ["P1"])
+        self.assertEqual(titles("| BR-01 | P1 | TC-02 |\n| BR-02 | P1 | TC-03 |\n"), [])
+
     def test_a_definition_outside_a_table_wins_in_its_own_source_and_never_erases_another(self):
         prose = "BR-01 - Dispatch\nAn order is never changed.\n\nSummary\n\n| BR-01 | Orders after dispatch |\n"
         self.assertEqual([item["title"] for item in sources.extract_identifiers(prose, "a.md")], ["Dispatch"])
