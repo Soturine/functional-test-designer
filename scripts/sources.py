@@ -423,11 +423,43 @@ def _clean_title(raw: str) -> str:
     return re.sub(r"\s+", " ", title).strip(" .;-–—")
 
 
+def _table_definitions(lines: list[str], path: str, identifier: str) -> list[dict[str, Any]]:
+    """Rows of a Markdown table whose first cell is one identifier (`| BR-1 | Rule |`).
+
+    A row whose next cell is empty or starts with another identifier is a traceability matrix:
+    it cites, it does not define.
+    """
+    exact, cites = re.compile(identifier), re.compile(rf"(?:{identifier})(?!\w)")
+    rows = []
+    for number, line in enumerate(lines):
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        raw_id, title = cells[0].strip("*`_ "), cells[1] if len(cells) > 1 else ""
+        opening = title.lstrip("*`_ ")
+        if not exact.fullmatch(raw_id) or not re.match(r"[^\W\d_]", opening) or cites.match(opening):
+            continue
+        sentences = sum(len(part.split()) >= 6 for cell in cells[1:] for part in re.split(r"(?<=[.;!?])\s+", cell))
+        rows.append({
+            "identifier": raw_id, "kind": identifier_kind(raw_id), "title": _clean_title(title),
+            "source": path, "line": number + 1, "excerpt": line.strip()[:1200],
+            "structural_items": sentences, "_table": True,
+        })
+    return rows
+
+
 def extract_identifiers(text: str, path: str, pattern: str | None = None) -> list[dict[str, Any]]:
-    """Index identifier definitions (`REQ-12 - Title`) with official titles and excerpts.
+    """Index identifier definitions (`REQ-12 - Title`) with official titles and excerpts."""
+    return [{key: value for key, value in entry.items() if key != "_table"}
+            for entry in _definitions(text, path, pattern)]
+
+
+def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, Any]]:
+    """The definitions of one source; `_table` marks those found only in a table row.
 
     Only a line that starts with the identifier followed by a title is a definition; an
-    identifier merely mentioned inside prose (`... (REQ-4)`) is a reference, not a unit.
+    identifier merely mentioned inside prose (`... (REQ-4)`) is a reference, not a unit. A table
+    row defines an identifier only when no such line does.
     """
     identifier = pattern or DEFAULT_IDENTIFIER
     # Emphasis around the identifier is markup, not part of it (`- **FR-001**: System MUST ...`,
@@ -471,6 +503,12 @@ def extract_identifiers(text: str, path: str, pattern: str | None = None) -> lis
         entry = next((item for item in occurrences if not item["_listing"]), occurrences[0])
         entry["title"] = entry["title"] or occurrences[0]["title"]
         chosen.append({key: value for key, value in entry.items() if key != "_listing"})
+    defined = set(by_key)
+    for entry in _table_definitions(lines, path, identifier):
+        key = normalize_identifier(entry["identifier"])
+        if key not in defined:
+            defined.add(key)
+            chosen.append(entry)
     return sorted(chosen, key=lambda item: (item["source"], item["line"]))
 
 
@@ -482,13 +520,17 @@ def index_authority(
     Portfolios restart numbering per document (every Spec Kit feature has its own FR-001), so
     an identifier defined in more than one authority source is not one requirement: each
     definition is kept, source-qualified (`001-checkout/FR-001`), with `local_identifier`
-    holding the text the source prints. An identifier defined once keeps its plain form.
+    holding the text the source prints. An identifier defined once keeps its plain form. A table
+    row never competes with a definition outside a table: it may only summarize it.
     """
     found: list[dict[str, Any]] = []
     for record in records:
         if record["role"] != "FUNCTIONAL_AUTHORITY" or record["path"] not in texts:
             continue
-        found.extend(extract_identifiers(texts[record["path"]], record["path"], pattern))
+        found.extend(_definitions(texts[record["path"]], record["path"], pattern))
+    outside = {normalize_identifier(entry["identifier"]) for entry in found if not entry.get("_table")}
+    found = [{key: value for key, value in entry.items() if key != "_table"} for entry in found
+             if not entry.get("_table") or normalize_identifier(entry["identifier"]) not in outside]
     owners: dict[str, set[str]] = {}
     for entry in found:
         owners.setdefault(normalize_identifier(entry["identifier"]), set()).add(entry["source"])
