@@ -23,11 +23,15 @@
     try { frame.contentDocument.documentElement.dataset.theme = isDark() ? "dark" : "light"; } catch (e) { /* not loaded */ }
   }
 
+  /* a report with a language menu opens in the language of this page */
   function frameLanguage(frame) {
-    var menu = frame.contentDocument.getElementById("lang-sel") || frame.contentDocument.getElementById("lang");
-    if (!menu || !menu.options) return;
-    menu.value = Array.from(menu.options).map(function (o) { return o.value; }).find(function (v) { return v.slice(0, 2) === root.lang.slice(0, 2); }) || menu.value;
-    menu.dispatchEvent(new Event("change", { bubbles: true }));
+    var wanted = root.lang === "en" ? "English" : "Portugu\u00eas";
+    $("select", frame.contentDocument).forEach(function (menu) {
+      var option = Array.from(menu.options).find(function (o) { return o.text.indexOf(wanted) === 0; });
+      if (!option) return;
+      menu.value = option.value;
+      menu.dispatchEvent(new Event("change", { bubbles: true }));
+    });
   }
 
   $(".lang").forEach(function (link) {

@@ -9,6 +9,9 @@ timestamps, temporary paths and line endings are normalized, nothing else is.
 ADR code existed. `test_regression_firewall.py` regenerates the snapshot and requires it to be
 identical. Rewriting the fixture (`python tests/regression_snapshot.py --write`) is a deliberate
 act that must be justified by an intended change of existing behavior — never by "ADR was added".
+
+Rewritten after v2.9.0, only the six `report.html` digests: the page was redesigned (first screen in
+plain words, pinned script and style). Every other digest, including Markdown, JSON and Azure, stayed.
 """
 
 from __future__ import annotations
