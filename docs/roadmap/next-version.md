@@ -45,3 +45,11 @@ Status on 2026-12-27 is in the first table. The tables after it keep each item's
 ## Kept from earlier planning
 
 The earlier proposals stay valid where not yet done: [publication and execution interoperability](publication-execution-interoperability.md) and [ecosystem evolution](ecosystem-evolution-proposal.md).
+
+## To continue from here
+
+State on 2026-12-27, reproducible from the repository alone.
+
+- The work after v2.9.0 is on `feat/large-portfolio-packets`, pull request [#16](https://github.com/Soturine/functional-test-designer/pull/16). `VERSION`, tags and releases were not changed.
+- The owner decides: merge #16 and the version (2.10.0 is proposed).
+- Next, by what blocks them: N01 needs a full model run (its usage is the owner's to approve); N06 a local model or an authorized endpoint; N07 a second host; N08 a test organization in Azure DevOps; N09 two people.
