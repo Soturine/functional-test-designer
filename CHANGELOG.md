@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 - 2026-12-27
+
+Large portfolios, rules that slipped out of the count, and a report for everyone (PRs #9 to #17). Release notes: [docs/v2.10.0/release-notes.md](docs/v2.10.0/release-notes.md); migration: [docs/migrations/v2.10.0.md](docs/migrations/v2.10.0.md).
 
 - **Site:** <https://soturine.github.io/functional-test-designer/>, in English and Portuguese, light and dark, with a live example report. It is published from `main` on every change; `AGENTS.md` says when to update it, the READMEs and the images.
 - **A report anyone can read:** `report.html` now opens with how many tests were designed, how many can be run and what waits for a person, with one mark per test that opens its steps. Badges use everyday words (the exact code stays in the tooltip and in the legend), the numbers and terms for the QA team are folded at the end, and there are light and dark themes. The page allows only its own script and style, by hash. An example without a declared language no longer says it is in Portuguese.

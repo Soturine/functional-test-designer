@@ -6,7 +6,7 @@
 
 [![Uma regra diz quantos livros o sócio pode pegar; o limite muda e os testes mudam junto; depois o relatório real abre em um teste](docs/screenshots/demo.pt.gif)](https://soturine.github.io/functional-test-designer/pt/)
 
-![versão 2.9.0](https://img.shields.io/badge/versão-2.9.0-0b6e5a) ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-0b6e5a) ![licença MIT](https://img.shields.io/badge/licença-MIT-0b6e5a) [![testes](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml)
+![versão 2.10.0](https://img.shields.io/badge/versão-2.10.0-0b6e5a) ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-0b6e5a) ![licença MIT](https://img.shields.io/badge/licença-MIT-0b6e5a) [![testes](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml)
 
 ## Em palavras simples
 
@@ -37,7 +37,7 @@ A FTD é uma Agent Skill com oito comandos `/ftd-*`. No Claude Code:
 
 ~~~bash
 # para um projeto (na raiz do projeto); use ~/.claude/ no lugar de .claude/ para instalar em todos os projetos
-git clone --depth 1 --branch v2.9.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
+git clone --depth 1 --branch v2.10.0 https://github.com/Soturine/functional-test-designer.git .claude/skills/functional-test-designer
 mkdir -p .claude/commands && cp .claude/skills/functional-test-designer/.claude/commands/ftd-*.md .claude/commands/
 python -m pip install -r .claude/skills/functional-test-designer/requirements.txt   # Python 3.11+ (testado 3.11 e 3.12; 3.10 não qualificado); pypdf é opcional
 ~~~
