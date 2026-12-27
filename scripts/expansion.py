@@ -541,7 +541,7 @@ def validate_expansion(payload: dict[str, Any], context: dict[str, Any]) -> dict
         test["identifiers"] = list(dict.fromkeys(i for target in atomics for i in target["identifiers"]))
         test["source_refs"] = unique_refs([ref for target in atomics for ref in target["source_refs"]])
 
-    journeys = _journeys(context["authority_index"], candidates, errors)
+    journeys = _journeys(context.get("journey_index", context["authority_index"]), candidates, errors)
     guidance = _guidance_dispositions(payload.get("guidance_dispositions"), context.get("guidance_items", []),
                                       tests_by_ref, question_keys, errors)
     raw_candidates = [c for record in payload.get("dimensions", []) or [] if isinstance(record, dict)
@@ -598,6 +598,37 @@ def _guidance_dispositions(
     if missing:
         errors.append(f"{len(missing)} instructions guidance item(s) have no disposition: {missing[:10]}")
     return [recorded[anchor] for anchor in by_anchor if anchor in recorded]
+
+
+def merge_fragments(fragments: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """One payload from the packets' fragments: every candidate kept, each dimension evaluated once.
+    A checklist item stays CANDIDATES when any packet found one; else every packet's reason is kept."""
+    dimensions = []
+    for dimension in DIMENSIONS:
+        records = [(name, r) for name, payload in fragments for r in payload.get("dimensions", []) or []
+                   if r.get("dimension") == dimension]
+        if not records:
+            continue
+        merged: dict[str, Any] = {
+            "dimension": dimension,
+            "summary": " ".join(f"{name}: {_text(r.get('summary'))}" for name, r in records),
+            "candidates": [c for _, r in records for c in r.get("candidates", []) or []]}
+        for checklist in ("patterns_reviewed", "surfaces_reviewed"):
+            found: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+            for name, record in records:
+                for entry in record.get(checklist, []) or []:
+                    for item in entry.get("items", []) or []:
+                        found.setdefault(item, []).append((name, entry))
+            if found:
+                merged[checklist] = [
+                    {"items": [item], "status": "CANDIDATES"} if any(e.get("status") == "CANDIDATES" for _, e in entries) else
+                    {"items": [item], "status": "NOT_APPLICABLE",
+                     "reason": "; ".join(f"{name}: {_text(e.get('reason'))}" for name, e in entries)}
+                    for item, entries in found.items()]
+        dimensions.append(merged)
+    return {"dimensions": dimensions,
+            **{key: [item for _, payload in fragments for item in payload.get(key, []) or []]
+               for key in ("questions", "findings")}}
 
 
 def _checklist(

@@ -9,6 +9,8 @@ model, no host, no network) and records only what the runtime itself determines:
 - authority identifiers indexed against the corpus manifest (missing / unexpected), and how many
   are source-qualified;
 - the reading agent plan: units, shards, agents, waves;
+- the design packets, in path order and as the run groups them: how many references and
+  dependencies cross from one packet to another;
 - the size of the work order and of the design packet a central design agent would load.
 
 It does not measure model tokens, cost or quality: those need a real host (benchmarks/host).
@@ -30,6 +32,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "scripts"))
 
 import agent_plan  # noqa: E402
+import design_packets  # noqa: E402
 import pipeline  # noqa: E402
 import speckit_corpus  # noqa: E402
 
@@ -43,6 +46,17 @@ SELECTED = [
     {"path": "specs/*/checklists/requirements.md", "role": "TECHNICAL_CONTEXT"},
     {"path": "src/**/*.py", "role": "IMPLEMENTATION_EVIDENCE"},
 ]
+
+
+def packet_cost(packets: list[dict[str, Any]], state: dict[str, Any], texts: dict[str, str]) -> dict[str, Any]:
+    """How much of what a packet needs sits in another packet."""
+    needs = design_packets.relations(state["authority_index"], texts)[1]
+    home = {s: p["packet"] for p in packets for s in p["sources"]}
+    pairs = [(a, b) for a, named in needs.items() for b in named if a in home and b in home]
+    return {"packets": len(packets), "largest": max((p["obligations"] for p in packets), default=0),
+            "cited_from_other_packets": sum(len(design_packets.scope(p["sources"], state["authority_index"], texts,
+                                                                     state["records"])["references"]) for p in packets),
+            "dependencies": len(pairs), "dependencies_cut": sum(home[a] != home[b] for a, b in pairs)}
 
 
 def measure(out: Path, features: int, seed: int) -> dict[str, Any]:
@@ -60,6 +74,8 @@ def measure(out: Path, features: int, seed: int) -> dict[str, Any]:
     tasks = json.loads((run_dir / "reading" / "task-plan.json").read_text(encoding="utf-8"))["tasks"]
     plan = agent_plan.plan(run_dir)
     work_order = run_dir / "work-order.json"
+    texts = pipeline._authority_texts(run_dir, state["records"])
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     return {
         "features": features, "files": manifest["files"], "corpus_bytes": manifest["bytes"],
         "start_seconds": round(seconds, 1),
@@ -71,6 +87,8 @@ def measure(out: Path, features: int, seed: int) -> dict[str, Any]:
         "reading_plan": {"units": len(plan["units"]), "shards": sum(1 for u in plan["units"] if u.get("shard")),
                          "agents": plan["agents"], "waves": plan["waves"],
                          "largest_unit_lines": max((u.get("lines", 0) for u in plan["units"]), default=0)},
+        "design_packets": {"path_order": packet_cost(design_packets.plan(state["authority_index"]), state, texts),
+                           "this_run": packet_cost(pipeline.run_packets(run_dir, run, state, texts), state, texts)},
         "work_order_bytes": work_order.stat().st_size,
         "authority_index_bytes": len(json.dumps(state["authority_index"])),
         "corpus_cases": {k: len(manifest[k]) for k in ("duplicates", "divergences", "revisions", "hostile")},

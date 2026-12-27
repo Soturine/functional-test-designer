@@ -1,0 +1,36 @@
+{
+ "schema": "ftd-scale-pipeline/1",
+ "features": 300,
+ "obligations": 1710,
+ "note": "mechanical payloads: runtime and context size only, not test design quality",
+ "design": {
+  "packets": 15,
+  "merged": 15,
+  "central_work_order_bytes": 78371,
+  "largest_packet_chars": 92260,
+  "seconds": {
+   "preflight_all_packets": 26.4,
+   "merge": 0.6,
+   "submit_whole": 27.1
+  }
+ },
+ "tests_designed": 1710,
+ "expansion": {
+  "packets": 15,
+  "merged": 15,
+  "central_work_order_bytes": 30980,
+  "largest_packet_chars": 140745,
+  "seconds": {
+   "preflight_all_packets": 27.2,
+   "merge": 1.2,
+   "submit_whole": 2.3
+  },
+  "one_context_would_hold_bytes": 1122025
+ },
+ "procedures": {
+  "central_work_order_bytes": 65091,
+  "families": 301,
+  "largest_family_packet_chars": 36675,
+  "one_context_would_hold_bytes": 1361098
+ }
+}

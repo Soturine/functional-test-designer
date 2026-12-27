@@ -101,7 +101,10 @@ Many lightweight readers read faster; one main model decides.
 
 When the authority index holds more than `MAX_PACKET_OBLIGATIONS` identifiers (default 120; `start_run(packet_obligations=N)` overrides it per run), the design work order lists `design_packets` instead of the whole identifier list. Design is still one official stage, accepted whole through every gate.
 
-- **Packets.** Whole functional-authority sources in path order; a source is never split. Runs that fit one context get no packets and behave as before.
+- **Packets.** Whole functional-authority sources; a source is never split. Runs that fit one context get no packets and behave as before.
+  - Sources that name each other (path, folder, "feature 012") or apply the same rule go together. `grouped_by` says which rules and how many dependencies relate a packet, and how many point to another packet: that is where the central agent looks first.
+  - Path order stays whenever grouping would give more packets or more references between packets. A run started before this rule keeps its path-order packets.
+- **Agents.** `agent_plan.py` lists each packet still to draft as one unit with its wave. Drafting may be parallel; the merge and Design itself stay with one agent. Few agents, or one, is normal: every worker reloads shared context.
 - **Context per packet.** `stage_packet.py --packet P` returns:
   - the packet's obligations, which name their line, because the source text travels whole;
   - the identifiers its text cites that other packets define (shared rules arrive this way, with their official excerpt);
@@ -110,6 +113,15 @@ When the authority index holds more than `MAX_PACKET_OBLIGATIONS` identifiers (d
 - **Preflight.** `pipeline.py submit --stage design --check --batch P --file fragment.json` runs the full design gates. The packet's obligations are mandatory and every other identifier stays citable. Prefix fragment keys with the packet id.
 - **Reuse.** A fragment that passes is kept under `drafts/<run>/design-packets/` with the digest of its obligations, cited references, authority text and the profile axes that reach Design: granularity and the hybrid rule. A resumed session sees each packet as VALID, STALE or PENDING and redoes only the packets that are not VALID. A modality or design-scope change keeps every valid fragment.
 - **Reconciliation.** `pipeline.py design-merge --run R --out design.json` joins the valid fragments. Lists concatenate; `domain_model` is merged as a union per dimension. The central agent resolves what spans packets (shared rules applied differently, conflicts between features, duplicates) and submits Design whole.
+
+### Partitioned Expansion and Procedures (the same large portfolios)
+
+- **Expansion** runs over the same packets, against the frozen Design. The work order lists `expansion_packets` instead of every Test Case and claim. `stage_packet.py --packet P` gives a packet's Test Cases, claims and use cases, and `related_tests`: the tests other packets already have for the rules this one cites.
+  - A worker evaluates **every** dimension and both checklists for its packet; none is skipped because another packet did it. `submit --stage expansion --check --batch P` applies the full gates. A candidate anchored outside the packet is refused, and so are `test_assets` and `guidance_dispositions`, which concern the whole suite.
+  - `expansion-merge` keeps every candidate. A checklist item is NOT_APPLICABLE only when no packet found a candidate, and each packet's reason is kept.
+  - The central agent removes what two packets both propose, adds what only the whole suite shows (`rules_across_packets`, journeys across features, test assets, guidance) and submits the stage whole.
+  - Fragments resume like Design's: VALID, STALE or PENDING.
+- **Procedures** keep their unit, the Scenario Family. In these runs the work order lists the batches, and `stage_packet.py --packet "<family>"` gives one batch with its claims, authority excerpts and sources.
 
 ## Helper commands
 

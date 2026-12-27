@@ -16,3 +16,17 @@ External evaluators: [NVIDIA SkillEvaluator](https://docs.nvidia.com/skills/skil
 - FTD-E03/04: source rule restricts deletion after approval; PBD criterion/FTD case that checks button presence alone is insufficient; FTD independently rereads originals, verifies allowed and forbidden effects; FTE runs approved TC, separate discrepancy review, no oracle rewrite from code. Preserve sidecar mapping/IDs and exact TC revision, variants/steps/preconditions/expected outcomes.
 - FTD-E05/09: ADR 24h->12h revalidates affected cases, preserves IDs/history where justified; if impact unknown expand revalidation. Crash after reading or validation, stale cache/approval/current-run pointer, resume safely; no unauthorized publication. Diagnose first source/design/expansion/procedure/validation defect rather than last gate failure. Record actual trace.
 - FTD-E06/07/08/10: reproduce directed faults and frozen regression without overfitting or relaxing gates; independent grader and Assertiva meta-testing, Chaos realistic/adversarial without invented normative rules. Compare [BMAD Test Architect](https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise), [Trail of Bits](https://github.com/trailofbits/skills), risk-based and model-based design; use native capability checks, actual activation/non-trigger on Claude/Codex, partial sequential fallback, unknown loaded version. Qualify web/API/mobile/data/embedded/industrial using authorized fixtures and FTE; physical validation distinct from sim. Preserve 17 expansion dimensions and 8 gates; cost/relevance not count. Document before/after and unresolved outcomes.
+
+## Round of 2026-12-27: what other projects changed here
+
+Read from the projects' own repositories on that date. Nothing was copied or installed.
+
+| Project (version, licence) | Question | Decision | Result |
+|---|---|---|---|
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md) (v2.4.2, MIT) | Does FTD see requirements that have a name and no code, and a change that removes one? | **ADAPT** | It only said "no identifiers". It now lists each `### Requirement:` with its line and ADDED, MODIFIED or REMOVED. |
+| [Spec Kit](https://github.com/github/spec-kit/blob/main/templates/spec-template.md) (v1.5.1, MIT) | Are the author's marked gaps treated as gaps? | **ADAPT** | `[NEEDS CLARIFICATION]` markers are listed and become Questions. `FR-001` and `SC-001` were already indexed. |
+| Spec Kit `analyze` and `converge` | Should FTD check specs against tasks and code? | **REJECT** | That is the author's own loop. FTD reads tasks and checklists as context, never as requirements or proof. |
+| [Agent Skills specification](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx) (Apache-2.0) | Does `SKILL.md` follow it? | **ADOPT** | Under 500 lines, details in separate files. |
+| [SkillsBench](https://github.com/benchflow-ai/skillsbench) (v1.1, Apache-2.0) | Use it to measure FTD? | **EXPERIMENT** | It compares an agent with and without a skill. It needs a paid model run, so it waits for the owner. |
+| [Schemathesis](https://github.com/schemathesis/schemathesis) (v4.36.5, MIT) | Generate API cases from a schema? | **REJECT** here | Passing a schema is not a business effect. It fits execution, where FTE already lists it as exploration only. |
+| [StrictDoc](https://github.com/strictdoc-project/strictdoc) (0.33.1) | Import its format? | **REJECT** for now | Nobody has asked for it, and a reader for one more format is code to keep. |
