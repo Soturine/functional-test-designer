@@ -29,4 +29,4 @@ Read from the projects' own repositories on that date. Nothing was copied or ins
 | [Agent Skills specification](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx) (Apache-2.0) | Does `SKILL.md` follow it? | **ADOPT** | Under 500 lines, details in separate files. |
 | [SkillsBench](https://github.com/benchflow-ai/skillsbench) (v1.1, Apache-2.0) | Use it to measure FTD? | **EXPERIMENT** | It compares an agent with and without a skill. It needs a paid model run, so it waits for the owner. |
 | [Schemathesis](https://github.com/schemathesis/schemathesis) (v4.36.5, MIT) | Generate API cases from a schema? | **REJECT** here | Passing a schema is not a business effect. It fits execution, where FTE already lists it as exploration only. |
-| [StrictDoc](https://github.com/strictdoc-project/strictdoc) (0.33.1) | Import its format? | **REJECT** for now | Its codes are already indexed when exported as Markdown. No user asked for the native format. |
+| [StrictDoc](https://github.com/strictdoc-project/strictdoc) (0.33.1) | Import its format? | **REJECT** for now | Nobody has asked for it, and a reader for one more format is code to keep. |
