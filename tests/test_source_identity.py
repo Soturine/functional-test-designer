@@ -82,6 +82,18 @@ class SourceIdentity(unittest.TestCase):
         self.assertEqual(index(a="Veja a regra RF-01. O membro reserva.\n"), [])
 
 
+    def test_a_requirement_ends_with_its_section(self):
+        text = ("# Doc\n\n## Cancel\n\n- FR-001: The member cancels.\n  - before the pickup\n\n### Detail\n\nIt is freed.\n\n"
+                "```\n# not a heading\n```\nStill the rule.\n\n## Deposit\n\n"
+                "The value of the deposit is not defined yet.\n")
+        entry = index(a=text)[0]
+        self.assertIn("Still the rule.", entry["excerpt"])
+        self.assertNotIn("deposit", entry["excerpt"])
+        heading = index(a="## FR-001 Cancel\n\n### Rules\n\n- one\n- two\n\n## Other\n\n- three\n")[0]
+        self.assertEqual(heading["structural_items"], 2)
+        self.assertNotIn("three", heading["excerpt"])
+
+
 class Diagnostics(unittest.TestCase):
     def diagnose(self, **texts):
         paths = {name.replace("__", "/") + ".md": text for name, text in texts.items()}

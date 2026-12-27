@@ -477,6 +477,23 @@ def extract_identifiers(text: str, path: str, pattern: str | None = None) -> lis
             for entry in _definitions(text, path, pattern)]
 
 
+def _heading_levels(lines: list[str]) -> list[int]:
+    """The Markdown heading level of each line (0: not a heading); fenced code has none."""
+    levels, fenced = [], False
+    for line in lines:
+        if re.match(r"\s*(```|~~~)", line):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"(#{1,6})\s", line)
+        levels.append(len(heading[1]) if heading else 0)
+    return levels
+
+
+def _section_end(levels: list[int], number: int, limit: int) -> int:
+    """Where the section holding line `number` ends: the next heading of its level or above."""
+    level = next((levels[index] for index in range(number, -1, -1) if levels[index]), 0)
+    return next((index for index in range(number + 1, limit) if 0 < levels[index] <= level), limit)
+
+
 def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, Any]]:
     """The definitions of one source; `_table` marks those found only in a table row.
 
@@ -498,8 +515,10 @@ def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, An
         if match and not re.match(r"^[,;]", match.group("title")):
             starts.append((number, match.group("id"), _clean_title(match.group("title"))))
     by_key: dict[str, list[dict[str, Any]]] = {}
+    levels = _heading_levels(lines)
     for position, (number, raw_id, title) in enumerate(starts):
         end = starts[position + 1][0] if position + 1 < len(starts) else min(len(lines), number + 40)
+        end = _section_end(levels, number, end)  # the next section's text is not this requirement's
         body = " ".join(value.strip() for value in lines[number:end] if value.strip())
         # A definition packed between other definitions (a table of contents) names the
         # title; the occurrence that stands alone carries the content.
