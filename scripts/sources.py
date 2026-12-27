@@ -130,7 +130,11 @@ IDENTIFIER_KINDS = (
 )
 DEFAULT_IDENTIFIER = r"[A-Z]{2,5}[-_]?\d{1,4}(?:\.\d+)*"
 _DEFINITION_PREFIX = r"^\s*(?:[#>*\-•●▪◦·]+\s*)?(?:\d+(?:\.\d+)*\.?\s+)?"
-_TITLE_SEPARATOR = r"\s*(?:[-–—:|)]\s*|\s+)"
+# A full stop closes the identifier only before a space or closing emphasis (`RF-01. Title`,
+# `**RF-01.** Title`), so `RF-01.1` stays one identifier.
+_TITLE_SEPARATOR = r"\s*(?:[-–—:|)]\s*|\.(?=\s|\*\*)\s*|\s+)"
+# One capital letter and a number (`R1`, `F12`): too common to index by default, enough to suggest.
+_SHORT_IDENTIFIER = r"[A-Z]\d{1,3}(?:\.\d+)*"
 _STRUCTURAL_ITEM = re.compile(r"^\s*(?:[•●▪◦·*\-]\s+|\d{1,2}[.)]\s+\S)")
 
 
@@ -623,7 +627,12 @@ def authority_diagnostics(
             state = "INDEXED"
         else:
             state = "IDENTIFIERS_NOT_RECOGNIZED" if named else "NO_IDENTIFIERS"
-        states.append({"source": path, "state": state, "indexed": counts.get(path, 0)})
+        entry = {"source": path, "state": state, "indexed": counts.get(path, 0)}
+        if state == "NO_IDENTIFIERS" and not pattern:
+            short = [e["identifier"] for e in extract_identifiers(texts[path], path, _SHORT_IDENTIFIER)]
+            if len(short) >= 3:
+                entry["possible_identifiers"] = {"examples": short[:5], "id_pattern": _SHORT_IDENTIFIER}
+        states.append(entry)
     doubts = [{"identifier": e["identifier"], "source": e["source"], "line": e["line"],
                "also_defined_as": [v for v in defined[normalize_identifier(e["local_identifier"])] if v != e["identifier"]]}
               for e in index if e.get("identity")]
@@ -634,6 +643,9 @@ def authority_diagnostics(
             "obligations a requirement with source_refs, or a Question.")
     if not index:
         note = "Zero identifiers were indexed: identifier coverage proves nothing in this run. " + note
+    if any("possible_identifiers" in entry for entry in pending):
+        note += (" Where possible_identifiers are requirement codes, start again with that id_pattern "
+                 "(normalized request, or --id-pattern) before designing.")
     return {"indexed": len(index), "sources": pending, "cited_not_defined": cited,
             "identity_to_confirm": doubts, "note": note}
 
@@ -834,7 +846,7 @@ def check_source_refs(
 
 def identifier_mentioned(identifier: str, texts: Iterable[str]) -> bool:
     key = normalize_identifier(identifier)
-    pattern = re.compile(r"[A-Za-z]{2,5}[-_ ]?\d{1,4}(?:\.\d+)*")
+    pattern = re.compile(r"[A-Za-z]{1,5}[-_ ]?\d{1,4}(?:\.\d+)*")
     for text in texts:
         if any(normalize_identifier(match.group(0)) == key for match in pattern.finditer(text)):
             return True

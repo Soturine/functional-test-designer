@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ STRATEGIES = ("MULTI_AGENT_PER_SOURCE", "MULTI_AGENT_BATCHED", "SEQUENTIAL")
 REQUEST_KEYS = {
     "schema_version", "input_file", "scope_root", "sources", "source_order", "output", "reading",
     "guidance", "seeds", "ambiguities", "transcriptions", "post_generation", "profile", "stage_models",
+    "id_pattern",
 }
 
 OUTPUT_KEYS = {"formats", "diagnostics", "locale", "output_dir"}
@@ -209,6 +211,8 @@ def normalization_order(input_doc: dict[str, Any], explicit: dict[str, Any], *, 
                        "candidates, each with a stated reason). An ambiguous wish never narrows coverage: leave it out "
                        "and list it under ambiguities",
             "seeds": "[{text, section?}] — one entry per idea; section is the user's own heading, verbatim",
+            "id_pattern": "optional regular expression for unusual requirement codes (for example R\\d+ for R1, R2); "
+                          "only when the sources number their requirements that way",
             "ambiguities": "[text] — what you could not resolve; ask the user when it blocks source roles",
             "post_generation": "optional [CHAOS | AZURE_LOCAL_EXPORT] — follow-up actions the user asks for after the "
                                "run, in any wording or heading ('depois da run: fazer chaos, converter azure', "
@@ -292,6 +296,11 @@ def validate_request(request: dict[str, Any], input_doc: dict[str, Any] | None) 
     for key in ("guidance", "ambiguities"):
         if not all(isinstance(item, str) for item in request.get(key) or []):
             errors.append(f"{key} must be a list of strings")
+    if request.get("id_pattern") is not None:
+        try:
+            re.compile(request["id_pattern"])
+        except (TypeError, re.error) as exc:
+            errors.append(f"id_pattern is not a valid regular expression: {exc}")
     errors += profiles.validate(request.get("profile"))
     errors += execution_policy.validate(request.get("stage_models"))
     return errors

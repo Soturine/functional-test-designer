@@ -199,6 +199,7 @@ def generate(
         workspace=scope_root, sources_selected=sources, artifact_root=Path(effective["output_dir"]),
         run_id=run_id or time.strftime("ftd-%Y%m%d-%H%M%S"), locale=effective["locale"],
         request_text=document["text"], transcriptions=normalized.get("transcriptions"),
+        id_pattern=normalized.get("id_pattern"),
         formats=effective["formats"], diagnostics=effective["diagnostics"], source_order=order or None,
         reading=effective["reading"], normalized_request=record, profile=effective["profile"],
         stage_models=effective.get("stage_models"), derive_from=derive_from,
