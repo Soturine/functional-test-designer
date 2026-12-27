@@ -111,6 +111,36 @@ Descrição: notas podem ser canceladas em até 24 horas.
         entries = sources.extract_identifiers("The total follows (BR-9) and BR-9, BR-10 apply.\n", "a.md")
         self.assertEqual([], entries)
 
+    TABLE = (
+        "| ID | Rule |\n| --- | --- |\n"
+        "| BR-01 | An order is never changed after dispatch. A correction creates a new order. |\n"
+        "| **BR-02** | Refunds: only the original payment method is accepted. |\n"
+        "| `BR-03` | `orders sync` keeps the last order. |\n\nLater prose is not part of the last row.\n"
+    )
+
+    def test_a_row_of_a_markdown_table_defines_its_identifier(self):
+        entries = {item["identifier"]: item for item in sources.extract_identifiers(self.TABLE, "rules.md")}
+        self.assertEqual(list(entries), ["BR-01", "BR-02", "BR-03"])
+        self.assertEqual(entries["BR-01"]["line"], 3)
+        self.assertEqual(entries["BR-02"]["title"], "Refunds")
+        self.assertEqual(entries["BR-03"]["title"], "`orders sync` keeps the last order")
+        self.assertEqual(entries["BR-01"]["structural_items"], 2)
+        self.assertNotIn("Later prose", entries["BR-03"]["excerpt"])
+        self.assertNotIn("BR-02", entries["BR-01"]["excerpt"])
+
+    def test_a_table_that_only_cites_identifiers_defines_nothing(self):
+        matrix = "| BR-01 | TC-02 |\n| BR-02 | **TC-03**, TC-04 |\n| BR-03 | |\n| BR-04, BR-05 | Both apply |\n| Login | BR-06 |\n"
+        self.assertEqual(sources.extract_identifiers(matrix, "trace.md"), [])
+
+    def test_a_definition_outside_a_table_wins_in_its_own_and_in_other_sources(self):
+        prose = "BR-01 - Dispatch\nAn order is never changed.\n\nSummary\n\n| BR-01 | Orders after dispatch |\n"
+        self.assertEqual([item["title"] for item in sources.extract_identifiers(prose, "a.md")], ["Dispatch"])
+        records = [{"role": "FUNCTIONAL_AUTHORITY", "path": path} for path in ("a.md", "z.md")]
+        index = sources.index_authority(records, {"a.md": prose, "z.md": "| BR-01 | Screen of orders |\n| BR-07 | Only here |\n"})
+        self.assertEqual([(item["identifier"], item["source"], item["title"]) for item in index],
+                         [("BR-01", "a.md", "Dispatch"), ("BR-07", "z.md", "Only here")])
+        self.assertTrue(all(not key.startswith("_") for item in index for key in item))
+
     def test_locale_precedence(self) -> None:
         self.assertEqual("en", sources.infer_locale("en", [self.TEXT])["output_locale"])
         inferred = sources.infer_locale(None, [self.TEXT])

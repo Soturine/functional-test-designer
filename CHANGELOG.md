@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Identifiers defined in Markdown tables:** a row such as `| BR-01 | Rule |` in functional authority is now indexed as a definition. Before, a document that keeps its rules in a table indexed no identifiers, so coverage was accounted against nothing and no warning said so. A row that only cites (`| BR-01 | TC-02 |`) defines nothing, and a definition outside a table always wins, in the same file or another. Runs already started keep their index.
 - **Upstream maintenance policy:** `references/upstream-maintenance.md`, linked from `SKILL.md`, says how a defect of FTD found during real use is reproduced, fixed and integrated, and that it grants no authority by itself. Documentation only.
 
 ## 2.9.0 - 2026-12-18
