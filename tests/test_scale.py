@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "benchmarks" / "scale"))
 import agent_plan  # noqa: E402
 import design  # noqa: E402
 import design_packets  # noqa: E402
+import expansion  # noqa: E402
 import pipeline  # noqa: E402
 import sources  # noqa: E402
 import speckit_corpus  # noqa: E402
@@ -193,6 +194,77 @@ class DesignPacketTests(unittest.TestCase):
         self.assertIn("account", payload["domain_model"]["entities"])
         pipeline.submit_stage(self.run_dir, "design", payload)
         self.assertEqual("expansion", json.loads((self.run_dir / "run-state.json").read_text(encoding="utf-8"))["next_stage"])
+
+    def to_expansion(self) -> dict:
+        design = pipeline.merge_payloads([self.run.pack["stages"]["design"], FRAGMENT])
+        pipeline.submit_stage(self.run_dir, "design", design)
+        return json.loads((self.run_dir / "work-order.json").read_text(encoding="utf-8"))
+
+    def test_expansion_is_evaluated_per_packet_and_accepted_whole(self) -> None:
+        order = self.to_expansion()
+        self.assertEqual([("P1", 8, "PENDING"), ("P2", 1, "PENDING")],
+                         [(p["packet"], p["tests"], p["fragment"]) for p in order["expansion_packets"]["packets"]])
+        self.assertFalse({"frozen_tests", "claims", "use_cases"} & set(order))  # the central context holds the plan
+        whole = self.run.pack["stages"]["expansion"]
+        first = {"dimensions": whole["dimensions"]}
+
+        packet = stage_packet.build(self.run_dir, packet="P2")["work_order"]
+        self.assertEqual((["P2-T1"], ["P2-C1"], []), ([t["key"] for t in packet["frozen_tests"]],
+                                                      [c["key"] for c in packet["claims"]], packet["use_cases"]))
+        with self.assertRaisesRegex(StageError, "suite-wide"):
+            pipeline.submit_stage(self.run_dir, "expansion", whole, check=True, batch=["P1"])
+        with self.assertRaisesRegex(StageError, "anchored outside packet P2"):
+            pipeline.submit_stage(self.run_dir, "expansion", first, check=True, batch=["P2"])
+        pipeline.submit_stage(self.run_dir, "expansion", first, check=True, batch=["P1"])
+        nothing = self.nothing_applies()
+        skipped = {"dimensions": [d for d in nothing["dimensions"] if d["dimension"] != "RECOVERY"]}
+        with self.assertRaisesRegex(StageError, "dimensions were not evaluated: RECOVERY"):
+            pipeline.submit_stage(self.run_dir, "expansion", skipped, check=True, batch=["P2"])
+        pipeline._work_order(self.run_dir)
+        self.assertEqual(["P2"], [u["unit"] for u in agent_plan.plan(self.run_dir)["units"]])
+        pipeline.submit_stage(self.run_dir, "expansion", nothing, check=True, batch=["P2"])
+
+        merged = Path(self.run.root) / "expansion.json"
+        self.assertEqual((["P1", "P2"], [], []), tuple(pipeline.merge_expansion_packets(self.run_dir, merged)[k]
+                                                       for k in ("merged", "stale", "pending")))
+        payload = json.loads(merged.read_text(encoding="utf-8"))
+        operator = next(d for d in payload["dimensions"] if d["dimension"] == "OPERATOR_ERROR")
+        states = {r["items"][0]: r for r in operator["patterns_reviewed"]}
+        self.assertEqual("CANDIDATES", states["WRONG_ACTOR"]["status"])  # one packet found one
+        self.assertIn("P2: ", states["WRONG_SEQUENCE"]["reason"])        # both said why not
+        with self.assertRaisesRegex(StageError, "no challenge disposition"):  # suite-wide work is still due
+            pipeline.submit_stage(self.run_dir, "expansion", payload, check=True)
+        payload["test_assets"] = whole["test_assets"]
+        pipeline.submit_stage(self.run_dir, "expansion", payload)
+
+        order = json.loads((self.run_dir / "work-order.json").read_text(encoding="utf-8"))
+        self.assertNotIn("tests", order)
+        family = stage_packet.build(self.run_dir, packet="Sessions")
+        self.assertEqual(["P2-T1"], [t["key"] for t in family["work_order"]["tests"]])
+        self.assertEqual(["docs/sessions.md"], [s["path"] for s in family["sources"]])
+        with self.assertRaisesRegex(stage_packet.PacketError, "UNKNOWN_PACKET"):
+            stage_packet.build(self.run_dir, packet="Nothing")
+
+    def nothing_applies(self) -> dict:
+        reason = "an idle session has one timer and no input from the member in this source"
+        payload = {"dimensions": [{"dimension": d, "summary": "The idle session rule was reviewed.", "candidates": []}
+                                  for d in expansion.DIMENSIONS]}
+        for dimension, key, catalog in (("OPERATOR_ERROR", "patterns_reviewed", expansion.OPERATOR_PATTERNS),
+                                        ("CHAOS", "surfaces_reviewed", expansion.FAILURE_SURFACES)):
+            next(d for d in payload["dimensions"] if d["dimension"] == dimension)[key] = [
+                {"items": list(catalog), "status": "NOT_APPLICABLE", "reason": reason}]
+        return payload
+
+    def test_an_expansion_fragment_is_stale_when_the_risk_scope_changes(self) -> None:
+        self.to_expansion()
+        pipeline.submit_stage(self.run_dir, "expansion", self.nothing_applies(), check=True, batch=["P2"])
+        run, state = pipeline._load(self.run_dir)
+        design = pipeline._result(self.run_dir, "design")
+        now = {p["packet"]: p["fragment"] for p in pipeline.expansion_packet_states(self.run_dir, run, state, design)}
+        self.assertEqual({"P1": "PENDING", "P2": "VALID"}, now)
+        focused = {**run, "profile": {"design_scope": "RISK_FOCUSED"}}
+        later = {p["packet"]: p["fragment"] for p in pipeline.expansion_packet_states(self.run_dir, focused, state, design)}
+        self.assertEqual("STALE", later["P2"])
 
     def test_agents_draft_the_packets_and_one_agent_reconciles(self) -> None:
         plan = agent_plan.plan(self.run_dir, host_max_agents=8, min_items_per_agent=1)

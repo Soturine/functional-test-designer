@@ -1,6 +1,21 @@
 # After v2.9.0: next-version roadmap
 
-Status: planned work, not implemented or qualified. Each item names the evidence that would close it. Items carried from the v2.9.0 evolution keep their ledger references ([post-v2.8 ledger](../history/post-v2.8-maintenance-publication-hardening.md), sections S.45 and S.46).
+Status on 2026-12-27 is in the first table. The tables after it keep each item's work and the evidence that closes it. Items carried from the v2.9.0 evolution keep their ledger references ([post-v2.8 ledger](../history/post-v2.8-maintenance-publication-hardening.md), sections S.45 and S.46).
+
+## Status
+
+| ID | Status | Evidence, and what is missing |
+|---|---|---|
+| N01 | **Partial** | All 15 packets of the 300-spec corpus preflighted, merged and accepted through Design and Expansion, with mechanical payloads ([record](../../benchmarks/scale/results/2026-12-27-pipeline.json)). Only one packet was ever designed by a model. The full semantic run costs about 15 such sessions and waits for the owner. |
+| N02 | **Partial** | `agent_plan.py` lists packets as units with waves; the merge stays central. No parallel run was compared with a sequential one. |
+| N03 | **Done** | Related sources share a packet, with the reason in `grouped_by`. Same 15 packets: dependencies cut 513 to 315 of 594, references to other packets 239 to 210 ([record](../../benchmarks/scale/results/2026-12-27.json)). A contradiction itself is not detected by the grouping: sources under the same rule are only brought together. |
+| N04 | **Done for the runtime** | Expansion and Procedures by packet, no dimension skipped. The central expansion order goes from 1.12 MB to 31 KB. The largest expansion packet (141,000 characters) is still 1.5 times the largest Design packet, because it carries the sources and the frozen tests. No model run. |
+| N05 | **Not started, on purpose** | It asks for a measurement that favours a split. None exists. |
+| N06 | **Blocked** | No local model runtime on the machine; installing one needs the owner. |
+| N07 | **Not run** | Needs a paid session on a second host. |
+| N08 | **Blocked** | Needs a disposable Azure DevOps organization and the owner's authorization. |
+| N09 | **Waiting for people** | Needs at least two people unfamiliar with the project. |
+| N10 | **Done on one small project** | Real FTE run: two observations accepted by `contribute`, not treated as authority, and traced to the PBD story and criterion. An ADR changed 2 of 19 cases, and FTE re-ran only those. Corpus and limits: [FTE PR 6](https://github.com/Soturine/functional-test-executor/pull/6). Context size against the sources was not measured there. |
 
 ## Large portfolios
 

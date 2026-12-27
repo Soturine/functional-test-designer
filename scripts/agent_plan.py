@@ -14,8 +14,8 @@ Per stage:
   selector above MAX_READER_LINES snapshot lines becomes several shard units, never one reader per file;
 - design and expansion: CENTRAL. One agent reconciles every authority and dimension, because
   splitting would let independent agents write conflicting official decisions. A large portfolio
-  has design packets: each packet still to draft is one unit, preflighted by its worker
-  (`submit --check --batch <P>`), and one central agent merges, reconciles and submits Design;
+  has design and expansion packets: each packet still to draft is one unit, preflighted by its worker
+  (`submit --check --batch <P>`), and one central agent merges, reconciles and submits the stage whole;
 - procedures: PARALLEL proposals, one unit per Scenario Family batch of the work order. Each
   worker preflights only its batch (`submit --check --batch`), and one central agent merges the
   batch files and submits the stage whole, through every gate.
@@ -145,9 +145,10 @@ def _units(order: dict[str, Any], max_reader_lines: int = MAX_READER_LINES) -> l
     if stage == "procedures":
         return [{"unit": batch["family"], "area": batch["family"], "items": list(batch["tests"])}
                 for batch in order.get("batches", [])]
-    if stage == "design" and order.get("design_packets"):
-        return [{"unit": p["packet"], "area": p["packet"], "items": list(p["sources"]), "obligations": p["obligations"]}
-                for p in order["design_packets"]["packets"] if p["fragment"] != "VALID"]
+    if order.get(f"{stage}_packets"):  # obligations to design, or frozen Test Cases to challenge
+        return [{"unit": p["packet"], "area": p["packet"], "items": list(p["sources"]),
+                 "workload": p.get("obligations") or p.get("tests") or 1}
+                for p in order[f"{stage}_packets"]["packets"] if p["fragment"] != "VALID"]
     return [{"unit": stage, "area": None, "items": []}]
 
 
@@ -185,14 +186,14 @@ def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int |
                               "choose a smaller model or quantization, or run with the host's own model. "
                               "There is no automatic cloud fallback.",
                     "local_model": slots_info}
-    packets = stage == "design" and bool(order.get("design_packets"))
+    packets = bool(order.get(f"{stage}_packets"))
     if stage in CENTRAL_STAGES and not (packets and units):
         mode, agents, bounds = "CENTRAL", 1, [{"bound": "stage", "value": 1, "reason": CENTRAL_STAGES[stage],
                                                "binding": True}]
     else:
         agents, bounds = concurrency(len(units), host_max_agents=host_max_agents, max_agents=max_agents,
                                      allowance=allowance, slots=slots_info["slots"] if slots_info else None,
-                                     items=sum(u.get("obligations") or len(u["items"]) for u in units),
+                                     items=sum(u.get("workload") or len(u["items"]) for u in units),
                                      min_items_per_agent=min_items_per_agent)
         mode = "PARALLEL" if agents > 1 else "SEQUENTIAL"
     unused = sorted(set(area_models) - {u["area"] for u in units})
@@ -210,7 +211,7 @@ def plan(run_dir: Path, *, host_max_agents: int | None = None, max_agents: int |
                            "merges the batch files (`submit --file a --file b ...`) and submits the stage whole"
                            if stage == "procedures" else
                            "workers draft and preflight one packet each with `submit --check --batch <P>`; then one "
-                           "central agent runs `design-merge`, resolves what spans packets and submits Design whole"
+                           f"central agent runs `{stage}-merge`, resolves what spans packets and submits the stage whole"
                            if packets else "the central agent submits the stage"),
         "rules": ["these are generation agents, not the execution order of Test Cases",
                   "never exceed the stated agents; a host that cannot run agents runs the units one by one",

@@ -114,6 +114,15 @@ When the authority index holds more than `MAX_PACKET_OBLIGATIONS` identifiers (d
 - **Reuse.** A fragment that passes is kept under `drafts/<run>/design-packets/` with the digest of its obligations, cited references, authority text and the profile axes that reach Design: granularity and the hybrid rule. A resumed session sees each packet as VALID, STALE or PENDING and redoes only the packets that are not VALID. A modality or design-scope change keeps every valid fragment.
 - **Reconciliation.** `pipeline.py design-merge --run R --out design.json` joins the valid fragments. Lists concatenate; `domain_model` is merged as a union per dimension. The central agent resolves what spans packets (shared rules applied differently, conflicts between features, duplicates) and submits Design whole.
 
+### Partitioned Expansion and Procedures (the same large portfolios)
+
+- **Expansion** runs over the same packets, against the frozen Design. The work order lists `expansion_packets` instead of every Test Case and claim. `stage_packet.py --packet P` gives a packet's Test Cases, claims and use cases, and `related_tests`: the tests other packets already have for the rules this one cites.
+  - A worker evaluates **every** dimension and both checklists for its packet; none is skipped because another packet did it. `submit --stage expansion --check --batch P` applies the full gates. A candidate anchored outside the packet is refused, and so are `test_assets` and `guidance_dispositions`, which concern the whole suite.
+  - `expansion-merge` keeps every candidate. A checklist item is NOT_APPLICABLE only when no packet found a candidate, and each packet's reason is kept.
+  - The central agent removes what two packets both propose, adds what only the whole suite shows (`rules_across_packets`, journeys across features, test assets, guidance) and submits the stage whole.
+  - Fragments resume like Design's: VALID, STALE or PENDING.
+- **Procedures** keep their unit, the Scenario Family. In these runs the work order lists the batches, and `stage_packet.py --packet "<family>"` gives one batch with its claims, authority excerpts and sources.
+
 ## Helper commands
 
 - `ftd-clarify` ranks open Questions by impact and returns at most five. Its impact order is oracle, actor/permission, starting state, trigger, input partition, execution boundary, side effect, procedure, test data, environment, observability and automation.

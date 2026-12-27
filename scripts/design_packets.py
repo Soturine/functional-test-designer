@@ -204,6 +204,31 @@ def input_digest(packet_scope: dict[str, Any], texts: dict[str, str], profile: A
                           "texts": {s: stable_digest(texts.get(s, "")) for s in sources}, "profile": profile})
 
 
+def expansion_scopes(packets: list[dict[str, Any]], authority_index: list[dict[str, Any]],
+                     design: dict[str, Any], references: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """The second pass over the same packets. A frozen Test Case belongs to the packet of its first
+    identifier, once. `related_tests` are the other packets' tests that exercise a rule this packet
+    cites (`references`), so a worker can say "already covered" instead of designing it again."""
+    where = {source: packet["packet"] for packet in packets for source in packet["sources"]}
+    home = {normalize_identifier(e["identifier"]): where[e["source"]] for e in authority_index if e["source"] in where}
+    owner = {t["key"]: next((home[n] for i in t["identifiers"] if (n := normalize_identifier(i)) in home),
+                            packets[0]["packet"]) for t in design["tests"]}
+    out = {}
+    for packet in packets:
+        name = packet["packet"]
+        tests = [t for t in design["tests"] if owner[t["key"]] == name]
+        cited = {normalize_identifier(e["identifier"]) for e in references[name]}
+        keys = {c for t in tests for c in t["claim_keys"]}
+        out[name] = {
+            "tests": tests,
+            "related_tests": [t for t in design["tests"] if owner[t["key"]] != name
+                              and cited & {normalize_identifier(i) for i in t["identifiers"]}],
+            "claims": [c for c in design["claims"] if c["key"] in keys
+                       or any(home.get(normalize_identifier(i)) == name for i in c["identifiers"])],
+            "use_cases": [e for e in authority_index if e["kind"] == "USE_CASE" and where.get(e["source"]) == name]}
+    return out
+
+
 def merge_domain_models(models: list[dict[str, Any]]) -> dict[str, list[str]]:
     """Union per dimension, first wording kept; the central agent still reviews the merged model."""
     merged: dict[str, list[str]] = {}

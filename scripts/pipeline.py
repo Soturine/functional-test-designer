@@ -724,7 +724,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     preflight) the same validation runs and nothing is recorded: no stage file, no rejection
     count, no advance, so a batch can be checked before it is submitted.
 
-    `batch` (procedures, with `check` only) lets one parallel worker preflight its own unit: the
+    `batch` (with `check` only) lets one parallel worker preflight its own unit: a packet of a large
+    portfolio (design, expansion) or, for procedures, the
     Test Cases of the named Scenario Families or ids are the whole scope, a procedure outside it is
     refused, and plan-wide fields (execution_plan, variant_matrices) stay with the central agent.
     It records nothing, not even a draft. The central agent still submits the merged stage whole."""
@@ -733,9 +734,8 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
     state = _state(run_dir)
     if stage not in MODEL_STAGES:
         raise ValueError(f"unknown model stage {stage!r}; expected one of {list(MODEL_STAGES)}")
-    if batch is not None and (stage not in {"design", "procedures"} or not check):
-        raise ValueError("a batch is only preflighted (check) in the design and procedures stages; the central agent "
-                         "submits the merged stage")
+    if batch is not None and not check:
+        raise ValueError("a batch is only preflighted (check); the central agent submits the merged stage")
     if state.get("status") != "IN_PROGRESS" or state.get("next_stage") != stage:
         raise IntegrityError(f"stage {stage} is not the next stage (next: {state.get('next_stage')})")
     if not isinstance(payload, dict):
@@ -790,11 +790,13 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
             normalized_path = run_dir / "normalized-request.json"
             guidance = (instructions_stage.guidance_items(read_json(normalized_path))
                         if normalized_path.is_file() else [])
-            result = expansion_stage.validate_expansion(payload, {
-                **base, "design": design, "taken_keys": _taken_keys(design),
-                "test_assets": source_state["test_assets"], "asset_texts": asset_texts,
-                "guidance_items": guidance,
-            })
+            context = {**base, "design": design, "taken_keys": _taken_keys(design),
+                       "test_assets": source_state["test_assets"], "asset_texts": asset_texts,
+                       "guidance_items": guidance}
+            if batch is not None:
+                packet = _expansion_packet(run_dir, run, source_state, texts, design, batch, payload)
+                context |= {"test_assets": [], "guidance_items": [], "journey_index": packet["scope"]["use_cases"]}
+            result = expansion_stage.validate_expansion(payload, context)
             offset = len(design["tests"])
             for number, test in enumerate(result["tests"], offset + 1):
                 test["id"] = f"TC-{number:03d}"
@@ -828,12 +830,12 @@ def submit_stage(run_dir: Path, stage: str, payload: dict[str, Any], check: bool
         _save_state(run_dir, rejections=rejections)
         raise
     result["evidence_references_checked"] = checked
-    if check and stage == "design" and batch is not None:
+    if check and stage in {"design", "expansion"} and batch is not None:
         # A packet fragment that passed is kept with what it was checked against, so a resumed or
         # repeated session reuses it and redoes only the packets still missing or made stale.
-        write_json(_fragment_path(run_dir, packet["packet"]), {
+        write_json(_fragment_path(run_dir, packet["packet"], stage), {
             "packet": packet["packet"], "input_digest": packet["input_digest"], "runtime": GENERATOR,
-            "checked_at": now(), "obligations": len(packet["scope"]["obligations"]), "payload": payload})
+            "checked_at": now(), "obligations": packet["obligations"], "payload": payload})
     if check:
         if batch is None:  # a worker's batch never replaces the stage draft the central agent patches
             _write_draft(run_dir, stage, payload)
@@ -879,8 +881,15 @@ def _authority_texts(run_dir: Path, records: list[dict[str, Any]]) -> dict[str, 
     return texts
 
 
-def _fragment_path(run_dir: Path, packet: str) -> Path:
-    return draft_path(run_dir, "design").parent / "design-packets" / f"{packet}.json"
+def _fragment_path(run_dir: Path, packet: str, stage: str = "design") -> Path:
+    return draft_path(run_dir, stage).parent / f"{stage}-packets" / f"{packet}.json"
+
+
+def _fragment_state(run_dir: Path, packet: str, stage: str, digest: str) -> str:
+    fragment = _fragment_path(run_dir, packet, stage)
+    if not fragment.is_file():
+        return "PENDING"
+    return "VALID" if read_json(fragment).get("input_digest") == digest else "STALE"
 
 
 def run_packets(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any],
@@ -917,12 +926,52 @@ def design_packet_states(run_dir: Path, run: dict[str, Any] | None = None, sourc
             continue
         scope = design_packets.scope(packet["sources"], index, texts, source_state["records"])
         digest = design_packets.input_digest(scope, texts, design_profile)
-        fragment = _fragment_path(run_dir, packet["packet"])
-        state = "PENDING"
-        if fragment.is_file():
-            state = "VALID" if read_json(fragment).get("input_digest") == digest else "STALE"
-        out.append({**packet, "scope": scope, "input_digest": digest, "fragment": state})
+        out.append({**packet, "scope": scope, "input_digest": digest,
+                    "fragment": _fragment_state(run_dir, packet["packet"], "design", digest)})
     return out
+
+
+def expansion_packet_states(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any], design: dict[str, Any],
+                            texts: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """The second pass over the run's packets, against the frozen Design. Each worker evaluates every
+    dimension for its own Test Cases. No packets when Design had none."""
+    texts = texts if texts is not None else _authority_texts(run_dir, source_state["records"])
+    index = source_state["authority_index"]
+    packets = run_packets(run_dir, run, source_state, texts)
+    if not packets:
+        return []
+    references = {p["packet"]: design_packets.scope(p["sources"], index, texts, source_state["records"])["references"]
+                  for p in packets}
+    scopes = design_packets.expansion_scopes(packets, index, design, references)
+    profile = profiles_stage.effective(run.get("profile"))
+    out = []
+    for packet in packets:
+        scope = scopes[packet["packet"]]
+        digest = stable_digest({"scope": scope, "profile": {k: profile[k] for k in ("granularity", "design_scope")},
+                                "texts": {s: stable_digest(texts.get(s, "")) for s in packet["sources"]}})
+        out.append({**packet, "scope": scope, "input_digest": digest,
+                    "fragment": _fragment_state(run_dir, packet["packet"], "expansion", digest)})
+    return out
+
+
+def _expansion_packet(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any], texts: dict[str, str],
+                      design: dict[str, Any], batch: list[str], payload: dict[str, Any]) -> dict[str, Any]:
+    states = expansion_packet_states(run_dir, run, source_state, design, texts)
+    names = [str(b).strip() for b in batch if str(b).strip()]
+    if len(names) != 1:
+        raise ValueError("an expansion batch is exactly one packet of the work order's expansion_packets")
+    packet = design_packets.find(states, names)[0]
+    errors = [f"{key} is suite-wide: the central agent adds it to the merged stage, not a packet"
+              for key in ("test_assets", "guidance_dispositions") if payload.get(key)]
+    own = {c["key"] for c in packet["scope"]["claims"]}
+    for record in payload.get("dimensions", []) or []:
+        for candidate in record.get("candidates", []) or []:
+            anchors = (candidate.get("test") or {}).get("anchors") or []
+            if anchors and not own & set(map(str, anchors)):
+                errors.append(f"candidate {candidate.get('key')!r} is anchored outside packet {packet['packet']}")
+    if errors:
+        raise StageError("expansion", errors)
+    return packet
 
 
 def _design_packet(run_dir: Path, run: dict[str, Any], source_state: dict[str, Any], texts: dict[str, str],
@@ -932,6 +981,25 @@ def _design_packet(run_dir: Path, run: dict[str, Any], source_state: dict[str, A
         raise ValueError("a design batch is exactly one packet of the work order's design_packets")
     design_packets.find(run_packets(run_dir, run, source_state, texts), names)  # unknown name: refused
     return design_packet_states(run_dir, run, source_state, texts, only=set(names))[0]
+
+
+def merge_expansion_packets(run_dir: Path, out: Path) -> dict[str, Any]:
+    """Join the VALID expansion fragments: one evaluation per dimension, every candidate kept."""
+    run_dir = Path(run_dir).resolve()
+    if _state(run_dir).get("next_stage") != "expansion":
+        raise IntegrityError("expansion packets are merged only while expansion is the next stage")
+    run, source_state = _load(run_dir)
+    states = expansion_packet_states(run_dir, run, source_state, _result(run_dir, "design"))
+    if not states:
+        raise ValueError("this run has no expansion packets: its Design fits one context")
+    valid = [s["packet"] for s in states if s["fragment"] == "VALID"]
+    write_json(out, expansion_stage.merge_fragments(
+        [(name, read_json(_fragment_path(run_dir, name, "expansion"))["payload"]) for name in valid]))
+    return {"merged": valid, "file": str(out),
+            "stale": [s["packet"] for s in states if s["fragment"] == "STALE"],
+            "pending": [s["packet"] for s in states if s["fragment"] == "PENDING"],
+            "next": "remove what two packets both propose, add what only the whole suite shows (rules shared between "
+                    "packets, journeys across features, test_assets, guidance_dispositions), then submit expansion whole"}
 
 
 def merge_design_packets(run_dir: Path, out: Path) -> dict[str, Any]:
@@ -2293,31 +2361,49 @@ def _work_order(run_dir: Path) -> Path:
     elif stage == "expansion":
         design = _result(run_dir, "design")
         order["domain_model"] = design["domain_model"]
-        order["frozen_tests"] = [{k: t[k] for k in ("id", "key", "title", "family", "actor", "state", "trigger",
-                                                    "expected", "failure_domain", "claim_keys")} for t in design["tests"]]
-        order["claims"] = [{k: c[k] for k in ("key", "requirement_key", "text", "destination", "identifiers")}
-                           for c in design["claims"]]
+        packets = expansion_packet_states(run_dir, run, source_state, design)
+        if packets:
+            uses: dict[str, list[str]] = {}
+            for p in packets:
+                for name in {i for t in p["scope"]["related_tests"] for i in t["identifiers"]}:
+                    uses.setdefault(name, []).append(p["packet"])
+            order["design_result_file"] = str(run_dir / "stages" / "design.result.json")
+            order["expansion_packets"] = {
+                "packets": [{"packet": p["packet"], "sources": p["sources"], "tests": len(p["scope"]["tests"]),
+                             "related_tests": len(p["scope"]["related_tests"]), "fragment": p["fragment"]} for p in packets],
+                "rules_across_packets": [{"identifier": i, "packets": uses[i]} for i in sorted(uses) if len(uses[i]) > 1],
+                "steps": [
+                    "For each packet not VALID: python scripts/stage_packet.py --run <run> --packet <P> gives its frozen "
+                    "Test Cases, their claims, its use cases and the tests of other packets for the rules it cites.",
+                    "Evaluate every dimension and both checklists for that packet and preflight the fragment: "
+                    "python scripts/pipeline.py submit --run <run> --stage expansion --check --batch <P> --file <fragment>. "
+                    "Prefix new keys with the packet (P03-...).",
+                    "python scripts/pipeline.py expansion-merge --run <run> --out <expansion.json> joins the VALID "
+                    "fragments: every candidate kept, each dimension evaluated once.",
+                    "Then reconcile centrally: remove what two packets both propose; add what only the whole suite "
+                    "shows (rules_across_packets, journeys across features, test_assets, guidance); submit expansion "
+                    "whole through every gate.",
+                ]}
+        else:
+            order["frozen_tests"] = [_expansion_test(t) for t in design["tests"]]
+            order["claims"] = [_expansion_claim(c) for c in design["claims"]]
         order["dimensions"] = list(expansion_stage.DIMENSIONS)
         order["operator_error_patterns"] = expansion_stage.OPERATOR_PATTERNS
         order["failure_surfaces"] = expansion_stage.FAILURE_SURFACES
-        order["use_cases"] = [e for e in source_state["authority_index"] if e["kind"] == "USE_CASE"]
+        if not packets:
+            order["use_cases"] = [e for e in source_state["authority_index"] if e["kind"] == "USE_CASE"]
         order["test_assets"] = source_state["test_assets"]
     elif stage == "procedures":
         # Lightweight, already-indexed context: the model writes procedures from these
         # slices and targeted lookups instead of rereading the corpus per Test Case.
-        design = _result(run_dir, "design")
-        claims = {c["id"]: c["text"] for c in design["claims"]}
-        excerpts = {normalize_identifier(e["identifier"]): (e["identifier"], e["excerpt"][:400])
-                    for e in source_state["authority_index"]}
         tests = _all_tests(run_dir)
-        order["evidence_index"] = [{k: r[k] for k in ("path", "role")} for r in source_state["records"]
-                                   if r["role"] != "FUNCTIONAL_AUTHORITY" and r["status"] in {"READ", "TRANSCRIBED"}]
-        order["tests"] = [{
-            **{k: t.get(k) for k in ("id", "key", "basis", "title", "objective", "actor", "state", "trigger",
-                                     "expected", "failure_domain", "dimension", "family")},
-            "claims": [claims[c] for c in t["claims"] if c in claims],
-            "authority_excerpts": dict(excerpts[i] for i in t["identifiers"] if i in excerpts),
-        } for t in tests]
+        if run_packets(run_dir, run, source_state):
+            order["tests_by_batch"] = ("python scripts/stage_packet.py --run <run> --packet <family> gives the tests of "
+                                       "one batch with their claims, authority excerpts and sources")
+        else:
+            order["evidence_index"] = [{k: r[k] for k in ("path", "role")} for r in source_state["records"]
+                                       if r["role"] != "FUNCTIONAL_AUTHORITY" and r["status"] in {"READ", "TRANSCRIBED"}]
+            order["tests"] = procedure_tests(run_dir, source_state, tests)
         batches: dict[str, list[str]] = {}
         for t in tests:
             batches.setdefault(t["family"], []).append(t["id"])
@@ -2325,6 +2411,28 @@ def _work_order(run_dir: Path) -> Path:
     path = run_dir / "work-order.json"
     write_json(path, order)
     return path
+
+
+def _expansion_test(test: dict[str, Any]) -> dict[str, Any]:
+    return {k: test[k] for k in ("id", "key", "title", "family", "actor", "state", "trigger", "expected",
+                                 "failure_domain", "claim_keys")}
+
+
+def _expansion_claim(claim: dict[str, Any]) -> dict[str, Any]:
+    return {k: claim[k] for k in ("key", "requirement_key", "text", "destination", "identifiers")}
+
+
+def procedure_tests(run_dir: Path, source_state: dict[str, Any], tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What a procedures writer needs of each Test Case: its intent, its claims and the authority behind them."""
+    claims = {c["id"]: c["text"] for c in _result(run_dir, "design")["claims"]}
+    excerpts = {normalize_identifier(e["identifier"]): (e["identifier"], e["excerpt"][:400])
+                for e in source_state["authority_index"]}
+    return [{
+        **{k: t.get(k) for k in ("id", "key", "basis", "title", "objective", "actor", "state", "trigger",
+                                 "expected", "failure_domain", "dimension", "family")},
+        "claims": [claims[c] for c in t["claims"] if c in claims],
+        "authority_excerpts": dict(excerpts[i] for i in t["identifiers"] if i in excerpts),
+    } for t in tests]
 
 
 # --- CLI -----------------------------------------------------------------------------
@@ -2391,9 +2499,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("status", "verify", "reading-reconcile"):
         sub = commands.add_parser(name)
         sub.add_argument("--run", required=True, type=Path)
-    merge = commands.add_parser("design-merge", help="join the valid design packet fragments into one Design payload")
-    merge.add_argument("--run", required=True, type=Path)
-    merge.add_argument("--out", required=True, type=Path)
+    for name, what in (("design-merge", "Design"), ("expansion-merge", "Expansion")):
+        merge = commands.add_parser(name, help=f"join the valid packet fragments into one {what} payload")
+        merge.add_argument("--run", required=True, type=Path)
+        merge.add_argument("--out", required=True, type=Path)
     reader = commands.add_parser("reading-submit", help="record source-reader results (repeatable --file)")
     reader.add_argument("--run", required=True, type=Path)
     reader.add_argument("--file", required=True, type=Path, action="append")
@@ -2442,6 +2551,8 @@ def main(argv: list[str] | None = None) -> int:
             result = reconcile_reading(args.run)
         elif args.command == "design-merge":
             result = merge_design_packets(args.run, args.out)
+        elif args.command == "expansion-merge":
+            result = merge_expansion_packets(args.run, args.out)
         else:
             verify_manifest(args.run)
             result = {"verified": True}
