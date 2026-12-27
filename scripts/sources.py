@@ -135,6 +135,11 @@ _DEFINITION_PREFIX = r"^\s*(?:[#>*\-•●▪◦·]+\s*)?(?:\d+(?:\.\d+)*\.?\s+)
 _TITLE_SEPARATOR = r"\s*(?:[-–—:|)]\s*|\.(?=\s|\*\*)\s*|\s+)"
 # One capital letter and a number (`R1`, `F12`): too common to index by default, enough to suggest.
 _SHORT_IDENTIFIER = r"[A-Z]\d{1,3}(?:\.\d+)*"
+# `### Requirement: Session expiry` (OpenSpec) states a requirement by its name, without a code. A
+# change folder groups them under `## REMOVED Requirements` and the like.
+_NAMED_REQUIREMENT = re.compile(r"^#{2,6}\s+(?:requirement|requisito)\s*:\s*(?P<title>\S.*?)\s*#*$", re.IGNORECASE)
+_CHANGE_SECTION = re.compile(r"^#{1,5}\s+(?P<change>ADDED|MODIFIED|REMOVED|RENAMED)\s+Requirements\b")
+_OPEN_MARKER = re.compile(r"\[NEEDS CLARIFICATION(?::\s*(?P<text>[^\]]*))?\]", re.IGNORECASE)
 _STRUCTURAL_ITEM = re.compile(r"^\s*(?:[•●▪◦·*\-]\s+|\d{1,2}[.)]\s+\S)")
 
 
@@ -611,13 +616,30 @@ def _summarizes(row: dict[str, Any], definition: dict[str, Any], text: str) -> b
     return titles_match(row["title"], definition["title"]) and (path in text or path.rpartition("/")[2] in text)
 
 
+def _named_requirements(text: str) -> list[dict[str, Any]]:
+    """Requirements a source states by name instead of by code, with the change its section declares."""
+    lines = text.splitlines()
+    levels = _heading_levels(lines)
+    found, change, depth = [], None, 0
+    for number, line in enumerate(lines):
+        if not levels[number]:
+            continue
+        section = _CHANGE_SECTION.match(line)
+        if section or levels[number] <= depth:
+            change, depth = (section["change"], levels[number]) if section else (None, 0)
+        if named := _NAMED_REQUIREMENT.match(line):
+            found.append({"title": named["title"], "line": number + 1, **({"change": change} if change else {})})
+    return found
+
+
 def authority_diagnostics(
     records: list[dict[str, Any]], texts: dict[str, str], index: list[dict[str, Any]], pattern: str | None = None,
 ) -> dict[str, Any]:
     """What the index could not settle, so an incomplete denominator is never read as full coverage.
 
     Empty when every authority source indexed identifiers and nothing is in doubt. It reports facts
-    (no identifier, one cited but never defined, one repeated) and never infers a requirement.
+    (no identifier, one cited but never defined, one repeated, a requirement stated by name only, a
+    gap the author marked) and never infers a requirement.
     """
     authority = [r for r in records if r["role"] == "FUNCTIONAL_AUTHORITY"]
     counts: dict[str, int] = {}
@@ -628,6 +650,7 @@ def authority_diagnostics(
             entry["identifier"])
     mention = re.compile(rf"(?<![\w.-])(?:{pattern or DEFAULT_IDENTIFIER})(?![\w.]*\w)")
     cited: list[dict[str, Any]] = []
+    markers: list[dict[str, Any]] = []
     states = []
     for record in authority:
         path = record["path"]
@@ -640,6 +663,8 @@ def authority_diagnostics(
                 if key not in defined and (pattern or identifier_kind(match.group(0)) != "GENERIC"):
                     named.setdefault(key, {"identifier": match.group(0), "source": path, "line": number})
         cited.extend(named.values())
+        markers += [{"source": path, "line": number, "text": (m["text"] or "").strip()}
+                    for number, line in enumerate(texts.get(path, "").splitlines(), 1) for m in _OPEN_MARKER.finditer(line)]
         if path not in texts:
             state = "NO_TEXT_YET"
         elif counts.get(path):
@@ -647,6 +672,9 @@ def authority_diagnostics(
         else:
             state = "IDENTIFIERS_NOT_RECOGNIZED" if named else "NO_IDENTIFIERS"
         entry = {"source": path, "state": state, "indexed": counts.get(path, 0)}
+        indexed_lines = {e["line"] for e in index if e["source"] == path}
+        if by_name := [r for r in _named_requirements(texts.get(path, "")) if r["line"] not in indexed_lines]:
+            entry["named_requirements"] = by_name
         if state == "NO_IDENTIFIERS" and not pattern:
             short = [e["identifier"] for e in extract_identifiers(texts[path], path, _SHORT_IDENTIFIER)]
             if len(short) >= 3:
@@ -655,8 +683,8 @@ def authority_diagnostics(
     doubts = [{"identifier": e["identifier"], "source": e["source"], "line": e["line"],
                "also_defined_as": [v for v in defined[normalize_identifier(e["local_identifier"])] if v != e["identifier"]]}
               for e in index if e.get("identity")]
-    pending = [entry for entry in states if entry["state"] != "INDEXED"]
-    if not (pending or cited or doubts):
+    pending = [entry for entry in states if entry["state"] != "INDEXED" or entry.get("named_requirements")]
+    if not (pending or cited or doubts or markers):
         return {}
     note = ("Identifier coverage counts only what was indexed. Read every source listed here and give each of its "
             "obligations a requirement with source_refs, or a Question.")
@@ -665,8 +693,14 @@ def authority_diagnostics(
     if any("possible_identifiers" in entry for entry in pending):
         note += (" Where possible_identifiers are requirement codes, start again with that id_pattern "
                  "(normalized request, or --id-pattern) before designing.")
-    return {"indexed": len(index), "sources": pending, "cited_not_defined": cited,
-            "identity_to_confirm": doubts, "note": note}
+    if any("named_requirements" in entry for entry in pending):
+        note += (" named_requirements are stated by name, without a code: account for each one by its line. One under "
+                 "REMOVED is no longer required; it needs no positive test.")
+    if markers:
+        note += (" Each entry of open_markers is a gap the author left open: it becomes a Question, never an "
+                 "assumed answer.")
+    return {"indexed": len(index), "sources": pending, "cited_not_defined": cited, "identity_to_confirm": doubts,
+            **({"open_markers": markers} if markers else {}), "note": note}
 
 
 def source_qualifiers(paths: list[str]) -> dict[str, str]:

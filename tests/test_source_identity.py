@@ -134,6 +134,28 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(found["identity_to_confirm"],
                          [{"identifier": "b/FR-001", "source": "b/spec.md", "line": 5, "also_defined_as": ["FR-001"]}])
 
+    def test_requirements_stated_by_name_are_listed_with_their_change(self):
+        text = ("# Auth\n\n### Requirement: Login\nThe system SHALL issue a token.\n\n## ADDED Requirements\n\n"
+                "### Requirement: Session expiry\nThe system MUST expire idle sessions.\n#### Scenario: Idle\n- THEN out\n\n"
+                "## REMOVED Requirements\n\n### Requirement: Remember me\n\n## Notes\n\n### Requirement: Audit\nLog it.\n\n"
+                "```\n### Requirement: sample in code\n```\n")
+        records = [{"path": "auth.md", "role": "FUNCTIONAL_AUTHORITY", "status": "READ"}]
+        report = sources.authority_diagnostics(records, {"auth.md": text}, [])
+        self.assertEqual([("Login", None), ("Session expiry", "ADDED"), ("Remember me", "REMOVED"), ("Audit", None)],
+                         [(r["title"], r.get("change")) for r in report["sources"][0]["named_requirements"]])
+        self.assertIn("no longer required", report["note"])
+        coded = "### Requirement: FR-001 Login\nThe system SHALL issue a token.\n"
+        listed = sources.authority_diagnostics(records, {"auth.md": coded}, [])
+        self.assertEqual(["FR-001 Login"], [r["title"] for r in listed["sources"][0]["named_requirements"]])
+
+    def test_a_gap_the_author_marked_is_listed_even_when_everything_is_indexed(self):
+        text = "- **FR-006**: System MUST sign users in via [NEEDS CLARIFICATION: method not specified]\n"
+        records = [{"path": "spec.md", "role": "FUNCTIONAL_AUTHORITY", "status": "READ"}]
+        index = sources.index_authority(records, {"spec.md": text})
+        report = sources.authority_diagnostics(records, {"spec.md": text}, index)
+        self.assertEqual([{"source": "spec.md", "line": 1, "text": "method not specified"}], report["open_markers"])
+        self.assertEqual([], report["sources"])
+
     def test_unread_authority_is_named(self):
         records = [{"role": "FUNCTIONAL_AUTHORITY", "path": "scan.pdf", "status": "PENDING_NATIVE_READING"}]
         found = sources.authority_diagnostics(records, {}, [])
