@@ -1,11 +1,27 @@
-[English](README.md) · **Português (Brasil)**
+# Functional Test Designer (FTD)
 
-# Functional Test Designer
+**Os testes ficam onde a regra pode quebrar.** Selecione seus documentos e receba casos de teste com passos, dados e resultados esperados, cada um ligado à regra que comprova. O que o documento não diz vira pergunta.
 
-<p align="center">
-  <img src="docs/hiw.png" alt="Functional Test Designer — fluxo conceitual" width="100%">
-</p>
+### [Visite o site](https://soturine.github.io/functional-test-designer/pt/) · [Abra um relatório real](https://soturine.github.io/functional-test-designer/example/report.html) · [English](README.md)
 
+[![Uma regra diz quantos livros o sócio pode pegar; o limite muda e os testes mudam junto; depois o relatório real abre em um teste](docs/screenshots/demo.pt.gif)](https://soturine.github.io/functional-test-designer/pt/)
+
+![versão 2.9.0](https://img.shields.io/badge/versão-2.9.0-0b6e5a) ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-0b6e5a) ![licença MIT](https://img.shields.io/badge/licença-MIT-0b6e5a) [![testes](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml)
+
+## Em palavras simples
+
+Um teste funcional diz: faça isto, e aquilo deve acontecer. Escrever bons testes exige ler cada regra e procurar o lugar onde ela pode falhar. A FTD entrega esse trabalho ao agente de IA que você já usa, e um programa que não usa IA recusa trabalho incompleto.
+
+- **Todo teste tem fonte.** Ele cita a regra e o trecho por trás dela.
+- **Procura problema de propósito.** Um além do limite, a pessoa errada, a conexão que cai no meio.
+- **Não supõe.** Se o documento não diz, o teste espera uma resposta e informa qual.
+- **O resultado é um plano, não um veredito.** A FTD desenha; o [Functional Test Executor](https://github.com/Soturine/functional-test-executor) executa.
+
+| O relatório, primeira tela | O site, no tema escuro |
+|---|---|
+| ![Relatório: 11 testes desenhados a partir de 8 regras, 10 podem ser executados agora, e o que depende de uma pessoa](docs/screenshots/report-summary.png) | ![Site no tema escuro e em português](docs/screenshots/site-dark.png) |
+
+## Em detalhe
 
 Agent Skill que projeta **Test Cases funcionais rastreáveis e executáveis** a partir somente das fontes que você seleciona — requisitos, documentação, código e testes existentes —, em qualquer domínio.
 
@@ -14,8 +30,6 @@ Agent Skill que projeta **Test Cases funcionais rastreáveis e executáveis** a 
 - **Opcional:** uma passada pós-suíte de cenários reais e adversos (`/ftd-chaos`), um pacote local para Azure DevOps (`/ftd-azure`) e, só se você pedir explicitamente, a publicação no Azure DevOps (`/ftd-azure-publish`).
 
 O modelo faz o raciocínio de QA; o runtime protege escopo, rastreabilidade, validação e publicação. Nada é inventado: o que as fontes não dizem vira Question ou pendência.
-
-> Versão publicada: 2.9.0.
 
 ## Instalação
 
@@ -62,12 +76,6 @@ Como gerar os dois está em Avançado.
 ```
 
 3. Abra `./ftd-output/output/report.html`.
-
-<p align="center">
-  <img src="docs/screenshots/report-walkthrough.gif" alt="Relatório HTML offline de uma run sintética: resumo, busca, filtro de status, um grupo de Test Cases e a tabela de leitura das fontes" width="100%">
-</p>
-
-Capturas reais do relatório offline de uma run sintética de dogfood (a política de uma biblioteca cujos limites de empréstimo e regra de renovação existem só como tabela e diagrama dentro de um PDF): [resumo](docs/screenshots/report-summary.png), [leitura das fontes](docs/screenshots/report-source-reading.png).
 
 `--output-dir ./ftd-output` significa "salve todos os artefatos da FTD em `./ftd-output`" (o padrão é `<workspace>/ftd-output`). Sem `--run-id`, a FTD cria um id como `ftd-20260925-143000`; o estado da execução fica em `./ftd-output/.ftd/runs/<run-id>/`.
 
@@ -236,6 +244,10 @@ Uma rodada que deu errado antes do finalize pode ser reaberta na análise ou nos
 Detalhes: [`entrypoints/adr.md`](entrypoints/adr.md).
 
 ## Como funciona
+
+<p align="center">
+  <img src="docs/hiw.png" alt="Functional Test Designer: fluxo conceitual" width="100%">
+</p>
 
 ```text
 start       (runtime)  escopo → fontes e papéis → identificadores oficiais → idioma → testes existentes

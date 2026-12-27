@@ -1,21 +1,35 @@
-**English** · [Português (Brasil)](README.pt-BR.md)
+# Functional Test Designer (FTD)
 
-# Functional Test Designer
+**Tests stand where a rule can break.** Select your documents and get test cases with steps, data and expected results, each one tied to the rule it proves. What the document does not say becomes a question.
 
-<p align="center">
-  <img src="docs/hiw.png" alt="Functional Test Designer — conceptual workflow" width="100%">
-</p>
+### [Visit the site](https://soturine.github.io/functional-test-designer/) · [Open a real report](https://soturine.github.io/functional-test-designer/example/report.html) · [Português](README.pt-BR.md)
 
+[![A rule says how many books a member may borrow; the limit changes and the tests move with it; then the real report opens on one test](docs/screenshots/demo.gif)](https://soturine.github.io/functional-test-designer/)
 
-Agent Skill that designs **traceable, executable functional Test Cases** using only the sources you select — requirements, documentation, source code, and existing tests — across any domain.
+![version 2.9.0](https://img.shields.io/badge/version-2.9.0-0b6e5a) ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-0b6e5a) ![license MIT](https://img.shields.io/badge/license-MIT-0b6e5a) [![tests](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Soturine/functional-test-designer/actions/workflows/tests.yml)
+
+## In plain words
+
+A functional test says: do this, and that should happen. Writing good ones takes reading every rule and looking for the place where it can fail. FTD gives that work to the AI agent you already use, and a program that does not use AI refuses incomplete work.
+
+- **Every test has a source.** It names the rule and the passage behind it.
+- **It looks for trouble on purpose.** One past the limit, the wrong person, the connection that drops halfway.
+- **It does not guess.** If the document is silent, the test waits for an answer and says which one.
+- **The result is a plan, not a verdict.** FTD designs; [Functional Test Executor](https://github.com/Soturine/functional-test-executor) runs.
+
+| The report, first screen | The site, dark theme |
+|---|---|
+| ![Report: 11 tests designed from 8 rules, 10 can be run now, and what needs a person](docs/screenshots/report-summary.png) | ![Site in dark theme and Portuguese](docs/screenshots/site-dark.png) |
+
+## In detail
+
+An Agent Skill that designs **traceable, executable functional Test Cases** using only the sources you select — requirements, documentation, source code, and existing tests — across any domain.
 
 - **Input:** an `instructions.md` file describing what to read and what deserves extra attention.
 - **Output:** a Test Case suite in JSON (source of truth), Markdown, and an offline HTML report with Questions, Findings, coverage, and traceability.
 - **Optional:** a post-suite pass for realistic and adversarial scenarios (`/ftd-chaos`), a local Azure DevOps package (`/ftd-azure`), and, only when explicitly requested, publication to Azure DevOps (`/ftd-azure-publish`).
 
 The model performs the QA reasoning; the runtime protects scope, traceability, validation, and publication. Nothing is silently invented: when the selected sources do not define something safely, the FTD records a Question or an explicit pending item instead.
-
-> Published version: 2.9.0.
 
 ## Install
 
@@ -62,12 +76,6 @@ How to build both is under Advanced.
 ~~~
 
 3. Open `./ftd-output/output/report.html`.
-
-<p align="center">
-  <img src="docs/screenshots/report-walkthrough.gif" alt="Offline HTML report of a synthetic run: summary, search, status filter, a group of Test Cases and the source-reading table" width="100%">
-</p>
-
-Real captures of the offline report of a synthetic dogfood run (a lending-library policy whose loan limits and renewal rule exist only as a table and a diagram inside a PDF): [summary](docs/screenshots/report-summary.png), [source reading](docs/screenshots/report-source-reading.png).
 
 `--output-dir ./ftd-output` means “store all FTD artifacts under `./ftd-output`” (the default is `<workspace>/ftd-output`). Without `--run-id`, the FTD creates an id such as `ftd-20260925-143000`; run state is stored under `./ftd-output/.ftd/runs/<run-id>/`.
 
@@ -236,6 +244,10 @@ A round that went wrong before finalize can be reopened at analysis or procedure
 Details: [`entrypoints/adr.md`](entrypoints/adr.md).
 
 ## How it works
+
+<p align="center">
+  <img src="docs/hiw.png" alt="Functional Test Designer: conceptual workflow" width="100%">
+</p>
 
 ~~~text
 start       (runtime)  scope → source roles → official identifiers → language → existing tests
