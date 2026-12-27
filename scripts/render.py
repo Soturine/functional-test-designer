@@ -19,6 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import report_overview  # noqa: E402
 from common import fixture_details, step_data_label, step_fixtures, variant_oracle_text, write_text_atomic  # noqa: E402
 from validation import gap_summary, validate  # noqa: E402
 
@@ -655,11 +656,14 @@ def render_pendency_card(item: dict[str, str], labels: dict[str, str]) -> str:
 def _case_badges(case: dict[str, Any], labels: dict[str, str]) -> str:
     """Shared between the compact TC row and the opened TC's own heading, so both
     always agree — one badge-building rule, not two copies that can drift apart."""
-    badges = [f'<span class="badge test-basis">{esc(case.get("test_basis", "ACCEPTANCE"))}</span>']
+    def named(css: str, code: str) -> str:
+        word = report_overview.plain(code, labels.get("_language", "en"))
+        return f'<span class="badge {css}" title="{esc(code)}">{esc(word)}</span>'
+    badges = [named("test-basis", case.get("test_basis", "ACCEPTANCE"))]
     if case.get("expansion_dimension"):
         badges.append(f'<span class="badge dimension">{esc(case["expansion_dimension"])}</span>')
-    badges.append(f'<span class="badge status-{esc(case["status"].lower())}">{esc(case["status"])}</span>')
-    badges.append(f'<span class="badge priority">{esc(case["priority"])}</span>')
+    badges.insert(0, named(f'status-{esc(case["status"].lower())}', case["status"]))
+    badges.append(named("priority", case["priority"]))
     if case.get("automation_suitability"):
         badges.append(
             f'<span class="badge automation" title="{esc(labels["suitability"])} / {esc(labels["automation_readiness"])}">'
@@ -1137,8 +1141,9 @@ def _organization_views(organization: dict[str, Any], cases: list[dict[str, Any]
         detail = labels["order_" + group["order_source"].lower()] if f"order_{group['order_source'].lower()}" in labels else ""
         return (
             f'<section class="tc-group" data-family="{esc(key)}"><div class="tc-group-card">'
-            f'<div><h3>{esc(group["label"])}</h3><span><span class="tc-count">{len(rows)}</span> TCs'
-            f'{" &middot; " + esc(detail) if detail else ""}</span></div>'
+            f'<div><h3>{esc(group["label"])}</h3><span><span class="tc-count">{len(rows)}</span> {esc(labels["tc_count_suffix"])}'
+            f'{f"<span class=req-line>{esc(detail)}</span>" if detail else ""}</span>'
+            f'{report_overview.dots(canonical_members, "dots")}</div>'
             f'<button type="button" class="open-group" data-family="{esc(key)}">{esc(labels["open_group"])}</button>'
             f'</div>{pages}</section>'
         )
@@ -1288,7 +1293,7 @@ def render_glossary(labels: dict[str, str], language: str) -> str:
         "</dl></div>"
         for category, terms in categories
     )
-    return f'<section id="glossary"><h2>{esc(labels["glossary_title"])}</h2><div class="glossary-grid">{sections}</div></section>'
+    return f'<section id="glossary"><details><summary><h2>{esc(labels["glossary_title"])}</h2></summary><div class="glossary-grid">{sections}</div></details></section>'
 
 
 def render_report(output_dir: Path, destination: Path | None = None, artifact_formats: set[str] | None = None) -> Path:
@@ -1340,6 +1345,8 @@ def render_report(output_dir: Path, destination: Path | None = None, artifact_fo
             for key, page_title in _case_requirement_keys(case, requirements):
                 pages.setdefault(key, {"title": page_title, "cases": []})["cases"].append(case)
         req_line = "; ".join(f"{key} — {page['title']}" if page["title"] != key else key for key, page in pages.items())
+        if req_line == title:  # an identifier without a title says nothing: show the rule itself
+            req_line = next((r["statement"] for r in requirements.values() if requirement_label(r) == title), req_line)
         templates = "".join(
             render_case_template(case, entry, mermaid_by_id[case["id"]], labels, requirements, group_id, title,
                                  _case_flags(case, merge_ids, question_case_ids), artifact_formats,
@@ -1356,7 +1363,8 @@ def render_report(output_dir: Path, destination: Path | None = None, artifact_fo
         groups_html.append(
             f'<section class="tc-group" id="family-{esc(group_id)}" data-family="{esc(group_id)}">'
             f'<div class="tc-group-card">'
-            f'<div><h3>{esc(title)}</h3><span><span class="tc-count">{len(members)}</span> TCs &middot; {esc(req_line)}</span></div>'
+            f'<div><h3>{esc(title)}</h3><span><span class="tc-count">{len(members)}</span> {esc(labels["tc_count_suffix"])}<span class="req-line">{esc(req_line)}</span></span>'
+            f'{report_overview.dots([case for _, case in members], "dots")}</div>'
             f'<button type="button" class="open-group" data-family="{esc(group_id)}">{esc(labels["open_group"])}</button>'
             f'</div>{templates}{req_pages_html}</section>'
         )
@@ -1512,151 +1520,57 @@ def render_report(output_dir: Path, destination: Path | None = None, artifact_fo
                 "chaos-recovery", "merge-candidate", "findings", "questions", "automation-ready",
                 "single-step", "multi-step"]
     feature_options = "".join(f'<option value="{value}">{value}</option>' for value in features)
-    status_options = "".join(f"<option>{value}</option>" for value in (
+    status_options = "".join(
+        f'<option value="{value}">{esc(report_overview.plain(value, language))}</option>' for value in (
         "READY", "NEEDS_REVIEW", "BLOCKED", "BLOCKED_REQUIREMENT", "BLOCKED_IMPLEMENTATION_GAP",
         "BLOCKED_ENVIRONMENT", "BLOCKED_TEST_DATA", "BLOCKED_EXTERNAL_DEPENDENCY", "EXPLORATORY",
     ))
-    lang = esc(index.get("output_locale", "pt-BR"))
+    priority_options = "".join(f'<option value="{value}">{esc(report_overview.plain(value, language))}</option>'
+                               for value in ("CRITICAL", "HIGH", "MEDIUM", "LOW"))
+    lang = esc(index.get("output_locale", "en"))
+
+    def say(key: str) -> str:
+        return report_overview.text(key, language)
+    nav_html = "".join(f'<a href="#{anchor}">{esc(title)}</a>' for anchor, title in (
+        ("summary", labels["summary"]), ("test-cases", labels["test_cases"]), ("questions", labels["questions"]),
+        ("findings", labels["findings"]), ("coverage", labels["coverage"]), ("glossary", labels["glossary_title"])))
+    css, js = report_overview.asset("report.css"), "\n" + report_overview.asset("report.js")
+    config = json.dumps({key: labels[key] for key in ("modal_of", "modal_page", "tc_count_suffix", "no_filter_results")},
+                        ensure_ascii=False).replace("<", "\\u003c")
+    policy = (f"default-src 'none'; script-src {report_overview.pin(js)}; style-src {report_overview.pin(css)}; "
+              "img-src data:; base-uri 'none'; form-action 'none'")
     report = f"""<!doctype html>
 <html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{policy}">
+<meta name="color-scheme" content="light dark">
 <title>{esc(labels['report_title'])}</title>
-<style>
-:root {{ --ink:#182027; --muted:#5f6b73; --line:#d7dfe3; --surface:#fff; --soft:#f3f6f7; --accent:#087f5b; --accent-soft:#eaf7f2; --warning:#9a6700; --warning-soft:#fff8e6; --danger:#b42318; --danger-soft:#fdecea; --info:#3949ab; --info-soft:#f0f1ff; --shadow:0 8px 24px rgba(26,43,52,.07); --shadow-lift:0 12px 28px rgba(26,43,52,.12); --radius:10px; }}
-* {{ box-sizing:border-box; }}
-body {{ margin:0; color:var(--ink); background:var(--soft); font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }}
-body.modal-open {{ overflow:hidden; }}
-.shell {{ width:min(1200px,calc(100% - 32px)); margin:0 auto; }}
-header {{ position:sticky; top:0; z-index:20; background:rgba(255,255,255,.97); backdrop-filter:blur(4px); border-bottom:1px solid var(--line); padding:18px 0 10px; }}
-h1 {{ margin:0 0 4px; font-size:26px; font-weight:800; letter-spacing:-.01em; }}
-h2 {{ margin:0 0 16px; font-size:20px; font-weight:800; padding-bottom:8px; border-bottom:2px solid var(--line); }}
-h3 {{ margin:0 0 8px; font-size:15px; font-weight:750; }}
-.muted,.empty,.subtitle {{ color:var(--muted); }}
-.empty {{ padding:14px; border:1px dashed var(--line); border-radius:var(--radius); background:#fff; }}
-nav {{ display:flex; gap:4px; flex-wrap:wrap; margin-top:14px; }}
-nav a {{ padding:6px 10px; border-radius:6px; text-decoration:none; font-weight:650; font-size:13px; color:var(--muted); }}
-nav a:hover,nav a:focus-visible {{ background:var(--soft); color:var(--ink); }}
-main {{ padding:24px 0 56px; }} main>section {{ padding:22px 0; border-bottom:1px solid var(--line); }} main>section:last-child {{ border-bottom:none; }}
-a,button,input,select,summary,[tabindex] {{ outline-offset:2px; }}
-a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible {{ outline:2px solid var(--accent); }}
-.metrics {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; }}
-.metric {{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; box-shadow:var(--shadow); }}
-.metric strong {{ display:block; font-size:23px; font-weight:800; }} .metric span {{ color:var(--muted); font-size:12.5px; }}
-.run-info {{ margin-top:14px; display:flex; gap:20px; flex-wrap:wrap; font-size:13.5px; }}
-.filter-panel {{ padding:16px; border:1px solid var(--line); border-radius:var(--radius); background:#fff; margin-bottom:18px; box-shadow:var(--shadow); }}
-.filters {{ display:grid; grid-template-columns:minmax(200px,1fr) repeat(4,minmax(130px,190px)); gap:10px; }}
-.filters label {{ font-size:12.5px; font-weight:650; color:var(--muted); }}
-button {{ border:1px solid #aeb7bc; border-radius:6px; background:#fff; padding:7px 12px; font:inherit; font-weight:600; cursor:pointer; transition:background-color .12s,box-shadow .12s; }}
-button:hover:not(:disabled) {{ background:var(--soft); }} button:disabled {{ opacity:.5; cursor:not-allowed; }}
-input,select {{ width:100%; min-height:38px; border:1px solid #aeb7bc; border-radius:6px; padding:7px 9px; font:inherit; background:#fff; margin-top:4px; }}
-.tc-group {{ margin:16px 0; }}
-.view-tabs {{ display:flex; flex-wrap:wrap; gap:6px; margin:16px 0 4px; }}
-.view-tab {{ border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 14px; cursor:pointer; font:inherit; font-size:13px; }}
-.view-tab[aria-selected="true"] {{ background:var(--accent); border-color:var(--accent); color:#fff; }}
-.badge.post-suite {{ border-style:dashed; }}
-.tc-group-card {{ display:flex; align-items:center; gap:14px; padding:16px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:var(--radius); background:#fff; box-shadow:var(--shadow); transition:box-shadow .15s; }}
-.tc-group-card:hover {{ box-shadow:var(--shadow-lift); }}
-.tc-group-card h3 {{ margin:0 0 3px; font-size:16.5px; }} .tc-group-card span {{ color:var(--muted); font-size:12.5px; line-height:1.5; }}
-.open-group {{ margin-left:auto; font-weight:700; border-color:var(--accent); color:var(--accent); flex-shrink:0; }}
-.tc-heading {{ display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }}
-.identifier-chips {{ display:inline-flex; gap:4px; flex-wrap:wrap; }}
-.chip {{ border:1px solid #9fd8c6; background:var(--accent-soft); color:#075e47; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:700; }}
-.tc-id {{ color:var(--muted); font-size:13px; white-space:nowrap; font-weight:600; }}
-.badges {{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; }}
-.badge {{ display:inline-block; border:1px solid var(--line); border-radius:999px; padding:2px 9px; font-size:10.5px; font-weight:750; letter-spacing:.02em; white-space:nowrap; }}
-.status-ready {{ color:#08633f; background:#eaf7f0; border-color:#b8dfc9; }} .status-needs_review {{ color:#765500; background:#fff6dd; }}
-.status-exploratory,.test-basis,.dimension,.automation {{ color:var(--info); background:var(--info-soft); border-color:#c5cae9; }}
-[class*="status-blocked"] {{ color:#8f1d14; background:#fff0ee; }}
-.badge-finding {{ color:#7a4a00; background:var(--warning-soft); border-color:#f0dca6; }}
-.badge-question {{ color:#1e3a8a; background:#eaf1ff; border-color:#bcd2f7; }}
-.tc-detail-head {{ display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:14px; }}
-.tc-detail-head .tc-heading {{ font-size:15.5px; font-weight:700; }}
-.tc-content {{ padding:0; }} .tc-content>section {{ margin-bottom:18px; }}
-.two-column {{ display:grid; grid-template-columns:1fr 1fr; gap:24px; }}
-.related-requirements {{ color:var(--muted); font-size:13px; }}
-.table-wrap {{ overflow-x:auto; }} table {{ width:100%; border-collapse:collapse; background:#fff; margin-bottom:14px; }}
-th,td {{ border:1px solid var(--line); padding:9px 11px; text-align:left; vertical-align:top; overflow-wrap:anywhere; }} th {{ background:#f0f3f2; font-size:12.5px; font-weight:750; }}
-.step-number {{ width:48px; text-align:center; font-weight:700; }}
-.flow-section {{ margin-top:16px; border:1px solid var(--line); border-radius:8px; background:#fbfcfc; padding:14px; }}
-.flow-heading {{ display:flex; align-items:center; justify-content:space-between; }}
-.mermaid-container {{ overflow-x:auto; background:#fff; }} .mermaid-svg {{ display:block; width:100%; min-width:520px; max-width:760px; margin:0 auto; }}
-.node-label-title {{ font-weight:700; }}
-dialog {{ border:none; padding:0; box-shadow:var(--shadow-lift); border-radius:var(--radius); }}
-dialog::backdrop {{ background:rgba(20,29,34,.72); }}
-.flow-modal {{ width:min(1040px,calc(100% - 40px)); max-height:calc(100vh - 40px); }}
-.flow-modal-panel {{ max-height:calc(100vh - 40px); overflow:auto; padding:16px; }}
-.tc-modal {{ width:min(1180px,calc(100% - 32px)); max-height:calc(100vh - 48px); }}
-.tc-modal-panel {{ display:flex; flex-direction:column; max-height:calc(100vh - 48px); }}
-.tc-modal-header {{ display:flex; justify-content:space-between; align-items:flex-start; gap:14px; padding:16px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:#fff; z-index:2; border-radius:var(--radius) var(--radius) 0 0; }}
-.tc-modal-header h3 {{ margin:0; font-size:19px; }} .tc-modal-header p {{ margin:2px 0 0; font-size:12.5px; }}
-.tc-modal-body {{ padding:18px 20px; overflow:auto; background:var(--soft); }}
-.tc-modal-footer {{ display:flex; align-items:center; gap:16px; padding:12px 20px; border-top:1px solid var(--line); position:sticky; bottom:0; background:#fff; flex-wrap:wrap; border-radius:0 0 var(--radius) var(--radius); }}
-.tc-position {{ font-weight:700; font-size:13px; }}
-.tc-page-pick {{ font-size:13px; }} .tc-page-pick select {{ margin-left:4px; max-width:260px; }}
-.modal-close {{ font-size:20px; line-height:1; padding:4px 10px; }}
-.tc-row-list {{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }}
-.tc-row {{ border:1px solid var(--line); border-radius:8px; background:#fff; box-shadow:var(--shadow); overflow:hidden; }}
-.tc-row-toggle {{ width:100%; display:flex; align-items:center; gap:10px; padding:11px 14px; border:none; background:transparent; text-align:left; cursor:pointer; font-weight:650; border-radius:0; }}
-.tc-row-toggle:hover {{ background:var(--soft); }}
-.tc-row-chevron {{ flex-shrink:0; transition:transform .15s; color:var(--muted); }}
-.tc-row-toggle[aria-expanded="true"] .tc-row-chevron {{ transform:rotate(90deg); }}
-.tc-row-id {{ color:var(--muted); font-size:12.5px; font-weight:700; flex-shrink:0; }}
-.tc-row-title {{ flex:1; min-width:120px; }}
-.tc-row-body {{ border-top:1px solid var(--line); padding:16px; background:#fff; }}
-.req-page-head {{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:14px; flex-wrap:wrap; }}
-.req-page-head h4 {{ margin:0; font-size:17px; font-weight:800; }}
-.req-page-empty {{ margin-top:10px; }}
-.tc-alerts {{ margin-bottom:18px; padding:14px; border:1px solid #f0dca6; border-radius:8px; background:var(--warning-soft); }}
-.tc-alerts h3 {{ margin-top:0; }}
-.pendency-item {{ padding:10px 12px; margin-top:10px; border:1px dashed #d9b24c; border-radius:8px; background:#fff; }}
-.pendency-item p {{ margin:6px 0 0; }}
-.artifact-links {{ display:flex; gap:10px; }} .artifact-links a {{ border:1px solid #aeb7bc; border-radius:6px; padding:6px 10px; text-decoration:none; }}
-.technical {{ margin-top:12px; color:var(--muted); font-size:13px; }}
-.technical-grid {{ display:grid; grid-template-columns:max-content 1fr; gap:6px 14px; }} .technical-grid dt {{ font-weight:700; color:var(--ink); }} .technical-grid dd {{ margin:0; }}
-.question-item,.finding-item {{ margin-bottom:10px; border:1px solid var(--line); border-left:4px solid var(--warning); border-radius:8px; background:#fff; padding:14px; }}
-.finding-item {{ border-left-color:var(--warning); }}
-.question-item {{ border-left-color:var(--info); }}
-.question-item.blocking {{ border-left-color:var(--danger); background:var(--danger-soft); }}
-.question-title,.finding-title {{ display:flex; justify-content:space-between; gap:12px; font-weight:700; }}
-.needs-answer {{ color:var(--danger); font-weight:700; }}
-.gates li {{ margin-bottom:6px; }}
-.expansion-help {{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; margin-bottom:16px; }}
-.expansion-help h3 {{ margin-top:0; }}
-.dimension-name {{ cursor:help; border-bottom:1px dotted var(--muted); }}
-.expansion-legend {{ margin-top:12px; background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:12px 16px; }}
-.expansion-legend summary {{ cursor:pointer; font-weight:700; }}
-.expansion-legend[open] summary {{ margin-bottom:10px; }}
-.glossary-grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px; }}
-.glossary-group {{ background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:16px; }}
-.glossary-list {{ margin:0; }} .glossary-list dt {{ font-weight:700; margin-top:10px; }} .glossary-list dt:first-child {{ margin-top:0; }}
-.glossary-list dd {{ margin:2px 0 0; color:var(--muted); font-size:13px; }}
-[hidden] {{ display:none!important; }}
-@media (max-width:720px) {{ .filters,.two-column {{ grid-template-columns:1fr; }} .tc-group-card {{ flex-direction:column; align-items:flex-start; }} .open-group {{ margin-left:0; width:100%; }}
-  .tc-modal,.flow-modal {{ width:100%; height:100%; max-height:100%; max-width:100%; border-radius:0; margin:0; }} .tc-modal-panel {{ max-height:100%; }}
-  .tc-modal-header,.tc-modal-footer {{ border-radius:0; }} .tc-row-toggle {{ flex-wrap:wrap; }} .badges {{ justify-content:flex-start; }} }}
-@media print {{ header {{ position:static; }} nav,.filter-panel,.open-group,.expand-flow {{ display:none!important; }} }}
-</style>
+<style>{css}</style>
 </head>
 <body>
-<header><div class="shell"><h1>{esc(labels['report_title'])}</h1><p class="subtitle">{esc(labels['report_subtitle'])}</p>
-<nav><a href="#summary">{esc(labels['summary'])}</a><a href="#test-cases">{esc(labels['test_cases'])}</a><a href="#merge">{esc(labels['merge'])}</a><a href="#findings">{esc(labels['findings'])}</a><a href="#questions">{esc(labels['questions'])}</a><a href="#coverage">{esc(labels['coverage'])}</a><a href="#expansion">{esc(labels['expansion'])}</a><a href="#gates">{esc(labels['gates'])}</a><a href="#glossary">{esc(labels['glossary_title'])}</a></nav></div></header>
+<a class="skip" href="#test-cases">{say('skip')}</a>
+<header><div class="shell bar"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><strong>{esc(labels['report_title'])}</strong>
+<nav aria-label="{esc(labels['summary'])}">{nav_html}</nav>
+<label class="theme"><span class="sr">{say('theme')}</span><select id="theme"><option value="">{say('auto')}</option><option value="light">{say('light')}</option><option value="dark">{say('dark')}</option></select></label></div></header>
 <main class="shell">
-<section id="summary"><h2>{esc(labels['summary'])}</h2><div class="metrics">{metric_html}</div><div class="run-info">{''.join(f'<span>{item}</span>' for item in info)}</div></section>
+<section id="summary">{report_overview.hero(cases, len(ledger) or len(index["requirements"]), questions, index.get("findings", []), language)}</section>
 <section id="test-cases"><h2>{esc(labels['test_cases'])}</h2><div class="filter-panel"><div class="filters">
 <label>{esc(labels['search'])}<input id="search" type="search"></label>
 <label>{esc(labels['status'])}<select id="status-filter"><option value="">{esc(labels['all'])}</option>{status_options}</select></label>
-<label>{esc(labels['priority'])}<select id="priority-filter"><option value="">{esc(labels['all'])}</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select></label>
+<label>{esc(labels['priority'])}<select id="priority-filter"><option value="">{esc(labels['all'])}</option>{priority_options}</select></label>
 <label>{esc(labels['family'])}<select id="family-filter"><option value="">{esc(labels['all'])}</option>{family_options}</select></label>
 <label>{esc(labels['feature'])}<select id="feature-filter"><option value="">{esc(labels['all'])}</option>{feature_options}</select></label>
 </div></div><div id="case-list">{case_list_html}</div><p id="no-results" hidden>{esc(labels['no_results'])}</p></section>
-<section id="merge"><h2>{esc(labels['merge'])}</h2>{merge_html or f'<p class="empty">{esc(labels["no_merge"])}</p>'}</section>
-<section id="findings"><h2>{esc(labels['findings'])}</h2>{finding_html or f'<p class="empty">{esc(labels["no_findings"])}</p>'}</section>
 <section id="questions"><h2>{esc(labels['questions'])}</h2>{question_html or f'<p class="empty">{esc(labels["no_questions"])}</p>'}</section>
+<section id="findings"><h2>{esc(labels['findings'])}</h2>{finding_html or f'<p class="empty">{esc(labels["no_findings"])}</p>'}</section>
+<section id="merge"{'' if merge_html else ' class="quiet"'}><h2>{esc(labels['merge'])}</h2>{merge_html or f'<p class="empty">{esc(labels["no_merge"])}</p>'}</section>
 <section id="coverage"><h2>{esc(labels['coverage'])}</h2>{coverage_html}{reading_html}</section>
-<section id="expansion"><h2>{esc(labels['expansion'])}</h2>{expansion_html}</section>
-<section id="gates"><h2>{esc(labels['gates'])}</h2><ul class="gates">{gate_html or f'<li>{esc(labels["none"])}</li>'}</ul>{f'<h3>{esc(labels["gap_metrics"])}</h3><ul>{gap_html}</ul>' if gap_html else ''}</section>
+<h2 class="part">{say('deep')}</h2>
+<section id="numbers"><details><summary><h2>{say('numbers')}</h2></summary><div class="metrics">{metric_html}</div><div class="run-info">{''.join(f'<span>{item}</span>' for item in info)}</div></details></section>
+<section id="expansion"><details><summary><h2>{esc(labels['expansion'])}</h2></summary>{expansion_html}</details></section>
+<section id="gates"><details><summary><h2>{esc(labels['gates'])}</h2></summary><ul class="gates">{gate_html or f'<li>{esc(labels["none"])}</li>'}</ul>{f'<h3>{esc(labels["gap_metrics"])}</h3><ul>{gap_html}</ul>' if gap_html else ''}</details></section>
 {render_glossary(labels, language)}
 </main>
 <dialog id="flow-modal" class="flow-modal"><div class="flow-modal-panel"><button type="button" class="modal-close" aria-label="{esc(labels['modal_close'])}">{esc(labels['close'])}</button><div id="flow-modal-canvas"></div></div></dialog>
@@ -1675,167 +1589,8 @@ dialog::backdrop {{ background:rgba(20,29,34,.72); }}
     </div>
   </div>
 </dialog>
-<script>
-const q=id=>document.getElementById(id);
-const controls=['search','status-filter','priority-filter','family-filter','feature-filter'].map(q);
-const groupEls=[...document.querySelectorAll('.tc-group')];
-const tcTemplates=[...document.querySelectorAll('template.tc-template')];
-const tcTemplateById={{}};
-tcTemplates.forEach(t=>tcTemplateById[t.dataset.id]=t);
-const reqTemplates=[...document.querySelectorAll('template.req-template')];
-const POS_OF={json.dumps(labels["modal_of"])};
-const PAGE_LABEL={json.dumps(labels["modal_page"])};
-const TC_COUNT_SUFFIX={json.dumps(labels["tc_count_suffix"])};
-
-function matchesTemplate(tpl){{
-  const term=q('search').value.trim().toLocaleLowerCase();
-  const status=q('status-filter').value,priority=q('priority-filter').value,family=q('family-filter').value,feature=q('feature-filter').value;
-  return (!term||tpl.dataset.search.includes(term))
-    &&(!status||tpl.dataset.status===status||(status==='BLOCKED'&&tpl.dataset.status.startsWith('BLOCKED')))
-    &&(!priority||tpl.dataset.priority===priority)
-    &&(!family||tpl.dataset.family===family)
-    &&(!feature||tpl.dataset.features.split(' ').includes(feature));
-}}
-function matchesId(id){{const tpl=tcTemplateById[id];return tpl?matchesTemplate(tpl):false;}}
-function reqPageTcIds(reqTpl){{return [...reqTpl.content.querySelectorAll('.tc-row')].map(li=>li.dataset.id);}}
-
-// A card counts the unique cases on its whole-group page, whatever view it belongs to.
-function groupCaseIds(familyId){{
-  const all=reqTemplates.find(t=>t.dataset.family===familyId&&t.dataset.scope==='all');
-  return all?reqPageTcIds(all):[];
-}}
-function activeView(){{return document.querySelector('.case-view:not([hidden])');}}
-function applyFilters(){{
-  let visibleGroups=0;
-  const view=activeView();
-  groupEls.forEach(group=>{{
-    const matched=groupCaseIds(group.dataset.family).filter(matchesId);
-    const countEl=group.querySelector('.tc-count');
-    if(countEl)countEl.textContent=matched.length;
-    const show=matched.length>0;
-    group.hidden=!show;
-    if(show&&(!view||view.contains(group)))visibleGroups+=1;
-    const openBtn=group.querySelector('.open-group');
-    if(openBtn)openBtn.disabled=matched.length===0;
-  }});
-  q('no-results').hidden=visibleGroups!==0;
-}}
-controls.forEach(control=>control.addEventListener(control.id==='search'?'input':'change',applyFilters));
-document.querySelectorAll('.view-tab').forEach(tab=>tab.addEventListener('click',()=>{{
-  document.querySelectorAll('.view-tab').forEach(t=>t.setAttribute('aria-selected',String(t===tab)));
-  document.querySelectorAll('.case-view').forEach(v=>{{v.hidden=v.dataset.view!==tab.dataset.view;}});
-  applyFilters();
-}}));
-
-const flowModal=q('flow-modal');const flowCanvas=q('flow-modal-canvas');
-function closeFlowModal(){{if(flowModal.open)flowModal.close();flowCanvas.replaceChildren();document.body.classList.remove('modal-open');}}
-document.addEventListener('click',event=>{{
-  const button=event.target.closest('.expand-flow');
-  if(!button)return;
-  const container=q(button.dataset.flowTarget);
-  const svg=container&&container.querySelector('svg');
-  if(!svg)return;
-  flowCanvas.replaceChildren(svg.cloneNode(true));
-  flowModal.showModal();
-  document.body.classList.add('modal-open');
-}});
-flowModal.querySelector('.modal-close').addEventListener('click',closeFlowModal);
-flowModal.addEventListener('click',event=>{{if(event.target===flowModal)closeFlowModal();}});
-flowModal.addEventListener('close',closeFlowModal);
-
-// The modal navigates authoritative requirement identifiers, one page at a time.
-// Each page's Test Case rows are an accordion: a row's full body is cloned from its
-// own global tc-template only the first time it is opened, and stays hidden, never
-// removed, once collapsed again.
-const tcModal=q('tc-modal');
-const tcState={{familyId:null,pages:[],index:0,opener:null}};
-
-function renderNoMatches(){{
-  q('tc-modal-body').replaceChildren();
-  const empty=document.createElement('p');
-  empty.className='empty';
-  empty.textContent={json.dumps(labels["no_filter_results"])};
-  q('tc-modal-body').appendChild(empty);
-  q('tc-modal-title').textContent='';
-  q('tc-modal-count').textContent='';
-  q('tc-position').hidden=true;q('tc-prev').hidden=true;q('tc-next').hidden=true;
-}}
-
-function renderCurrentPage(){{
-  const page=tcState.pages[tcState.index];
-  if(!page){{renderNoMatches();return;}}
-  const clone=page.tpl.content.cloneNode(true);
-  clone.querySelectorAll('.tc-row').forEach(li=>{{li.hidden=!page.matchedIds.includes(li.dataset.id);}});
-  const emptyMsg=clone.querySelector('.req-page-empty');
-  if(emptyMsg)emptyMsg.hidden=page.matchedIds.length>0;
-  const countValue=clone.querySelector('.req-page-count-value');
-  if(countValue)countValue.textContent=page.matchedIds.length;
-  q('tc-modal-body').replaceChildren(clone);
-  const isAll=page.scope==='all';
-  q('tc-modal-title').textContent=isAll||page.key===page.title?page.title:(page.key+' — '+page.title);
-  q('tc-modal-count').textContent=page.matchedIds.length+' '+TC_COUNT_SUFFIX;
-  const single=tcState.pages.length<=1;
-  q('tc-position').hidden=single;q('tc-prev').hidden=single;q('tc-next').hidden=single;
-  q('tc-page-select').parentElement.hidden=single;
-  q('tc-page-select').value=String(tcState.index);
-  if(!single)q('tc-position').textContent=PAGE_LABEL+' '+(tcState.index+1)+POS_OF+tcState.pages.length;
-  q('tc-prev').disabled=tcState.index===0;
-  q('tc-next').disabled=tcState.index===tcState.pages.length-1;
-}}
-
-function openGroup(familyId,opener){{
-  const pages=reqTemplates.filter(t=>t.dataset.family===familyId).map(t=>{{
-    const tcIds=reqPageTcIds(t);
-    return {{tpl:t,key:t.dataset.key,title:t.dataset.title,scope:t.dataset.scope,tcIds:tcIds,matchedIds:tcIds.filter(matchesId)}};
-  }}).filter(p=>p.matchedIds.length>0);
-  // Page 0 is always the whole family ("all"), so the modal opens on every unique TC
-  // the card counts; the identifier pages after it are refinements, never the default.
-  tcState.familyId=familyId;tcState.pages=pages;tcState.index=0;tcState.opener=opener;
-  q('tc-page-select').replaceChildren(...pages.map((p,i)=>{{
-    const option=document.createElement('option');option.value=String(i);
-    option.textContent=p.key+' ('+p.matchedIds.length+')';return option;
-  }}));
-  renderCurrentPage();
-  tcModal.showModal();
-  document.body.classList.add('modal-open');
-}}
-document.querySelectorAll('.open-group').forEach(button=>button.addEventListener('click',()=>{{
-  openGroup(button.dataset.family,button);
-}}));
-q('tc-prev').addEventListener('click',()=>{{if(tcState.index>0){{tcState.index-=1;renderCurrentPage();}}}});
-q('tc-next').addEventListener('click',()=>{{if(tcState.index<tcState.pages.length-1){{tcState.index+=1;renderCurrentPage();}}}});
-q('tc-page-select').addEventListener('change',event=>{{tcState.index=Number(event.target.value)||0;renderCurrentPage();}});
-
-// Accordion: opening a TC row clones its full body from the global template exactly
-// once; closing only hides it. Several rows may stay open at once.
-q('tc-modal-body').addEventListener('click',event=>{{
-  const toggle=event.target.closest('.tc-row-toggle');
-  if(!toggle)return;
-  const row=toggle.closest('.tc-row');
-  const body=row.querySelector('.tc-row-body');
-  const expanded=toggle.getAttribute('aria-expanded')==='true';
-  if(!expanded&&!body.dataset.materialized){{
-    const tpl=tcTemplateById[row.dataset.id];
-    if(tpl)body.appendChild(tpl.content.cloneNode(true));
-    body.dataset.materialized='1';
-  }}
-  toggle.setAttribute('aria-expanded',String(!expanded));
-  body.hidden=expanded;
-}});
-
-function closeTcModal(){{if(tcModal.open)tcModal.close();document.body.classList.remove('modal-open');}}
-q('tc-modal-close').addEventListener('click',closeTcModal);
-tcModal.addEventListener('click',event=>{{if(event.target===tcModal)closeTcModal();}});
-tcModal.addEventListener('close',()=>{{if(tcState.opener)tcState.opener.focus();}});
-tcModal.addEventListener('keydown',event=>{{
-  const tag=(document.activeElement&&document.activeElement.tagName)||'';
-  if(['INPUT','SELECT','TEXTAREA'].includes(tag))return;
-  if(event.key==='ArrowLeft'&&!q('tc-prev').hidden){{event.preventDefault();q('tc-prev').click();}}
-  if(event.key==='ArrowRight'&&!q('tc-next').hidden){{event.preventDefault();q('tc-next').click();}}
-}});
-
-applyFilters();
-</script>
+<script type="application/json" id="report-config">{config}</script>
+<script>{js}</script>
 </body>
 </html>
 """

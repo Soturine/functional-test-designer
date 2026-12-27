@@ -663,7 +663,7 @@ class ExecutionViewTests(unittest.TestCase):
         report = self.render_all()
         self.assertIn("PAGE_LABEL+' '+(tcState.index+1)+POS_OF", report)
         self.assertNotIn("page.key+' · '+(tcState.index+1)", report)
-        self.assertIn('const PAGE_LABEL="View"', report)
+        self.assertIn('"modal_page": "View"', report)
 
     def test_without_an_organization_the_report_has_no_view_tabs(self) -> None:
         (self.output / "organization.json").unlink()
