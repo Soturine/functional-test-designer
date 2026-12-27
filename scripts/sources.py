@@ -539,30 +539,103 @@ def index_authority(
     Portfolios restart numbering per document (every Spec Kit feature has its own FR-001), so
     an identifier defined in more than one authority source is not one requirement: each
     definition is kept, source-qualified (`001-checkout/FR-001`), with `local_identifier`
-    holding the text the source prints. An identifier defined once keeps its plain form. A table
-    row never competes with a definition outside a table: it may only summarize it.
+    holding the text the source prints. An identifier defined once keeps its plain form.
+
+    A table row whose identifier another source defines outside a table may summarize that rule or
+    be a rule of its own; the text cannot always tell, so it is never dropped on a guess. It keeps
+    its place, qualified and marked `identity: TABLE_ROW_REPEATS_IDENTIFIER`, and the design agent
+    covers it or disposes of it with a reason. Only a row that repeats the same title in a source
+    that names the defining one is taken as its summary.
     """
     found: list[dict[str, Any]] = []
     for record in records:
         if record["role"] != "FUNCTIONAL_AUTHORITY" or record["path"] not in texts:
             continue
         found.extend(_definitions(texts[record["path"]], record["path"], pattern))
-    outside = {normalize_identifier(entry["identifier"]) for entry in found if not entry.get("_table")}
-    found = [{key: value for key, value in entry.items() if key != "_table"} for entry in found
-             if not entry.get("_table") or normalize_identifier(entry["identifier"]) not in outside]
-    owners: dict[str, set[str]] = {}
+    outside: dict[str, list[dict[str, Any]]] = {}
     for entry in found:
+        if not entry.get("_table"):
+            outside.setdefault(normalize_identifier(entry["identifier"]), []).append(entry)
+    certain, doubtful = [], []
+    for entry in found:
+        elsewhere = outside.get(normalize_identifier(entry["identifier"]), []) if entry.pop("_table", False) else []
+        if not elsewhere:
+            certain.append(entry)
+        elif not any(_summarizes(entry, other, texts[entry["source"]]) for other in elsewhere):
+            doubtful.append(entry)
+    owners: dict[str, set[str]] = {}
+    for entry in certain:
         owners.setdefault(normalize_identifier(entry["identifier"]), set()).add(entry["source"])
     repeated = {key for key, paths in owners.items() if len(paths) > 1}
-    qualifiers = source_qualifiers(sorted({e["source"] for e in found
-                                           if normalize_identifier(e["identifier"]) in repeated}))
+    doubts = {id(entry) for entry in doubtful}
+    involved = repeated | {normalize_identifier(entry["identifier"]) for entry in doubtful}
+    qualifiers = source_qualifiers(sorted({e["source"] for e in [*certain, *doubtful]
+                                           if normalize_identifier(e["identifier"]) in involved}))
     entries: dict[str, dict[str, Any]] = {}
-    for entry in found:
-        if normalize_identifier(entry["identifier"]) in repeated:
+    for entry in sorted([*certain, *doubtful], key=lambda e: (e["source"], e["line"])):
+        doubt = id(entry) in doubts
+        if doubt or normalize_identifier(entry["identifier"]) in repeated:
             entry = {**entry, "identifier": f"{qualifiers[entry['source']]}/{entry['identifier']}",
-                     "local_identifier": entry["identifier"]}
+                     "local_identifier": entry["identifier"],
+                     **({"identity": "TABLE_ROW_REPEATS_IDENTIFIER"} if doubt else {})}
         entries.setdefault(normalize_identifier(entry["identifier"]), entry)
     return list(entries.values())
+
+
+def _summarizes(row: dict[str, Any], definition: dict[str, Any], text: str) -> bool:
+    """The row repeats the definition's title and its source names the defining file."""
+    path = definition["source"].replace("\\", "/")
+    return titles_match(row["title"], definition["title"]) and (path in text or path.rpartition("/")[2] in text)
+
+
+def authority_diagnostics(
+    records: list[dict[str, Any]], texts: dict[str, str], index: list[dict[str, Any]], pattern: str | None = None,
+) -> dict[str, Any]:
+    """What the index could not settle, so an incomplete denominator is never read as full coverage.
+
+    Empty when every authority source indexed identifiers and nothing is in doubt. It reports facts
+    (no identifier, one cited but never defined, one repeated) and never infers a requirement.
+    """
+    authority = [r for r in records if r["role"] == "FUNCTIONAL_AUTHORITY"]
+    counts: dict[str, int] = {}
+    defined: dict[str, list[str]] = {}
+    for entry in index:
+        counts[entry["source"]] = counts.get(entry["source"], 0) + 1
+        defined.setdefault(normalize_identifier(entry.get("local_identifier") or entry["identifier"]), []).append(
+            entry["identifier"])
+    mention = re.compile(rf"(?<![\w.-])(?:{pattern or DEFAULT_IDENTIFIER})(?![\w.]*\w)")
+    cited: list[dict[str, Any]] = []
+    states = []
+    for record in authority:
+        path = record["path"]
+        named: dict[str, dict[str, Any]] = {}
+        for number, line in enumerate(texts.get(path, "").splitlines(), 1):
+            for match in mention.finditer(line):
+                key = normalize_identifier(match.group(0))
+                # `UTF-8` and `ISO-9001` look like identifiers; without a known kind or an explicit
+                # pattern they are not reported.
+                if key not in defined and (pattern or identifier_kind(match.group(0)) != "GENERIC"):
+                    named.setdefault(key, {"identifier": match.group(0), "source": path, "line": number})
+        cited.extend(named.values())
+        if path not in texts:
+            state = "NO_TEXT_YET"
+        elif counts.get(path):
+            state = "INDEXED"
+        else:
+            state = "IDENTIFIERS_NOT_RECOGNIZED" if named else "NO_IDENTIFIERS"
+        states.append({"source": path, "state": state, "indexed": counts.get(path, 0)})
+    doubts = [{"identifier": e["identifier"], "source": e["source"], "line": e["line"],
+               "also_defined_as": [v for v in defined[normalize_identifier(e["local_identifier"])] if v != e["identifier"]]}
+              for e in index if e.get("identity")]
+    pending = [entry for entry in states if entry["state"] != "INDEXED"]
+    if not (pending or cited or doubts):
+        return {}
+    note = ("Identifier coverage counts only what was indexed. Read every source listed here and give each of its "
+            "obligations a requirement with source_refs, or a Question.")
+    if not index:
+        note = "Zero identifiers were indexed: identifier coverage proves nothing in this run. " + note
+    return {"indexed": len(index), "sources": pending, "cited_not_defined": cited,
+            "identity_to_confirm": doubts, "note": note}
 
 
 def source_qualifiers(paths: list[str]) -> dict[str, str]:
