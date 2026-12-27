@@ -427,25 +427,44 @@ def _table_definitions(lines: list[str], path: str, identifier: str) -> list[dic
     """Rows of a Markdown table whose first cell is one identifier (`| BR-1 | Rule |`).
 
     A row whose next cell is empty or starts with another identifier is a traceability matrix:
-    it cites, it does not define.
+    it cites, it does not define. A column that classifies the rows (`| BR-1 | P1 | Rule |`) is
+    not the title: the title is the first cell after it.
     """
     exact, cites = re.compile(identifier), re.compile(rf"(?:{identifier})(?!\w)")
-    rows = []
+    tables: list[list[tuple[int, list[str]]]] = [[]]
     for number, line in enumerate(lines):
         if not line.lstrip().startswith("|"):
+            if tables[-1]:
+                tables.append([])
             continue
         cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
-        raw_id, title = cells[0].strip("*`_ "), cells[1] if len(cells) > 1 else ""
-        opening = title.lstrip("*`_ ")
-        if not exact.fullmatch(raw_id) or not re.match(r"[^\W\d_]", opening) or cites.match(opening):
-            continue
-        sentences = sum(len(part.split()) >= 6 for cell in cells[1:] for part in re.split(r"(?<=[.;!?])\s+", cell))
-        rows.append({
-            "identifier": raw_id, "kind": identifier_kind(raw_id), "title": _clean_title(title),
-            "source": path, "line": number + 1, "excerpt": line.strip()[:1200],
-            "structural_items": sentences, "_table": True,
-        })
+        if len(cells) > 1 and exact.fullmatch(cells[0].strip("*`_ ")):
+            tables[-1].append((number, cells))
+    rows = []
+    for table in tables:
+        for number, cells in table:
+            title = next((cell for column, cell in enumerate(cells[1:], 1) if not _classifies(table, column)), cells[1])
+            if not re.match(r"[*`_ ]*[^\W\d_]", title) or any(cites.match(cell.lstrip("*`_ ")) for cell in (cells[1], title)):
+                continue
+            raw_id = cells[0].strip("*`_ ")
+            sentences = sum(len(part.split()) >= 6 for cell in cells[1:] for part in re.split(r"(?<=[.;!?])\s+", cell))
+            rows.append({
+                "identifier": raw_id, "kind": identifier_kind(raw_id), "title": _clean_title(title),
+                "source": path, "line": number + 1, "excerpt": lines[number].strip()[:1200],
+                "structural_items": sentences, "_table": True,
+            })
     return rows
+
+
+def _classifies(table: list[tuple[int, list[str]]], column: int) -> bool:
+    """Whether a column labels the rows (priority, status) instead of naming them.
+
+    Every cell is a single word, and either one repeats or all are short codes such as `P1`.
+    """
+    values = [cells[column].strip("*`_ ") for _, cells in table if column < len(cells)]
+    if not all(re.fullmatch(r"[^\W\d_]\w*", value) for value in values):
+        return False
+    return len(set(values)) < len(values) or all(re.fullmatch(r"[A-Z]{1,2}\d", value) for value in values)
 
 
 def extract_identifiers(text: str, path: str, pattern: str | None = None) -> list[dict[str, Any]]:
