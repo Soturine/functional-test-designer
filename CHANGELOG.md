@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`SHA-256` is not a requirement:** a list item or table row that starts with the name of a standard (`6. SHA-256 of each file`, `UTF-8 text`) was indexed as an identifier, and Design was refused until it had a test or a disposition. The exact names of common standards are now left out of the index. Similar codes (`SHA-12`), a source that numbers its own rules with that prefix and an explicit `id_pattern` are unchanged. Runs already started keep their index.
+
 ## 2.10.0 - 2026-12-27
 
 Large portfolios, rules that slipped out of the count, and a report for everyone (PRs #9 to #17). Release notes: [docs/v2.10.0/release-notes.md](docs/v2.10.0/release-notes.md); migration: [docs/migrations/v2.10.0.md](docs/migrations/v2.10.0.md).

@@ -129,6 +129,10 @@ IDENTIFIER_KINDS = (
     (("CA", "AC"), "ACCEPTANCE_CRITERION"),
 )
 DEFAULT_IDENTIFIER = r"[A-Z]{2,5}[-_]?\d{1,4}(?:\.\d+)*"
+# Names of published standards with the shape of an identifier. `6. SHA-256 of each file` is an item of
+# a list, not a requirement. Only exact names: `SHA-12` may be somebody's requirement.
+_STANDARD_NAME = re.compile(
+    r"(?:SHA-?(?:1|224|256|384|512)|UTF-?(?:7|8|16|32)|AES-?(?:128|192|256)|ISO-?(?:8601|9001|27001))", re.IGNORECASE)
 _DEFINITION_PREFIX = r"^\s*(?:[#>*\-•●▪◦·]+\s*)?(?:\d+(?:\.\d+)*\.?\s+)?"
 # A full stop closes the identifier only before a space or closing emphasis (`RF-01. Title`,
 # `**RF-01.** Title`), so `RF-01.1` stays one identifier.
@@ -499,6 +503,16 @@ def _section_end(levels: list[int], number: int, limit: int) -> int:
     return next((index for index in range(number + 1, limit) if 0 < levels[index] <= level), limit)
 
 
+def _standard_names(identifiers: list[str]) -> set[str]:
+    """The names of standards among them, unless the source numbers its own rules with that prefix."""
+    def prefix(identifier: str) -> str:
+        return re.match(r"[A-Za-z]+", identifier)[0].upper()
+
+    standards = {i for i in identifiers if _STANDARD_NAME.fullmatch(i)}
+    own = {prefix(i) for i in identifiers if i not in standards}
+    return {i for i in standards if prefix(i) not in own}
+
+
 def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, Any]]:
     """The definitions of one source; `_table` marks those found only in a table row.
 
@@ -519,6 +533,11 @@ def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, An
         match = definition.match(line)
         if match and not re.match(r"^[,;]", match.group("title")):
             starts.append((number, match.group("id"), _clean_title(match.group("title"))))
+    rows = _table_definitions(lines, path, identifier)
+    if not pattern:
+        standards = _standard_names([raw_id for _, raw_id, _ in starts] + [row["identifier"] for row in rows])
+        starts = [start for start in starts if start[1] not in standards]
+        rows = [row for row in rows if row["identifier"] not in standards]
     by_key: dict[str, list[dict[str, Any]]] = {}
     levels = _heading_levels(lines)
     for position, (number, raw_id, title) in enumerate(starts):
@@ -551,7 +570,7 @@ def _definitions(text: str, path: str, pattern: str | None) -> list[dict[str, An
         entry["title"] = entry["title"] or occurrences[0]["title"]
         chosen.append({key: value for key, value in entry.items() if key != "_listing"})
     defined = set(by_key)
-    for entry in _table_definitions(lines, path, identifier):
+    for entry in rows:
         key = normalize_identifier(entry["identifier"])
         if key not in defined:
             defined.add(key)
