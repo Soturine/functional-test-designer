@@ -82,6 +82,29 @@ class SourceIdentity(unittest.TestCase):
         self.assertEqual(index(a="Veja a regra RF-01. O membro reserva.\n"), [])
 
 
+    def test_the_name_of_a_standard_is_not_a_requirement(self):
+        checks = "# Import\n\nThe import checks:\n\n1. every declared file;\n2. SHA-256 of each file;\n3. UTF-8 text.\n"
+        table = "| Item | Meaning |\n| --- | --- |\n| AES-256 | Cipher of the archive. |\n"
+        self.assertEqual(index(a__spec=checks, b__spec=table), [])
+        both = index(a__spec=checks + "\n## Rules\n\n- **FR-001**: Import must succeed.\n")
+        self.assertEqual(seen(both), {("FR-001", "a/spec.md", "Import must succeed")})
+
+    def test_a_code_that_only_resembles_a_standard_is_kept(self):
+        found = index(a__spec="SHA-12 Shared account closes\n\nPED-256 Order keeps its number\n\n| ISO-12 | Isolation of tenants. |\n")
+        self.assertEqual({e["identifier"] for e in found}, {"SHA-12", "PED-256", "ISO-12"})
+
+    def test_a_source_that_numbers_its_rules_like_a_standard_loses_none(self):
+        rules = "".join(f"- **UTF-{n}**: The user test flow number {n} ends.\n" for n in range(1, 10))
+        self.assertEqual(len(index(a__spec=rules)), 9)
+
+    def test_a_standard_inside_a_requirement_does_not_end_it(self):
+        found = index(a__spec="- **FR-001**: Import checks:\n  1. every file;\n  2. SHA-256 of each file;\n  3. every name.\n")
+        self.assertEqual([(e["identifier"], e["structural_items"]) for e in found], [("FR-001", 3)])
+
+    def test_an_explicit_pattern_may_name_a_standard(self):
+        found = sources.extract_identifiers("SHA-256 Shared account closes\n", "a.md", r"SHA-\d+")
+        self.assertEqual([e["identifier"] for e in found], ["SHA-256"])
+
     def test_a_requirement_ends_with_its_section(self):
         text = ("# Doc\n\n## Cancel\n\n- FR-001: The member cancels.\n  - before the pickup\n\n### Detail\n\nIt is freed.\n\n"
                 "```\n# not a heading\n```\nStill the rule.\n\n## Deposit\n\n"
