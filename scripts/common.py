@@ -285,10 +285,13 @@ NEGATIONS = {
 _NEGATION_WORDS = set().union(*NEGATIONS.values())
 
 
+QUOTED_LITERAL = re.compile(r'"[^"\n]*"|“[^”\n]*”|\x60[^\x60\n]*\x60')
+
+
 def negated(text: Any, language: str | None = None) -> bool | None:
     """Detect a single negation outside quoted literals. Multiple markers have ambiguous scope."""
     markers = NEGATIONS.get(language or detect_language(text) or "", _NEGATION_WORDS)
-    prose = re.sub(r'"[^"\n]*"|“[^”\n]*”|\x60[^\x60\n]*\x60', " ", str(text or ""))
+    prose = QUOTED_LITERAL.sub(" ", str(text or ""))
     if markers is NEGATIONS["en"] or markers is _NEGATION_WORDS:
         prose = re.sub(r"\b\w+n['’]t\b", " not ", prose, flags=re.IGNORECASE)
     count = sum(word in markers for word in normalize(prose).split())
@@ -307,7 +310,17 @@ ORACLE_FIXTURE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 def polarity_match(left: Any, right: Any, language: str | None = None) -> bool:
     """Treat ambiguous marker counts as insufficient evidence of a polarity mismatch."""
     before, after = negated(left, language), negated(right, language)
-    return before is None or after is None or before == after
+    if before is None or after is None or before == after:
+        return True
+    silent, marked = (right, left) if before else (left, right)
+    return _quotes_the_negation(silent, marked, language)
+
+
+def _quotes_the_negation(text: Any, other: Any, language: str | None) -> bool:
+    """A message quoted word for word may carry the negation that the other side states in prose."""
+    stated = content_tokens(other)
+    return any(negated(literal[1:-1], language) and 2 * len(content_tokens(literal) & stated) >= len(stated)
+               for literal in QUOTED_LITERAL.findall(str(text or "")))
 
 
 def opposite_wording(left: Any, right: Any, language: str | None = None) -> bool:

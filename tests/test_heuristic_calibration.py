@@ -179,6 +179,27 @@ class PolarityTests(unittest.TestCase):
                 self.assertGreaterEqual(jaccard(designed, observed), OPPOSITE_WORDING_OVERLAP)
                 self.assertFalse(opposite_wording(designed, observed, language))
 
+    def test_a_quoted_message_that_carries_the_designed_negation_is_not_a_contradiction(self) -> None:
+        for language, designed, observed in (
+            ("en", "The screen shows that the card is not yet active.", 'The screen shows "The card is not yet active."'),
+            ("pt", "A tela mostra que o cartão ainda não está ativo.", 'A tela mostra "O cartão ainda não está ativo."'),
+            ("es", "La pantalla muestra que la tarjeta aún no está activa.", 'La pantalla muestra "La tarjeta aún no está activa."'),
+        ):
+            with self.subTest(language=language):
+                self.assertGreaterEqual(jaccard(designed, observed), OPPOSITE_WORDING_OVERLAP)
+                self.assertFalse(opposite_wording(designed, observed, language))
+                self.assertFalse(opposite_wording(observed, designed, language))
+
+    def test_a_quoted_negation_about_something_else_does_not_hide_a_contradiction(self) -> None:
+        for language, designed, observed in (
+            ("en", "The active card balance is not updated on the summary page today.",
+             'The active card balance is updated on the "No filter" summary page today.'),
+            ("pt", "O saldo do cartão ativo não é atualizado no resumo da conta hoje.",
+             'O saldo do cartão ativo é atualizado no resumo "Sem filtro" da conta hoje.'),
+        ):
+            with self.subTest(language=language):
+                self.assertTrue(opposite_wording(designed, observed, language))
+
     def test_a_negated_matching_clause_is_still_rejected_in_a_compound_observation(self) -> None:
         examples = (
             ("en", "The balance is updated.", 'The label says "and no error"; the balance is not updated.'),
